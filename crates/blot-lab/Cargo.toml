@@ -1,0 +1,11 @@
+[package]
+name = "blot-lab"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Draws contact sheets and simulates long stretches of time"
+
+[dependencies]
+blot-core = { path = "../blot-core" }
+png = "0.17"

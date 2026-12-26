@@ -1,0 +1,804 @@
+use crate::blot::Shot;
+use crate::body::*;
+use crate::ink::*;
+use crate::math::*;
+use crate::mind::Food;
+
+type C3 = [f32; 3];
+
+const CORE: C3 = [0.040, 0.050, 0.125];
+const EDGE: C3 = [0.185, 0.225, 0.52];
+const RIM_LIGHT: C3 = [0.84, 0.88, 1.0];
+const EYE: C3 = [0.985, 0.965, 0.905];
+const PUPIL: C3 = [0.035, 0.04, 0.10];
+const THROAT: C3 = [0.115, 0.02, 0.085];
+const GUM: C3 = [0.40, 0.07, 0.22];
+const TONGUE: C3 = [0.94, 0.38, 0.50];
+const PAPER: C3 = [0.975, 0.97, 0.95];
+
+/// Pixels in 0xAARRGGBB with colour already multiplied by alpha.
+#[derive(Clone, Debug, Default)]
+pub struct Canvas {
+    pub x: i32,
+    pub y: i32,
+    pub w: usize,
+    pub h: usize,
+    pub px: Vec<u32>,
+}
+
+impl Canvas {
+    pub fn reset(&mut self, x: i32, y: i32, w: usize, h: usize) {
+        (self.x, self.y, self.w, self.h) = (x, y, w, h);
+        self.px.clear();
+        self.px.resize(w * h, 0);
+    }
+}
+
+#[derive(Default)]
+pub struct Painter {
+    field: Vec<f32>,
+    /// The same distances blurred, so light rolls over creases.
+    soft: Vec<f32>,
+    row: Vec<f32>,
+    tip: Vec<f32>,
+}
+
+#[derive(Clone, Copy)]
+struct Px {
+    c: C3,
+    a: f32,
+}
+
+impl Px {
+    fn over(&mut self, c: C3, a: f32) {
+        let a = clamp01(a);
+        if a <= 0.0 {
+            return;
+        }
+        for i in 0..3 {
+            self.c[i] = c[i] * a + self.c[i] * (1.0 - a);
+        }
+        self.a = a + self.a * (1.0 - a);
+    }
+    fn pack(&self) -> u32 {
+        let k = |x: f32| (clamp01(x) * 255.0 + 0.5) as u32;
+        k(self.a) << 24 | k(self.c[0]) << 16 | k(self.c[1]) << 8 | k(self.c[2])
+    }
+}
+
+fn mix(a: C3, b: C3, t: f32) -> C3 {
+    [lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t)]
+}
+fn add(a: C3, b: C3, k: f32) -> C3 {
+    [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
+}
+
+/// Distance to a line whose ends have different thickness, and how far along it is.
+fn capsule(p: V2, a: V2, b: V2, ra: f32, rb: f32) -> (f32, f32) {
+    let ab = b - a;
+    let t = clamp01((p - a).dot(ab) / ab.dot(ab).max(1e-4));
+    (p.dist(a + ab * t) - lerp(ra, rb, t), t)
+}
+
+const RAYS: usize = 128;
+
+struct Outline {
+    c: V2,
+    r: [f32; RAYS],
+    slope: [f32; RAYS],
+    max: f32,
+}
+
+impl Outline {
+    fn new(rim: &[V2; RIM]) -> Outline {
+        let mut c = V2::ZERO;
+        for p in rim {
+            c += *p;
+        }
+        c = c * (1.0 / RIM as f32);
+        let mut r = [0.0f32; RAYS];
+        const SUB: usize = 12;
+        let mut prev: Option<(f32, f32)> = None;
+        let mut first = (0.0, 0.0);
+        let mut fill = |a: (f32, f32), b: (f32, f32)| {
+            let span = wrap_angle(b.0 - a.0);
+            let k = RAYS as f32 / TAU;
+            let n = (span.abs() * k).ceil().max(1.0) as i32 + 1;
+            for i in 0..=n {
+                let t = i as f32 / n as f32;
+                let slot = ((a.0 + span * t).rem_euclid(TAU) * k) as usize % RAYS;
+                r[slot] = r[slot].max(lerp(a.1, b.1, t));
+            }
+        };
+        for i in 0..RIM {
+            let q = [rim[(i + RIM - 1) % RIM], rim[i], rim[(i + 1) % RIM], rim[(i + 2) % RIM]];
+            for s in 0..SUB {
+                let t = s as f32 / SUB as f32;
+                let d = catmull(&q, t) - c;
+                let here = (d.y.atan2(d.x), d.len());
+                match prev {
+                    Some(p) => fill(p, here),
+                    None => first = here,
+                }
+                prev = Some(here);
+            }
+        }
+        fill(prev.unwrap(), first);
+        for i in 0..RAYS {
+            if r[i] <= 0.0 {
+                r[i] = r[(i + RAYS - 1) % RAYS];
+            }
+        }
+        let mut smooth = r;
+        for _ in 0..2 {
+            let from = smooth;
+            for i in 0..RAYS {
+                smooth[i] = (from[(i + RAYS - 1) % RAYS] + from[i] * 2.0 + from[(i + 1) % RAYS]) * 0.25;
+            }
+        }
+        let mut slope = [0.0; RAYS];
+        let mut max = 0.0f32;
+        for i in 0..RAYS {
+            slope[i] = (smooth[(i + 1) % RAYS] - smooth[(i + RAYS - 1) % RAYS]) * RAYS as f32 / (2.0 * TAU);
+            max = max.max(smooth[i]);
+        }
+        Outline { c, r: smooth, slope, max }
+    }
+
+    fn distance(&self, p: V2) -> f32 {
+        let d = p - self.c;
+        let len = d.len();
+        if len > self.max + 14.0 {
+            return len - self.max;
+        }
+        let k = (atan2(d.y, d.x) * (1.0 / TAU)).rem_euclid(1.0) * RAYS as f32 - 0.5;
+        let k = if k < 0.0 { k + RAYS as f32 } else { k };
+        let i = k as usize % RAYS;
+        let (j, t) = ((i + 1) % RAYS, k.fract());
+        let r = lerp(self.r[i], self.r[j], t);
+        let s = lerp(self.slope[i], self.slope[j], t) / r.max(4.0);
+        (len - r) / (1.0 + s * s).sqrt()
+    }
+}
+
+fn catmull(q: &[V2; 4], t: f32) -> V2 {
+    let (t2, t3) = (t * t, t * t * t);
+    (q[1] * 2.0
+        + (q[2] - q[0]) * t
+        + (q[0] * 2.0 - q[1] * 5.0 + q[2] * 4.0 - q[3]) * t2
+        + (q[1] * 3.0 - q[0] - q[2] * 3.0 + q[3]) * t3)
+        * 0.5
+}
+
+fn atan2(y: f32, x: f32) -> f32 {
+    let (ax, ay) = (x.abs(), y.abs());
+    let a = ax.min(ay) / ax.max(ay).max(1e-6);
+    let s = a * a;
+    let r = ((-0.046_496_475 * s + 0.159_314_22) * s - 0.327_622_76) * s * a + a;
+    let r = if ay > ax { PI * 0.5 - r } else { r };
+    let r = if x < 0.0 { PI - r } else { r };
+    if y < 0.0 {
+        -r
+    } else {
+        r
+    }
+}
+
+const LOCK: usize = 15;
+
+/// The curl as one smooth tapering line.
+fn curl_line(s: &Shot, up: V2) -> [V2; LOCK + 1] {
+    let root = s.rim[0] - up * (8.0 * s.size);
+    let mut k = [V2::ZERO; CURL + 3];
+    k[0] = root - up * (8.0 * s.size);
+    k[1] = root;
+    k[2..CURL + 2].copy_from_slice(&s.curl);
+    k[CURL + 2] = s.curl[CURL - 1] * 2.0 - s.curl[CURL - 2];
+    let mut out = [V2::ZERO; LOCK + 1];
+    for (i, o) in out.iter_mut().enumerate() {
+        let u = i as f32 / LOCK as f32 * CURL as f32;
+        let n = (u as usize).min(CURL - 1);
+        *o = catmull(&[k[n], k[n + 1], k[n + 2], k[n + 3]], u - n as f32);
+    }
+    out
+}
+
+fn curl_radius(i: usize) -> f32 {
+    let u = i as f32 / LOCK as f32;
+    lerp(10.0, 2.0, 1.0 - (1.0 - u).powf(1.35))
+}
+
+struct Page {
+    pts: [V2; 9],
+    half: [f32; 9],
+    food: C3,
+    len: f32,
+    alpha: f32,
+}
+
+/// The file, from a flat page to a strand being sucked in.
+fn page(n: &Noodle, mouth: V2, size: f32) -> Page {
+    let t = n.t;
+    let full_h = 21.0 * size;
+    let pull = smooth(0.0, 0.55, t);
+    let tail = n.from.lerp(mouth, smooth(0.35, 1.0, t));
+    let head = n.from.lerp(mouth, smooth(0.0, 0.32, t));
+    let d = mouth - n.from;
+    let axis = if d.len() > 4.0 { d.norm() } else { v(0.0, 1.0) };
+    let axis = v(0.0, 1.0).lerp(axis, smooth(0.0, 0.25, t)).norm();
+    let mut pts = [V2::ZERO; 9];
+    let mut half = [0.0; 9];
+    let side = v(-axis.y, axis.x);
+    let body = full_h * (1.0 - smooth(0.7, 1.0, t));
+    let (a, b) = (tail - axis * body, head + axis * (full_h * (1.0 - pull)));
+    for i in 0..9 {
+        let u = i as f32 / 8.0;
+        let wave = (u * 9.0 - t * 26.0).sin() * 5.0 * pull * (1.0 - u) * (1.0 - smooth(0.75, 1.0, t));
+        pts[i] = a.lerp(b, u) + side * (wave * size);
+        let thin = lerp(1.0, 0.14, smooth(0.0, 0.75, u * 0.8 + pull * 0.7 - 0.25) * pull);
+        half[i] = 15.5 * size * thin * (1.0 - 0.6 * smooth(0.8, 1.0, t));
+    }
+    Page { pts, half, food: n.food.colour(), len: a.dist(b), alpha: 1.0 - smooth(0.97, 1.0, t) }
+}
+
+impl Page {
+    /// Signed distance, position along it in units, and position across it from -1 to 1.
+    fn at(&self, p: V2) -> (f32, f32, f32) {
+        let mut best = (f32::MAX, 0.0, 0.0);
+        for i in 0..8 {
+            let (a, b) = (self.pts[i], self.pts[i + 1]);
+            let ab = b - a;
+            let l = ab.len().max(1e-3);
+            let dir = ab * (1.0 / l);
+            let d = p - a;
+            let along = d.dot(dir);
+            let across = d.x * -dir.y + d.y * dir.x;
+            let u = clamp01(along / l);
+            let h = lerp(self.half[i], self.half[i + 1], u);
+            let over = if i == 0 && along < 0.0 {
+                -along
+            } else if i == 7 && along > l {
+                along - l
+            } else if along < 0.0 || along > l {
+                (along - along.clamp(0.0, l)).abs() * 2.0
+            } else {
+                -1.0e3
+            };
+            let dist = (across.abs() - h).max(over);
+            if dist < best.0 {
+                best = (dist, (i as f32 + u) / 8.0 * self.len, across / h.max(0.1));
+            }
+        }
+        best
+    }
+}
+
+/// The area this moment covers, in the same units as the screen.
+pub fn bounds(s: &Shot) -> Rect {
+    let mut r = Rect::empty_at(s.frame.c);
+    for p in &s.rim {
+        r.include(*p, 3.0);
+    }
+    for p in &s.curl {
+        r.include(*p, 8.0);
+    }
+    for p in &s.feet {
+        r.include(*p, 9.0);
+    }
+    for d in &s.drops {
+        r.include(d.shown, d.r + 4.0);
+    }
+    if let Some(t) = &s.twin {
+        r.include(t.pos, t.r + 8.0);
+    }
+    if let Some(n) = &s.noodle {
+        r.include(n.from, 38.0);
+    }
+    for k in &s.rings {
+        r.include(k.pos, 26.0);
+    }
+    if s.pose.gape > 0.02 {
+        r.include(s.frame.c, 52.0 * s.pose.gape + 20.0);
+    }
+    if s.bubble > 0.0 {
+        r.include(s.frame.c, 40.0);
+    }
+    if s.glow > 0.0 {
+        r.include(s.curl[CURL - 1], 26.0);
+    }
+    r.include(s.base + s.normal * -5.0, 4.0);
+    r
+}
+
+impl Painter {
+    pub fn draw(&mut self, s: &Shot, scale: f32, out: &mut Canvas) {
+        let r = bounds(s);
+        let x = (r.x0 * scale).floor() as i32 - 2;
+        let y = (r.y0 * scale).floor() as i32 - 2;
+        let w = ((r.x1 * scale).ceil() as i32 + 2 - x).clamp(1, 4000) as usize;
+        let h = ((r.y1 * scale).ceil() as i32 + 2 - y).clamp(1, 4000) as usize;
+        out.reset(x, y, w, h);
+        self.draw_into(s, scale, out);
+    }
+
+    /// Draws over whatever part of the scene the canvas covers.
+    pub fn draw_into(&mut self, s: &Shot, scale: f32, out: &mut Canvas) {
+        let (w, h) = (out.w, out.h);
+        let k = 1.0 / scale;
+        let shape = Outline::new(&s.rim);
+        let size = s.size;
+        let up = (s.rim[0] - s.frame.c).norm();
+        let curl = curl_line(s, up);
+        let clen = clamp01(s.pose.curl_len * 1.4);
+        let mut cbox = Rect::empty_at(curl[0]);
+        for p in &curl {
+            cbox.include(*p, 24.0);
+        }
+        let mut radius = [0.0; LOCK + 1];
+        for (i, r) in radius.iter_mut().enumerate() {
+            *r = curl_radius(i) * clen * size;
+        }
+        let right = v(-s.normal.y, s.normal.x);
+        let across = v(-s.up.y, s.up.x);
+        let drops: Vec<(V2, f32)> = s.drops.iter().map(|d| (d.shown, d.r * smooth(0.0, 0.14, d.life))).collect();
+
+        self.field.clear();
+        self.field.resize((w + 2) * (h + 2), 99.0);
+        self.tip.clear();
+        self.tip.resize((w + 2) * (h + 2), 0.0);
+        let world = |i: usize, j: usize| v((out.x as f32 + i as f32 - 0.5) * k, (out.y as f32 + j as f32 - 0.5) * k);
+        for j in 0..h + 2 {
+            for i in 0..w + 2 {
+                let p = world(i, j);
+                let mut d = shape.distance(p);
+                let mut tip = 0.0;
+                if clen > 0.12 && cbox.contains(p) {
+                    let mut c = f32::MAX;
+                    for n in 0..LOCK {
+                        let (q, t) = capsule(p, curl[n], curl[n + 1], radius[n], radius[n + 1]);
+                        if q < c {
+                            c = q;
+                            tip = (n as f32 + t) / LOCK as f32;
+                        }
+                    }
+                    tip *= smooth(-6.0, 6.0, d - c);
+                    d = smin(d, c, 9.0 * size);
+                }
+                for (n, f) in s.feet.iter().enumerate().filter(|_| s.legs > 0.02) {
+                    let q = *f + s.up * (3.2 * size) - p;
+                    if q.x.abs() < 14.0 && q.y.abs() < 14.0 {
+                        let toe = if n == 0 { -1.0 } else { 1.0 };
+                        let grow = size * s.legs;
+                        let a = v((q.dot(across) + toe * 0.8) / 7.4, q.dot(s.up) / 4.4) * (1.0 / grow);
+                        let f = (a.len() - 1.0) * 4.6 * grow;
+                        d = smin(d, f, 2.6 * size);
+                    }
+                }
+                for (c, r) in &drops {
+                    let q = p.dist(*c) - r;
+                    if q < 9.0 {
+                        d = smin(d, q, 5.0);
+                    }
+                }
+                if let Some(t) = &s.twin {
+                    d = smin(d, twin_distance(t, p, s.normal, right), 9.0);
+                }
+                let at = j * (w + 2) + i;
+                self.field[at] = d;
+                self.tip[at] = tip;
+            }
+        }
+
+        self.soften(w + 2, h + 2, (1.7 * scale * size).round().max(1.0) as usize);
+
+        let gape = clamp01(s.pose.gape);
+        let mouth_local = v(0.0, lerp(-3.0, -5.0, gape));
+        let mouth_c = s.frame.to_world(mouth_local);
+        let page = s.noodle.as_ref().map(|n| page(n, s.frame.to_world(v(0.0, -7.0)), size));
+        let face = Face::new(s);
+        let light = v(-0.54, -0.84);
+        let stained = s.stains[0].1;
+        let lead = if s.stains[0].1 > 0.0 { s.stains[0].0 } else { [0.36, 0.45, 0.95] };
+
+        for j in 0..h {
+            for i in 0..w {
+                let at = (j + 1) * (w + 2) + i + 1;
+                let d = self.field[at];
+                let p = world(i + 1, j + 1);
+                let mut px = Px { c: [0.0; 3], a: 0.0 };
+
+                if s.shadow > 0.0 {
+                    let q = p - s.base;
+                    let a = v(q.dot(right) / (30.0 * s.pose.wide * size), q.dot(s.normal) / 3.6);
+                    let l = a.dot(a);
+                    if l < 1.0 {
+                        px.over([0.0, 0.0, 0.03], 0.34 * (1.0 - l) * s.shadow);
+                    }
+                }
+
+                let cov = clamp01(0.5 - d * scale);
+                let halo = clamp01(1.55 - d) * clamp01(d * scale + 1.0);
+                if halo > 0.0 && cov < 1.0 {
+                    px.over(RIM_LIGHT, halo.min(1.0) * 0.62);
+                }
+                if cov > 0.0 {
+                    let gx = (self.soft[at + 1] - self.soft[at - 1]) * 0.5 * scale;
+                    let gy = (self.soft[at + w + 2] - self.soft[at - w - 2]) * 0.5 * scale;
+                    let depth = (-d).max(0.0);
+                    let t = clamp01(depth / (17.0 * size));
+                    let slope = (1.0 - t).powf(1.35);
+                    let g = v(gx, gy).clamp_len(1.0);
+                    let (nx, ny) = (g.x * slope, g.y * slope);
+                    let nz = (1.0 - (nx * nx + ny * ny).min(0.98)).sqrt();
+
+                    let q = s.frame.to_local(p);
+                    let high = clamp01((q.y + 26.0) / 60.0);
+                    let mut glow = EDGE;
+                    let mut lit = [0.36, 0.46, 1.0];
+                    if stained > 0.01 {
+                        let k = dye(q, high, s);
+                        glow = mix(EDGE, [k[0] * 0.72, k[1] * 0.72, k[2] * 0.72], stained * 0.9);
+                        lit = mix(lit, k, stained * 0.95);
+                    }
+                    let mut c = mix(CORE, glow, 0.10 + 0.20 * high + 0.62 * (1.0 - nz).powf(1.4));
+                    if stained > 0.01 {
+                        c = mix(c, lit, 0.30 * stained * wisps(q, s) * nz * (1.0 - 0.5 * high));
+                    }
+                    let tip = self.tip[at];
+                    if tip > 0.0 {
+                        c = mix(c, lead, (0.5 + 0.35 * stained) * tip.powf(1.3));
+                    }
+                    if s.glow > 0.0 {
+                        c = mix(c, [1.0, 0.95, 0.75], s.glow * (0.12 + 0.6 * tip));
+                    }
+                    let toward = nx * light.x + ny * light.y;
+                    let gloss = (toward * 0.80 + nz * 0.60).max(0.0);
+                    c = add(c, [0.62, 0.7, 1.0], 0.22 * gloss.powi(7));
+                    let shine = smooth(0.965, 0.988, gloss);
+                    c = mix(c, [0.94, 0.97, 1.0], shine * 0.93);
+                    let under = (nx * 0.42 + ny * 0.8).max(0.0) * (1.0 - nz);
+                    c = add(c, lit, 0.75 * under);
+                    let thin = lerp(0.88, 1.0, smooth(0.0, 4.0, depth));
+                    px.over(c, cov * thin);
+
+                    if gape > 0.02 {
+                        self::mouth(&mut px, q, gape, s, cov, p, mouth_c);
+                    }
+                    face.paint(&mut px, q, cov, scale);
+                    if let Some(t) = &s.twin {
+                        twin_eyes(&mut px, t, p, s, cov);
+                    }
+                }
+
+                if let Some(g) = &page {
+                    paint_page(&mut px, g, p, scale);
+                }
+                if s.bubble > 0.0 {
+                    let r = (3.0 + 5.5 * s.bubble) * size;
+                    let side = if s.curl[2].x > s.frame.c.x { -1.0 } else { 1.0 };
+                    let c = s.frame.to_world(v(side * 13.0, -8.0)) + v(side * r * 0.8, r * 0.1);
+                    let q = p.dist(c) - r;
+                    if q < 1.0 {
+                        let edge = clamp01(1.0 - (q + 0.6).abs() * 0.9);
+                        px.over([0.75, 0.84, 1.0], 0.16 * clamp01(0.5 - q * scale) + 0.6 * edge);
+                        let g = p.dist(c + v(-r * 0.36, -r * 0.4)) - r * 0.16;
+                        px.over([1.0; 3], 0.9 * clamp01(0.5 - g * scale));
+                    }
+                }
+                for ring in &s.rings {
+                    let r = 5.0 + ring.age * 34.0;
+                    let q = (p.dist(ring.pos) - r).abs();
+                    let a = clamp01(1.4 - q) * (1.0 - ring.age / 0.6);
+                    px.over([0.72, 0.8, 1.0], a * 0.85);
+                }
+                if px.a > 0.0 {
+                    let slot = &mut out.px[j * w + i];
+                    if *slot == 0 {
+                        *slot = px.pack();
+                    } else {
+                        let b = *slot;
+                        let ch = |n: u32| ((b >> n) & 255) as f32 / 255.0;
+                        let under = 1.0 - px.a;
+                        px.c = [px.c[0] + ch(16) * under, px.c[1] + ch(8) * under, px.c[2] + ch(0) * under];
+                        px.a += ch(24) * under;
+                        *slot = px.pack();
+                    }
+                }
+            }
+        }
+    }
+
+    fn soften(&mut self, w: usize, h: usize, r: usize) {
+        self.soft.clone_from(&self.field);
+        for d in self.soft.iter_mut() {
+            *d = d.min(6.0);
+        }
+        for pass in 0..2 {
+            let (lines, len, stride, jump) = if pass == 0 { (h, w, 1, w) } else { (w, h, w, 1) };
+            for l in 0..lines {
+                let at = |i: usize| l * jump + i * stride;
+                self.row.clear();
+                self.row.extend((0..len).map(|i| self.soft[at(i)]));
+                let mut sum: f32 = (0..=r).map(|i| self.row[i.min(len - 1)]).sum::<f32>() + self.row[0] * r as f32;
+                for i in 0..len {
+                    self.soft[at(i)] = sum / (2 * r + 1) as f32;
+                    sum += self.row[(i + r + 1).min(len - 1)] - self.row[i.saturating_sub(r)];
+                }
+            }
+        }
+    }
+
+    /// Footprints, drawn separately because they stay behind.
+    pub fn draw_marks(&mut self, marks: &[Mark], scale: f32, out: &mut Canvas) {
+        let k = 1.0 / scale;
+        for m in marks {
+            let r = m.r + 3.0;
+            let x0 = (((m.pos.x - r) * scale) as i32 - out.x).max(0);
+            let x1 = (((m.pos.x + r) * scale) as i32 + 1 - out.x).min(out.w as i32);
+            let y0 = (((m.pos.y - r) * scale) as i32 - out.y).max(0);
+            let y1 = (((m.pos.y + r) * scale) as i32 + 1 - out.y).min(out.h as i32);
+            let (sin, cos) = m.tilt.sin_cos();
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let p = v((x + out.x) as f32 + 0.5, (y + out.y) as f32 + 0.5) * k - m.pos;
+                    let q = v(p.x * cos + p.y * sin, p.y * cos - p.x * sin);
+                    let rough = (noise(q.x * 0.4 + m.pos.x, q.y * 0.4 + m.pos.y) - 0.5) * 0.3;
+                    let d = (v(q.x / m.r, q.y / (m.r * 0.6)).len() - 1.0 + rough) * m.r * 0.7;
+                    let a = clamp01(0.5 - d * scale) * m.alpha() * 0.88;
+                    if a <= 0.0 {
+                        continue;
+                    }
+                    let edge = clamp01(1.0 + d * 0.7);
+                    let mut px = Px { c: [0.0; 3], a: 0.0 };
+                    px.over(mix(CORE, EDGE, 0.25 + edge * 0.35), a);
+                    let shine = clamp01(1.0 - (q - v(-1.6, -0.9)).len() * 0.8) * m.wet();
+                    px.over([0.9, 0.94, 1.0], shine * a);
+                    out.px[y as usize * out.w + x as usize] = px.pack();
+                }
+            }
+        }
+    }
+}
+
+pub fn marks_bounds(marks: &[Mark]) -> Option<Rect> {
+    let first = marks.first()?;
+    let mut r = Rect::empty_at(first.pos);
+    for m in marks {
+        r.include(m.pos, m.r + 4.0);
+    }
+    Some(r)
+}
+
+/// The colour of the dye at a point, drifting slowly. Favourite food at the top,
+/// second at the bottom, third between.
+fn dye(q: V2, high: f32, s: &Shot) -> C3 {
+    let t = s.time * 0.11;
+    let sway = noise(q.x * 0.045 + t + 7.0, q.y * 0.045 - t) - 0.5;
+    let h = clamp01(high + sway * 0.7);
+    let [a, b, c] = s.stains;
+    let kb = (b.1 / (a.1 + 0.001)).min(1.0);
+    let kc = (c.1 / (a.1 + 0.001)).min(1.0);
+    let low = mix(a.0, b.0, kb * smooth(0.62, 0.20, h));
+    mix(low, c.0, kc * hump(0.38, 0.74, h) * 0.8)
+}
+
+/// Thin threads of dye that have not finished mixing.
+fn wisps(q: V2, s: &Shot) -> f32 {
+    let t = s.time * 0.09;
+    let u = q * 0.05 + s.slosh * 0.12;
+    let w = v(noise(u.x + t, u.y + 3.0) - 0.5, noise(u.x + 40.0, u.y - t) - 0.5);
+    let n = noise(u.x * 1.3 + w.x * 3.2 + 11.0, u.y * 1.3 + w.y * 3.2 - t);
+    let thread = 1.0 - ((n - 0.5).abs() * 5.0).min(1.0);
+    thread * thread * (3.0 - 2.0 * thread)
+}
+
+struct Eye {
+    c: V2,
+    rx: f32,
+    ry: f32,
+    side: f32,
+    show: f32,
+}
+
+struct Face {
+    eyes: [Eye; 2],
+    look: V2,
+    pupil: f32,
+    open: f32,
+    squint: f32,
+    brow: f32,
+    line: f32,
+    smile: f32,
+    mouth: V2,
+    alpha: f32,
+}
+
+impl Face {
+    fn new(s: &Shot) -> Face {
+        let p = &s.pose;
+        let gape = clamp01(p.gape);
+        // Eyes keep their own shape when the body is squashed flat or stretched.
+        let sx = s.frame.ax.len().max(0.2) / s.size;
+        let sy = s.frame.ay.len().max(0.2) / s.size;
+        let keep = |k: f32| k.powf(-0.62);
+        let a = s.yaw + p.turn * 0.55;
+        let y = 5.0 + p.face_y + p.look_y * 2.0 + gape * 11.0;
+        let eye = |side: f32| {
+            let b = a + side * 0.42;
+            let show = smooth(0.02, 0.4, b.cos());
+            Eye {
+                c: v(b.sin() * 23.5 * lerp(1.0, 1.1, gape) + p.look_x * 1.8, y),
+                rx: 6.4 * p.eye * keep(sx) * lerp(0.35, 1.0, clamp01(b.cos() * 1.15)),
+                ry: 7.9 * p.eye * keep(sy) * lerp(1.0, 0.8, gape),
+                side,
+                show,
+            }
+        };
+        Face {
+            eyes: [eye(-1.0), eye(1.0)],
+            look: v(p.look_x, p.look_y),
+            pupil: p.pupil,
+            open: p.open.clamp(0.0, 1.1),
+            squint: clamp01(p.squint),
+            brow: p.brow,
+            line: clamp01(p.mouth) * (1.0 - smooth(0.02, 0.09, gape)),
+            smile: p.smile,
+            mouth: v(a.sin() * 19.0 + p.look_x * 1.5, -6.5 + p.face_y + p.look_y),
+            alpha: s.face,
+        }
+    }
+
+    fn paint(&self, px: &mut Px, q: V2, cov: f32, scale: f32) {
+        if self.alpha <= 0.0 {
+            return;
+        }
+        let aa = scale.max(0.6);
+        for e in &self.eyes {
+            if e.show <= 0.0 {
+                continue;
+            }
+            let d = q - e.c;
+            if d.x.abs() > e.rx + 2.0 || d.y.abs() > e.ry + 2.5 {
+                continue;
+            }
+            let n = v(d.x / e.rx, d.y / e.ry);
+            let ball = (n.len() - 1.0) * e.rx.min(e.ry);
+            let shut = 1.0 - self.open.min(1.0);
+            let slant = -self.brow * e.side * n.x * 0.42 * (1.0 - shut * 0.8);
+            let brow_drop = self.brow.max(0.0) * 0.22 + (-self.brow).max(0.0) * 0.06;
+            let lid = 1.08 - shut * 1.62 - brow_drop - slant - 0.10 * n.x * n.x * (1.0 - shut);
+            let lower = -1.08 + self.squint * (1.28 - 0.62 * n.x * n.x) + shut * 0.62;
+            let above = (n.y - lid) * e.ry;
+            let below = (lower - n.y) * e.ry;
+            let hidden = above.max(below);
+            let ink = ball.max(hidden);
+            let a = clamp01(0.5 - ink * aa) * cov * self.alpha * e.show;
+            // A closed eye leaves a soft line.
+            if ball < 0.5 && lid - lower < 0.34 {
+                let y = (lid + lower) * 0.5 + if self.squint > 0.4 { 0.0 } else { -0.10 + 0.22 * n.x * n.x };
+                let line = ((n.y - y) * e.ry).abs() - 0.85;
+                let end = (n.x.abs() - 0.86) * e.rx;
+                let a = clamp01(0.5 - line.max(end) * aa) * cov * self.alpha * e.show;
+                px.over([0.74, 0.79, 0.98], a * 0.92);
+                continue;
+            }
+            if a <= 0.0 {
+                continue;
+            }
+            let shade = smooth(-0.1, 1.2, n.y) * 0.16;
+            px.over(mix(EYE, [0.55, 0.6, 0.86], shade), a);
+            // Pupils are measured inside the eye, so they squash exactly as it does.
+            let pr = 3.75 * self.pupil;
+            let pc = v(self.look.x * (6.4 - pr * 0.72), self.look.y * (7.9 - pr * 0.9));
+            let pd = v(n.x * 6.4, n.y * 7.9) - pc;
+            let pupil = v(pd.x, pd.y * 0.92).len() - pr;
+            px.over(PUPIL, clamp01(0.5 - pupil * aa) * a);
+            let glint = (pd - v(-pr * 0.34, pr * 0.40)).len() - pr * 0.31;
+            px.over([1.0; 3], clamp01(0.5 - glint * aa) * a * 0.96);
+        }
+        if self.line > 0.02 {
+            let d = q - self.mouth;
+            let half = lerp(2.4, 5.2, self.smile.abs());
+            let x = d.x / half;
+            if x.abs() < 1.4 && d.y.abs() < 6.0 {
+                let y = (x * x - 0.45) * 3.0 * self.smile;
+                let slope = (2.0 * x * 3.0 * self.smile / half).abs();
+                let line = ((d.y - y).abs() / (1.0 + slope * slope).sqrt() - 0.95).max((x.abs() - 1.0) * half);
+                px.over([0.80, 0.84, 1.0], clamp01(0.5 - line * aa) * self.line * cov * self.alpha * 0.95);
+            }
+        }
+    }
+}
+
+fn mouth(px: &mut Px, q: V2, gape: f32, s: &Shot, cov: f32, _p: V2, _c: V2) {
+    let small = gape < 0.12;
+    let rx = if small { 2.0 + gape * 26.0 } else { lerp(4.6, 27.5, smooth(0.08, 0.95, gape)) };
+    let ry = if small { 2.0 + gape * 26.0 } else { lerp(4.4, 21.0, smooth(0.08, 1.0, gape)) };
+    let c = v(s.pose.turn * 6.0 + s.yaw.sin() * 16.0, lerp(-7.0, -5.0, gape));
+    let d = q - c;
+    let n = v(d.x / rx, d.y / ry);
+    let l = (n.x.abs().powf(2.4) + n.y.abs().powf(2.2)).powf(1.0 / 2.3);
+    let e = (l - 1.0) * rx.min(ry);
+    let a = clamp01(0.5 - e * 1.1) * cov;
+    let lip = clamp01(1.3 - (e - 0.3).abs()) * cov;
+    px.over([0.42, 0.48, 0.9], lip * 0.5);
+    if a <= 0.0 {
+        return;
+    }
+    let deep = clamp01(-e / 9.0);
+    px.over(if small { THROAT } else { mix(GUM, THROAT, smooth(0.0, 0.8, deep)) }, a);
+    if !small {
+        let t = v(d.x / (rx * 0.62), (d.y + ry * 0.92) / (ry * 0.78));
+        let tongue = (t.len() - 1.0) * ry * 0.6;
+        let groove = 1.0 - 0.20 * clamp01(1.0 - d.x.abs() * 0.7);
+        let col = [TONGUE[0] * groove, TONGUE[1] * groove, TONGUE[2] * groove];
+        px.over(mix(col, THROAT, 0.35 * smooth(-0.6, 0.3, t.y)), clamp01(0.5 - tongue) * a);
+        // Small round teeth along the top, more of them the wider it opens.
+        let k = smooth(0.18, 0.5, gape);
+        if k > 0.0 {
+            let step = 6.4;
+            let slot = (d.x / step).round();
+            let x = d.x - slot * step;
+            let at = (slot * step / rx).abs();
+            if at < 0.86 {
+                let roof = ry * (1.0 - at.powf(2.4)).powf(1.0 / 2.2);
+                let long = 5.4 * k * (1.0 - at * at * 0.55);
+                let tooth = (v(x / 2.7, (d.y - roof) / long).len() - 1.0) * 2.7;
+                px.over([0.98, 0.95, 0.88], clamp01(0.5 - tooth) * a);
+            }
+        }
+    }
+}
+
+fn twin_distance(t: &Twin, p: V2, normal: V2, right: V2) -> f32 {
+    let k = t.squash.x.clamp(0.4, 1.6);
+    let q = p - t.pos;
+    let a = v(q.dot(right) * k.sqrt(), q.dot(normal) / k);
+    let body = a.len() - t.r;
+    let bump = (v(q.dot(right) - 1.5, q.dot(normal) - t.r * k - 1.0)).len() - 3.0;
+    smin(body, bump, 7.0)
+}
+
+fn twin_eyes(px: &mut Px, t: &Twin, p: V2, s: &Shot, cov: f32) {
+    let right = v(-s.normal.y, s.normal.x);
+    let q = p - t.pos;
+    let (x, y) = (q.dot(right), q.dot(s.normal));
+    let face = if (t.pos - s.frame.c).dot(right) > 0.0 { -1.0 } else { 1.0 };
+    let cov = cov * smooth(24.0, 34.0, t.pos.dist(s.frame.c));
+    for side in [-1.0f32, 1.0] {
+        let d = v(x - side * 5.0 - face * 2.0, y - 2.5);
+        let e = v(d.x / 3.3, d.y / (4.2 * t.blink.max(0.12)));
+        let a = clamp01(0.5 - (e.len() - 1.0) * 3.3) * cov;
+        px.over(EYE, a);
+        let g = (d - v(face * 1.0, 0.2)).len() - 2.1;
+        px.over(PUPIL, clamp01(0.5 - g) * a);
+    }
+}
+
+fn paint_page(px: &mut Px, g: &Page, p: V2, scale: f32) {
+    let (d, along, across) = g.at(p);
+    if d > 2.0 {
+        return;
+    }
+    px.over([0.05, 0.06, 0.16], clamp01(1.4 - d.max(0.0)) * 0.34 * g.alpha);
+    let a = clamp01(0.5 - d * scale) * g.alpha;
+    if a <= 0.0 {
+        return;
+    }
+    let u = along / g.len.max(1.0);
+    let mut c = PAPER;
+    if u < 0.3 {
+        c = g.food;
+    } else {
+        let row = (u * 13.0).fract();
+        if row > 0.35 && row < 0.62 && across.abs() < 0.68 && u < 0.92 {
+            c = mix(PAPER, g.food, 0.42);
+        }
+    }
+    c = mix(c, [0.55, 0.58, 0.72], across.abs().powi(3) * 0.35);
+    px.over(c, a);
+}
+
+pub fn food_colour(f: Food) -> C3 {
+    f.colour()
+}

@@ -1,0 +1,7 @@
+[package]
+name = "blot-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "The body, mind and drawing of Blot, with no operating system code"

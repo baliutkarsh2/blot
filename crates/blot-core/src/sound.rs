@@ -1,0 +1,121 @@
+use crate::blot::Sound;
+use crate::math::*;
+
+const RATE: f32 = 32_000.0;
+
+fn env(t: f32, attack: f32, len: f32) -> f32 {
+    if t >= len {
+        return 0.0;
+    }
+    let rise = clamp01(t / attack);
+    let fall = 1.0 - t / len;
+    rise * fall * fall
+}
+
+/// Runs a tone whose pitch is a function of time.
+struct Tone(f32);
+impl Tone {
+    fn at(&mut self, hz: f32) -> f32 {
+        self.0 = (self.0 + hz / RATE).fract();
+        (self.0 * TAU).sin()
+    }
+}
+
+/// A short soft sound, made from nothing, as 16 bit mono samples.
+pub fn samples(s: Sound, seed: u64) -> Vec<i16> {
+    let mut rng = Rng::new(seed);
+    let bend = rng.range(0.93, 1.07);
+    let long = match s {
+        Sound::Plop => 0.22,
+        Sound::Boing => 0.24,
+        Sound::Slurp => 0.75,
+        Sound::Crunch => 0.12,
+        Sound::Gulp => 0.26,
+        Sound::Burp => 0.48,
+        Sound::Tap => 0.09,
+        Sound::Purr => 1.2,
+        Sound::Aha => 0.5,
+        Sound::Pop => 0.08,
+    };
+    let (mut a, mut b) = (Tone(0.0), Tone(0.0));
+    let (mut low, mut band) = (0.0f32, 0.0f32);
+    let n = (long * RATE) as usize;
+    let mut out = Vec::with_capacity(n);
+    for i in 0..n {
+        let t = i as f32 / RATE;
+        let white = rng.f() * 2.0 - 1.0;
+        let mut through = |hz: f32, q: f32, x: f32| {
+            let k = 2.0 * (PI * hz / RATE).sin();
+            low += k * band;
+            let high = x - low - q * band;
+            band += k * high;
+            band
+        };
+        let x = match s {
+            Sound::Plop => {
+                let bubble = a.at(bend * (260.0 + 900.0 * smooth(0.02, 0.10, t))) * env((t - 0.02).max(0.0), 0.006, 0.10);
+                b.at(bend * (150.0 - 70.0 * clamp01(t / 0.12))) * env(t, 0.004, 0.2) * 0.8 + bubble * 0.45
+            }
+            Sound::Boing => {
+                let hz = bend * (240.0 + 260.0 * smooth(0.0, 0.16, t) + (t * 210.0).sin() * 12.0);
+                a.at(hz) * env(t, 0.012, long) * 0.5
+            }
+            Sound::Slurp => {
+                let hz = 380.0 + 1900.0 * smooth(0.0, 0.7, t);
+                through(hz, 0.35, white) * env(t, 0.12, long) * (0.75 + 0.25 * (t * 150.0).sin()) * 0.55
+            }
+            Sound::Crunch => {
+                let gate = if (t * 46.0).fract() < 0.45 { 1.0 } else { 0.15 };
+                through(1500.0 * bend, 0.7, white) * env(t, 0.002, long) * gate * 0.6
+            }
+            Sound::Gulp => {
+                let hz = bend * (230.0 - 130.0 * smooth(0.0, 0.1, t) + 170.0 * smooth(0.12, 0.2, t));
+                a.at(hz) * env(t, 0.01, long) * 0.8
+            }
+            Sound::Burp => {
+                let hz = bend * (96.0 - 26.0 * t + (t * 63.0).sin() * 9.0);
+                let raw = a.at(hz) + 0.6 * b.at(hz * 2.02) + white * 0.12;
+                through(620.0, 0.6, raw) * env(t, 0.03, long) * 0.5
+            }
+            Sound::Tap => {
+                let click = a.at(bend * 1150.0) * env(t, 0.001, 0.05) + b.at(bend * 2450.0) * env(t, 0.001, 0.025) * 0.5;
+                click * 0.55
+            }
+            Sound::Purr => {
+                let beat = 0.55 + 0.45 * (t * TAU * 23.0).sin();
+                a.at(bend * 92.0) * beat * smooth(0.0, 0.2, t) * (1.0 - smooth(0.8, 1.2, t)) * 0.35
+            }
+            Sound::Aha => {
+                let one = a.at(bend * 740.0) * env(t, 0.004, 0.26);
+                let two = b.at(bend * 1110.0) * env((t - 0.09).max(0.0), 0.004, 0.4) * if t > 0.09 { 1.0 } else { 0.0 };
+                (one + two) * 0.32
+            }
+            Sound::Pop => a.at(bend * (420.0 + 900.0 * clamp01(t / 0.05))) * env(t, 0.003, long) * 0.6,
+        };
+        out.push((x.clamp(-1.0, 1.0) * 9_500.0) as i16);
+    }
+    out
+}
+
+/// The same sound as a complete WAV file.
+pub fn wav(s: Sound, seed: u64) -> Vec<u8> {
+    let pcm = samples(s, seed);
+    let bytes = pcm.len() as u32 * 2;
+    let mut f = Vec::with_capacity(44 + bytes as usize);
+    f.extend(b"RIFF");
+    f.extend((36 + bytes).to_le_bytes());
+    f.extend(b"WAVEfmt ");
+    f.extend(16u32.to_le_bytes());
+    f.extend(1u16.to_le_bytes());
+    f.extend(1u16.to_le_bytes());
+    f.extend((RATE as u32).to_le_bytes());
+    f.extend((RATE as u32 * 2).to_le_bytes());
+    f.extend(2u16.to_le_bytes());
+    f.extend(16u16.to_le_bytes());
+    f.extend(b"data");
+    f.extend(bytes.to_le_bytes());
+    for x in pcm {
+        f.extend(x.to_le_bytes());
+    }
+    f
+}
