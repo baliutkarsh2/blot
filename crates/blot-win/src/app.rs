@@ -90,6 +90,7 @@ pub struct App {
     pub(crate) senses: Senses,
     pub(crate) eyes: Eyes,
     pub(crate) store: Store,
+    #[cfg_attr(not(feature = "puppet"), allow(dead_code))]
     pub(crate) mouth: IDropTarget,
     painter: Painter,
     canvas: Canvas,

@@ -3,6 +3,8 @@ use crate::ink::*;
 use crate::math::*;
 use crate::mind::*;
 use crate::pose::*;
+use crate::shape::Shape;
+use crate::shapes;
 use crate::world::*;
 use std::collections::VecDeque;
 
@@ -163,6 +165,13 @@ pub struct Shot {
     pub bubble: f32,
     pub glow: f32,
     pub ledge: Option<Ledge>,
+    pub shape: &'static Shape,
+    pub sway: V2,
+    pub tail_root: V2,
+    /// Which side the tail is on.
+    pub side: f32,
+    /// 1 in the air, 0 on its feet.
+    pub air: f32,
 }
 
 pub struct Blot {
@@ -222,6 +231,7 @@ pub struct Blot {
     attention: f32,
     credit: f32,
     next_prank: f32,
+    since_typed: f32,
     pub pranks: u32,
     pub tricks_done: u32,
     food_at: Option<(V2, Food)>,
@@ -239,6 +249,7 @@ pub struct Blot {
     glow: f32,
     hatched: bool,
     ledge: Option<Ledge>,
+    air: f32,
 }
 
 impl Blot {
@@ -282,7 +293,7 @@ impl Blot {
             rng: Rng::new(mind.seed ^ mind.last_seen.to_bits()),
             quirks,
             mind,
-            body: Body::new(at),
+            body: Body::new(at, shapes::blot()),
             act: Act::Rest { dur: 1.0 },
             on: On::Floor,
             marks: Vec::new(),
@@ -329,6 +340,7 @@ impl Blot {
             attention: 0.0,
             credit: 12.0,
             next_prank: 0.0,
+            since_typed: 99.0,
             pranks: 0,
             tricks_done: 0,
             food_at: None,
@@ -345,6 +357,7 @@ impl Blot {
             glow: 0.0,
             hatched: true,
             ledge: None,
+            air: 0.0,
         }
     }
 
@@ -513,6 +526,21 @@ impl Blot {
     pub fn prank(&mut self, p: Prank, s: &Senses) {
         self.interrupt(Act::Plot);
         self.plan_prank(p, s);
+    }
+
+    /// Takes on a shape at once.
+    pub fn wear(&mut self, shape: &'static Shape) {
+        self.body.shape = shape;
+        self.body.snap();
+    }
+
+    pub fn shape(&self) -> &'static Shape {
+        self.body.shape
+    }
+
+    /// Melts into a puddle and rises as somebody else.
+    pub fn turn_into(&mut self, shape: &'static Shape) {
+        self.wear(shape);
     }
 
     pub fn nap(&mut self) {
@@ -685,8 +713,11 @@ impl Blot {
         self.age_ink(dt, s);
         if self.ghost {
             self.body.vel = self.vel;
+            self.body.follow();
             return;
         }
+        let up = if self.on == On::Air || self.alt > 3.0 { 1.0 } else { 0.0 };
+        self.air = lerp(self.air, up, clamp01(dt * 9.0));
         self.body.curl_side = lerp(self.body.curl_side, -self.dir, clamp01(dt * 7.0));
         self.body.step(&pose, dt);
     }
@@ -698,6 +729,17 @@ impl Blot {
         let vel = if first || dt <= 0.0 { V2::ZERO } else { d * (1.0 / dt) };
         self.cursor_v = self.cursor_v.lerp(vel, clamp01(dt * 18.0));
         self.cursor_still = if d.len() > 0.5 && !first { 0.0 } else { self.cursor_still + dt };
+
+        self.since_typed = if s.typed { 0.0 } else { self.since_typed + dt };
+        if (self.act.is_prank() || self.plan.iter().any(|a| a.is_prank())) && (s.typed || s.mic) {
+            // Work comes first, so it slips away without a scene.
+            self.plan.clear();
+            if matches!(self.on, On::Glass(_)) {
+                self.hop_off_glass(s);
+            } else if self.act.is_prank() {
+                self.set(Act::Rest { dur: 8.0 });
+            }
+        }
 
         let present = s.idle < 120.0;
         let asleep = self.asleep();
@@ -1220,7 +1262,7 @@ impl Blot {
 
     fn plan_mischief(&mut self, s: &Senses) -> bool {
         let n = self.mind.neglect / 60.0 * lerp(0.85, 1.2, self.quirks.bold);
-        let blocked = self.calm || s.mic || s.typed || s.idle > 60.0 || self.time < self.next_prank;
+        let blocked = self.calm || s.mic || self.since_typed < 25.0 || s.idle > 60.0 || self.time < self.next_prank;
         if n < 40.0 || blocked || !(self.cursor_still < 40.0) {
             return false;
         }
@@ -2510,6 +2552,11 @@ impl Blot {
             bubble: self.bubble,
             glow: self.glow,
             ledge: self.ledge,
+            shape: self.body.shape,
+            sway: self.body.sway(),
+            tail_root: self.body.curl_root(),
+            side: self.body.curl_side,
+            air: self.air,
         }
     }
 }

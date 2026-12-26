@@ -1,5 +1,6 @@
 use crate::math::*;
 use crate::pose::*;
+use crate::shape::{Build, Root, Shape};
 
 pub const RIM: usize = 16;
 pub const CURL: usize = 5;
@@ -36,6 +37,10 @@ pub struct Body {
     pub grounded: bool,
     /// Which way is up from the surface it stands on.
     pub normal: V2,
+    pub shape: &'static Shape,
+    /// A loose point above the head. Ears and wings lag behind the way it does.
+    tuft: V2,
+    tuft_v: V2,
     carry: f32,
 }
 
@@ -59,19 +64,20 @@ impl Frame {
     }
 }
 
-fn outline(p: &Pose, i: usize) -> V2 {
+fn outline(p: &Pose, i: usize, b: &Build) -> V2 {
     let a = i as f32 / RIM as f32 * TAU;
-    let up = (1.0 + a.cos()) * 0.5;
-    let pinch = 1.0 - p.tip * 0.5 * smooth(0.5, 1.0, up);
-    let belly = 1.0 + p.belly * (0.62 - up) * 1.15;
-    let hx = a.sin() * R * p.wide * pinch * belly;
-    let hy = ((up - 0.05).max(0.0) / 0.95) * TALL * p.tall;
+    let square = |x: f32| x.signum() * x.abs().powf(1.0 - 0.45 * b.boxy);
+    let up = (1.0 + square(a.cos())) * 0.5;
+    let pinch = 1.0 - p.tip * b.tip * 0.5 * smooth(0.5, 1.0, up);
+    let belly = 1.0 + (p.belly + b.belly) * (0.62 - up) * 1.15;
+    let hx = square(a.sin()) * R * p.wide * b.wide * pinch * belly;
+    let hy = ((up - 0.05).max(0.0) / 0.95) * TALL * p.tall * b.tall;
     let k = up * p.tall;
     v(hx + p.lean * hy + p.bend * k * k * R, hy + 3.0 + p.lift)
 }
 
 impl Body {
-    pub fn new(base: V2) -> Body {
+    pub fn new(base: V2, shape: &'static Shape) -> Body {
         let pose = Pose::default();
         let mut b = Body {
             rim: [V2::ZERO; RIM],
@@ -88,6 +94,9 @@ impl Body {
             curl_side: -1.0,
             grounded: true,
             normal: v(0.0, -1.0),
+            shape,
+            tuft: base,
+            tuft_v: V2::ZERO,
             carry: 0.0,
         };
         b.snap();
@@ -115,9 +124,10 @@ impl Body {
     pub fn snap(&mut self) {
         let p = self.springs.now();
         for i in 0..RIM {
-            self.rim[i] = self.local(outline(&p, i));
+            self.rim[i] = self.local(outline(&p, i, &self.shape.build));
             self.rim_v[i] = self.vel;
         }
+        (self.tuft, self.tuft_v) = (self.crown(), self.vel);
         for i in 0..CURL {
             self.curl[i] = self.curl_target(&p, i);
             self.curl_v[i] = self.vel;
@@ -130,6 +140,7 @@ impl Body {
 
     pub fn shift(&mut self, d: V2) {
         self.base += d;
+        self.tuft += d;
         for p in self.rim.iter_mut().chain(self.curl.iter_mut()) {
             *p += d;
         }
@@ -137,6 +148,14 @@ impl Body {
             f.pos += d;
             f.from += d;
             f.to += d;
+        }
+    }
+
+    /// For long simulations that skip the soft parts, moves them along stiffly.
+    pub fn follow(&mut self) {
+        let d = self.base + self.normal * (26.0 * self.size) - self.center();
+        for p in self.rim.iter_mut().chain(self.curl.iter_mut()) {
+            *p += d;
         }
     }
 
@@ -159,8 +178,44 @@ impl Body {
         self.local(v(side * FOOT_GAP * lerp(1.0, wide, 0.7), 0.0))
     }
 
+    fn crown(&self) -> V2 {
+        self.local(v(0.0, 56.0 * self.shape.build.tall))
+    }
+
+    /// How far soft parts are trailing behind the body.
+    pub fn sway(&self) -> V2 {
+        (self.tuft - self.crown()).clamp_len(15.0)
+    }
+
     pub fn curl_root(&self) -> V2 {
-        self.rim[0] - self.up() * (3.0 * self.size)
+        let from_middle = |x: f32, y: f32| {
+            let p = self.springs.now();
+            self.local(v(x * p.wide, (y + 24.5 * self.shape.build.tall) * p.tall + 3.0 + p.lift))
+        };
+        match &self.shape.tail {
+            Some(t) if t.root == Root::Tail => {
+                from_middle(self.curl_side * (self.shape.half_width(t.y) - t.r0 * 0.9), t.y)
+            }
+            Some(t) if t.root == Root::Trunk => from_middle(-self.curl_side * 10.0, t.y),
+            _ => self.rim[0] - self.up() * (3.0 * self.size),
+        }
+    }
+
+    /// Angle of a piece of the curl, measured from straight up, and its length.
+    fn curl_piece(&self, p: &Pose, n: usize) -> (f32, f32) {
+        let side = self.curl_side;
+        let n = n as f32;
+        let body = p.lean + p.bend * 0.8;
+        match &self.shape.tail {
+            Some(t) if t.root == Root::Tail => {
+                (side * (1.32 + 0.62 * p.curl_a - p.curl_k * 0.95 * t.hook * n), t.len / CURL as f32)
+            }
+            // A trunk hangs down in front and curls up with interest.
+            Some(t) if t.root == Root::Trunk => {
+                (PI + side * (0.12 + (0.62 - 0.5 * p.curl_a).max(0.0) * p.curl_k * 1.5 * n), t.len / CURL as f32)
+            }
+            _ => (body + side * (p.curl_a + p.curl_k * n), 7.9 - n * 0.42),
+        }
     }
 
     /// Where a point of the curl belongs. Half follows the shape as designed and
@@ -168,11 +223,10 @@ impl Body {
     fn curl_target(&self, p: &Pose, i: usize) -> V2 {
         let up = self.up();
         let right = self.right();
-        let start = (p.lean + p.bend * 0.8) + self.curl_side * p.curl_a;
         let mut at = self.curl_root();
         for n in 0..=i {
-            let a = start + self.curl_side * p.curl_k * n as f32;
-            let step = (up * a.cos() + right * a.sin()) * ((7.9 - n as f32 * 0.42) * p.curl_len * self.size);
+            let (a, len) = self.curl_piece(p, n);
+            let step = (up * a.cos() + right * a.sin()) * (len * p.curl_len * self.size);
             if n == i && i > 0 {
                 return (at + step).lerp(self.curl[i - 1] + step, 0.45);
             }
@@ -189,6 +243,7 @@ impl Body {
         for q in &mut self.curl_v {
             *q += impulse * 1.3;
         }
+        self.tuft_v += impulse * 0.8;
     }
 
     pub fn flick(&mut self, power: f32) {
@@ -196,6 +251,7 @@ impl Body {
         for (i, q) in self.curl_v.iter_mut().enumerate() {
             *q += r * (power * (i as f32 + 1.0) / CURL as f32);
         }
+        self.tuft_v += r * (power * 0.35);
     }
 
     pub fn step(&mut self, target: &Pose, dt: f32) {
@@ -212,7 +268,7 @@ impl Body {
         let up = self.up();
         let mut want = [V2::ZERO; RIM];
         for (i, w) in want.iter_mut().enumerate() {
-            *w = self.local(outline(&p, i));
+            *w = self.local(outline(&p, i, &self.shape.build));
         }
         let gap = area(&want) - area(&self.rim);
         let press = (gap / (R * TALL * 2.0 * self.size)).clamp(-0.6, 0.6) * 5200.0;
@@ -252,11 +308,14 @@ impl Body {
         for i in 0..CURL {
             let prev = if i == 0 { self.curl_root() } else { self.curl[i - 1] };
             let d = self.curl[i] - prev;
-            let max = 9.0 * p.curl_len.max(0.3) * self.size;
+            let max = self.curl_piece(&p, i).1.max(7.0) * 1.16 * p.curl_len.max(0.3) * self.size;
             if d.len() > max {
                 self.curl[i] = prev + d.norm() * max;
             }
         }
+        let (w, crown) = (TAU * 4.6, self.crown());
+        self.tuft_v += ((crown - self.tuft) * (w * w) + (self.vel - self.tuft_v) * (0.62 * w)) * H;
+        self.tuft += self.tuft_v * H;
         let hang = if self.grounded { None } else { Some(self.frame()) };
         for j in 0..2 {
             // In the air the feet belong to the body, wherever it has wobbled to.
@@ -337,7 +396,7 @@ impl Body {
         let mut mean = V2::ZERO;
         let mut q = [V2::ZERO; RIM];
         for (i, k) in q.iter_mut().enumerate() {
-            *k = outline(&rest, i);
+            *k = outline(&rest, i, &self.shape.build);
             mean += *k;
         }
         mean = mean * (1.0 / RIM as f32);

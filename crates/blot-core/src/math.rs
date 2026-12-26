@@ -14,6 +14,10 @@ pub const fn v(x: f32, y: f32) -> V2 {
 }
 
 impl V2 {
+    pub fn rotate(self, a: f32) -> V2 {
+        let (s, c) = a.sin_cos();
+        V2 { x: self.x * c - self.y * s, y: self.x * s + self.y * c }
+    }
     pub const ZERO: V2 = v(0.0, 0.0);
 
     pub fn dot(self, o: V2) -> f32 {
