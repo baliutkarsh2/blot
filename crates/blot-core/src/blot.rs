@@ -14,7 +14,7 @@ const LIVELY: f32 = 0.095;
 const MAX_MARKS: usize = 80;
 pub const UNDO_SECONDS: f32 = 10.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Sound {
     Plop,
     Boing,

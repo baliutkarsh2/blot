@@ -1,0 +1,787 @@
+//! Runs Blot on the real desktop. One thread owns everything you see. Files are
+//! handled on another, so a slow disk never makes it stutter.
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use blot_core::clip::Recorder;
+use blot_core::paint::{marks_bounds, Canvas, Painter};
+use blot_core::{v, Act, Blot, Event, Food, Senses, Trick, V2};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Ole::*;
+use windows::Win32::System::Power::*;
+use windows::Win32::System::RemoteDesktop::*;
+use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::*;
+
+use crate::eyes::{self, Eyes};
+use crate::menu::{self, Item, Tray};
+use crate::mouth::Mouth;
+use crate::sprite::Sprite;
+use crate::store::{self, Job, Meal, Reply, Settings, Store};
+use crate::voice::Voice;
+
+const HALO: f32 = 74.0;
+const HOTKEY: i32 = 1;
+const HELLO: u32 = WM_APP + 2;
+
+const CLIP: u32 = 1;
+const CLIPS: u32 = 2;
+const CALM: u32 = 3;
+const SOUND: u32 = 4;
+const LOGIN: u32 = 5;
+const BREAK: u32 = 6;
+const QUIT: u32 = 7;
+const MEAL: u32 = 100;
+
+#[derive(Debug)]
+pub enum Msg {
+    FoodNear(i32, i32, Food),
+    FoodGone,
+    Dropped(i32, i32, Vec<PathBuf>),
+    Press(i32, i32),
+    Release,
+    Menu,
+    Call,
+    Clip,
+    Pick(u32),
+    ScreenOff(bool),
+    Locked(bool),
+    Display,
+    TrayLost,
+    Save,
+    Quit,
+}
+
+thread_local! {
+    static INBOX: RefCell<VecDeque<Msg>> = const { RefCell::new(VecDeque::new()) };
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static TRAY_LOST: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
+}
+
+pub fn post(m: Msg) {
+    INBOX.with(|i| i.borrow_mut().push_back(m));
+}
+
+/// Something is on its way down while Windows moves the file.
+struct Bowl {
+    at: V2,
+    food: Food,
+}
+
+pub struct App {
+    pub(crate) blot: Blot,
+    pub(crate) senses: Senses,
+    pub(crate) eyes: Eyes,
+    pub(crate) store: Store,
+    pub(crate) mouth: IDropTarget,
+    painter: Painter,
+    canvas: Canvas,
+    print_canvas: Canvas,
+    sprite: Sprite,
+    prints: Sprite,
+    printed: Instant,
+    tray: Tray,
+    voice: Voice,
+    settings: Settings,
+    meals: Vec<Meal>,
+    jobs: Sender<Job>,
+    replies: Receiver<Reply>,
+    bowl: Option<Bowl>,
+    plate: VecDeque<(Food, u64, V2)>,
+    /// Waiting to be dropped a second time.
+    asked: Option<(Vec<PathBuf>, Instant)>,
+    note: Option<String>,
+    recorder: Recorder,
+    behind: Option<u64>,
+    last: Instant,
+    pub(crate) frames: u64,
+    saved: Instant,
+    want_save: bool,
+    raised: Instant,
+    pressed_at: Option<V2>,
+    away_until: Option<Instant>,
+    screen_off: bool,
+    locked: bool,
+    want_menu: bool,
+    pub(crate) quit: bool,
+}
+
+unsafe extern "system" fn on_sprite(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    let at = || ((b.0 & 0xffff) as i16 as i32, (b.0 >> 16 & 0xffff) as i16 as i32);
+    unsafe {
+        match m {
+            WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
+            WM_SETCURSOR => {
+                if let Ok(c) = LoadCursorW(None, IDC_HAND) {
+                    SetCursor(Some(c));
+                }
+                return LRESULT(1);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                SetCapture(w);
+                let mut p = POINT { x: at().0, y: at().1 };
+                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(w, &mut p);
+                post(Msg::Press(p.x, p.y));
+            }
+            WM_LBUTTONUP => {
+                let _ = ReleaseCapture();
+            }
+            WM_CAPTURECHANGED => post(Msg::Release),
+            WM_RBUTTONUP => post(Msg::Menu),
+            WM_MOUSEWHEEL | WM_MOUSEHWHEEL => pass_wheel(m, a, b),
+            _ => return DefWindowProcW(w, m, a, b),
+        }
+    }
+    LRESULT(0)
+}
+
+/// Scrolling over Blot should scroll the page underneath.
+fn pass_wheel(m: u32, a: WPARAM, b: LPARAM) {
+    APP.with(|app| {
+        let app = app.try_borrow();
+        let Some(app) = app.as_ref().ok().and_then(|a| a.as_ref()) else { return };
+        if let Some(under) = app.senses.window_at(app.senses.cursor) {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(under.id as isize as *mut _)), m, a, b);
+            }
+        }
+    });
+}
+
+unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    match m {
+        menu::TRAY => match b.0 as u32 & 0xffff {
+            WM_CONTEXTMENU => post(Msg::Menu),
+            NIN_SELECT => post(Msg::Call),
+            _ => {}
+        },
+        HELLO => post(Msg::Call),
+        WM_HOTKEY => post(Msg::Clip),
+        WM_TIMER => pulse(),
+        WM_DISPLAYCHANGE | WM_DPICHANGED => post(Msg::Display),
+        WM_WTSSESSION_CHANGE => match a.0 as u32 {
+            WTS_SESSION_LOCK => post(Msg::Locked(true)),
+            WTS_SESSION_UNLOCK => post(Msg::Locked(false)),
+            _ => {}
+        },
+        WM_POWERBROADCAST if a.0 as u32 == PBT_POWERSETTINGCHANGE => {
+            let s = unsafe { &*(b.0 as *const POWERBROADCAST_SETTING) };
+            if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+                post(Msg::ScreenOff(s.Data[0] == 0));
+            }
+            return LRESULT(1);
+        }
+        WM_ENDSESSION if a.0 != 0 => {
+            post(Msg::Save);
+            pulse();
+        }
+        WM_CLOSE => post(Msg::Quit),
+        _ if m == TRAY_LOST.with(|t| *t) => post(Msg::TrayLost),
+        _ => return unsafe { DefWindowProcW(w, m, a, b) },
+    }
+    LRESULT(0)
+}
+
+fn pulse() {
+    APP.with(|a| {
+        if let Ok(mut a) = a.try_borrow_mut() {
+            if let Some(a) = a.as_mut() {
+                a.step();
+            }
+        }
+    });
+}
+
+pub fn run() {
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let store = Store::open();
+        let name = store.home.to_string_lossy().to_lowercase().replace(['\\', ':'], "_");
+        let lock = CreateMutexW(None, true, &HSTRING::from(format!("Local\\Blot{name}")));
+        if lock.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
+            // Opening it twice just calls over the one that is already here.
+            if let Ok(w) = FindWindowW(w!("BlotControl"), None) {
+                let _ = PostMessageW(Some(w), HELLO, WPARAM(0), LPARAM(0));
+            }
+            return;
+        }
+        if OleInitialize(None).is_err() {
+            return;
+        }
+        menu::follow_theme();
+        if let Ok(app) = App::new(store) {
+            APP.with(|a| *a.borrow_mut() = Some(app));
+            live();
+            APP.with(|a| a.borrow_mut().take());
+        }
+        OleUninitialize();
+    }
+}
+
+fn live() {
+    let mut due = Instant::now();
+    loop {
+        let mut woken = false;
+        unsafe {
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&m);
+                DispatchMessageW(&m);
+            }
+        }
+        woken |= INBOX.with(|i| !i.borrow().is_empty()) || eyes::changed();
+        if !woken && Instant::now() < due {
+            rest(due);
+            continue;
+        }
+        let (wait, menu, owner, quit) = APP.with(|a| {
+            let mut a = a.borrow_mut();
+            let a = a.as_mut().unwrap();
+            let wait = a.step();
+            let menu = std::mem::take(&mut a.want_menu).then(|| a.menu());
+            (wait, menu, a.tray_owner(), a.quit)
+        });
+        if quit {
+            return;
+        }
+        if let Some(items) = menu {
+            let picked = menu::choose(owner, &items);
+            post(Msg::Pick(picked));
+            continue;
+        }
+        if wait < Duration::from_millis(18) {
+            // Wait for the screen itself, so motion is even.
+            unsafe {
+                if DwmFlush().is_err() {
+                    std::thread::sleep(wait);
+                }
+            }
+            due = Instant::now();
+        } else {
+            due = Instant::now() + wait;
+        }
+    }
+}
+
+fn rest(due: Instant) {
+    let ms = due.saturating_duration_since(Instant::now()).as_millis() as u32 + 1;
+    unsafe {
+        MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+}
+
+fn class(name: PCWSTR, f: WNDPROC) {
+    unsafe {
+        let c = WNDCLASSW {
+            lpfnWndProc: f,
+            hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+            lpszClassName: name,
+            ..Default::default()
+        };
+        RegisterClassW(&c);
+    }
+}
+
+impl App {
+    fn new(store: Store) -> Result<App> {
+        class(w!("Blot"), Some(on_sprite));
+        class(w!("BlotPrints"), Some(quiet));
+        class(w!("BlotControl"), Some(on_control));
+        let sprite = Sprite::new(w!("Blot"), w!("Blot"), false)?;
+        let prints = Sprite::new(w!("BlotPrints"), w!("Blot"), true)?;
+        let mouth: IDropTarget = Mouth::new(sprite.hwnd).into();
+        let control = unsafe {
+            RegisterDragDrop(sprite.hwnd, &mouth)?;
+            let c = CreateWindowExW(
+                WS_EX_TOOLWINDOW,
+                w!("BlotControl"),
+                w!("Blot"),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let _ = RegisterHotKey(Some(c), HOTKEY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, b'B' as u32);
+            let _ = WTSRegisterSessionNotification(c, NOTIFY_FOR_THIS_SESSION);
+            let _ = RegisterPowerSettingNotification(HANDLE(c.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
+            c
+        };
+        let mut eyes = Eyes::new();
+        eyes.own = vec![sprite.hwnd, prints.hwnd, control];
+        let mut senses = Senses::default();
+        eyes.look(&mut senses, None, false);
+        let settings = store.settings();
+        let mut blot = match store.mind() {
+            Some(m) => Blot::wake(m, &senses),
+            None => Blot::hatch((senses.unix * 1000.0) as u64, &senses),
+        };
+        blot.calm = settings.calm;
+        let (jobs, replies) = store::stomach();
+        let now = Instant::now();
+        Ok(App {
+            blot,
+            senses,
+            eyes,
+            meals: store.meals(),
+            store,
+            mouth,
+            painter: Painter::default(),
+            canvas: Canvas::default(),
+            print_canvas: Canvas::default(),
+            sprite,
+            prints,
+            printed: now,
+            tray: Tray::new(control),
+            voice: Voice::default(),
+            settings,
+            jobs,
+            replies,
+            bowl: None,
+            plate: VecDeque::new(),
+            asked: None,
+            note: None,
+            recorder: Recorder::default(),
+            behind: None,
+            last: now,
+            frames: 0,
+            saved: now,
+            want_save: true,
+            raised: now,
+            pressed_at: None,
+            away_until: None,
+            screen_off: false,
+            locked: false,
+            want_menu: false,
+            quit: false,
+        })
+    }
+
+    fn tray_owner(&self) -> HWND {
+        self.tray.owner()
+    }
+
+    fn world(&self, x: i32, y: i32) -> V2 {
+        v(x as f32 / self.eyes.scale, y as f32 / self.eyes.scale)
+    }
+
+    /// Lives one moment and says how long until the next.
+    pub fn step(&mut self) -> Duration {
+        #[cfg(feature = "puppet")]
+        crate::puppet::orders(self);
+        while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
+            self.hear(m);
+        }
+        while let Ok(r) = self.replies.try_recv() {
+            self.swallow(r);
+        }
+        if self.want_save && self.saved.elapsed() > Duration::from_secs(4) || self.saved.elapsed() > Duration::from_secs(300) {
+            self.save();
+        }
+        if self.away_until.is_some_and(|t| Instant::now() > t) {
+            self.away_until = None;
+        }
+        if self.screen_off || self.locked || self.away_until.is_some() {
+            return self.vanish(1000);
+        }
+        let on = match self.blot.on {
+            blot_core::On::Edge(w) | blot_core::On::Behind(w) => Some(w),
+            _ => None,
+        };
+        self.eyes.look(&mut self.senses, on, self.blot.asleep());
+        #[cfg(feature = "puppet")]
+        crate::puppet::senses(self);
+        if self.eyes.busy {
+            return self.vanish(700);
+        }
+
+        let mut left = self.last.elapsed().as_secs_f32().min(0.4);
+        self.last = Instant::now();
+        while left > 0.0 {
+            let dt = left.min(0.034);
+            self.blot.tick(dt, &self.senses);
+            self.recorder.watch(&self.blot, dt);
+            left -= dt;
+        }
+        self.serve();
+        for e in self.blot.events() {
+            match e {
+                Event::Sound(s) if self.settings.sound && !self.senses.mic => self.voice.say(s),
+                Event::Sound(_) => {}
+                Event::Save => self.want_save = true,
+                Event::Restore => {
+                    if let Some(m) = self.meals.pop() {
+                        self.give_back(m);
+                    }
+                }
+            }
+        }
+        self.place();
+        self.draw();
+        self.frames += 1;
+        let fps = self.blot.fps().min(if self.eyes.saving_power { 30.0 } else { 60.0 });
+        Duration::from_secs_f32(1.0 / fps)
+    }
+
+    fn vanish(&mut self, ms: u64) -> Duration {
+        self.sprite.hide();
+        self.prints.hide();
+        self.last = Instant::now();
+        Duration::from_millis(ms)
+    }
+
+    /// Keeps it in front of everything, or tucked just behind one window.
+    fn place(&mut self) {
+        let behind = self.blot.behind();
+        let stale = self.raised.elapsed() > Duration::from_millis(if behind.is_some() { 250 } else { 1500 });
+        if behind != self.behind || stale {
+            self.raised = Instant::now();
+            self.behind = behind;
+            match behind {
+                Some(w) => self.sprite.just_behind(HWND(w as isize as *mut _)),
+                None => self.sprite.to_front(),
+            }
+        }
+    }
+
+    fn draw(&mut self) {
+        let k = self.eyes.scale;
+        let shot = self.blot.shot();
+        self.painter.draw(&shot, k, &mut self.canvas);
+        if self.food_may_be_coming() {
+            self.halo(k);
+        }
+        self.sprite.show(&self.canvas);
+        #[cfg(feature = "puppet")]
+        crate::puppet::report(self);
+
+        if self.blot.marks.is_empty() {
+            self.prints.hide();
+        } else if self.printed.elapsed() > Duration::from_millis(80) {
+            self.printed = Instant::now();
+            if let Some(r) = marks_bounds(&self.blot.marks) {
+                let (x, y) = ((r.x0 * k).floor() as i32, (r.y0 * k).floor() as i32);
+                let (w, h) = (((r.x1 - r.x0) * k) as usize + 2, ((r.y1 - r.y0) * k) as usize + 2);
+                self.print_canvas.reset(x, y, w.min(8000), h.min(8000));
+                self.painter.draw_marks(&self.blot.marks, k, &mut self.print_canvas);
+                self.prints.show(&self.print_canvas);
+            }
+        }
+    }
+
+    fn food_may_be_coming(&mut self) -> bool {
+        let s = &self.senses;
+        if !s.button {
+            self.pressed_at = None;
+            return self.bowl.is_some();
+        }
+        let from = *self.pressed_at.get_or_insert(s.cursor);
+        let holding = self.blot.act == Act::Held;
+        let near = s.cursor.dist(self.blot.position()) < HALO * 2.2;
+        near && !holding && !eyes::dragging_window() && from.dist(s.cursor) > 10.0 && !self.blot.touches(from)
+    }
+
+    /// While something is dragged close by, the air around Blot catches it too.
+    /// One step of alpha out of 255 cannot be seen but can be dropped on.
+    fn halo(&mut self, k: f32) {
+        let c = self.blot.position() * k;
+        let r = HALO * k;
+        let old = std::mem::take(&mut self.canvas);
+        let x0 = old.x.min((c.x - r) as i32);
+        let y0 = old.y.min((c.y - r) as i32);
+        let x1 = (old.x + old.w as i32).max((c.x + r) as i32);
+        let y1 = (old.y + old.h as i32).max((c.y + r) as i32);
+        self.canvas.reset(x0, y0, (x1 - x0) as usize, (y1 - y0) as usize);
+        for y in 0..self.canvas.h {
+            for x in 0..self.canvas.w {
+                let d = v((x as i32 + x0) as f32, (y as i32 + y0) as f32) - c;
+                if d.x * d.x + d.y * d.y < r * r {
+                    self.canvas.px[y * self.canvas.w + x] = 0x0100_0000;
+                }
+            }
+        }
+        for y in 0..old.h {
+            let to = (y as i32 + old.y - y0) as usize * self.canvas.w + (old.x - x0) as usize;
+            for x in 0..old.w {
+                let p = old.px[y * old.w + x];
+                if p >> 24 != 0 {
+                    self.canvas.px[to + x] = p;
+                }
+            }
+        }
+    }
+
+    fn hear(&mut self, m: Msg) {
+        match m {
+            Msg::FoodNear(x, y, f) => {
+                let p = self.world(x, y);
+                self.blot.food_near(Some((p, f)));
+            }
+            Msg::FoodGone => self.blot.food_near(None),
+            Msg::Dropped(x, y, paths) => self.taste(self.world(x, y), paths),
+            Msg::Press(x, y) => {
+                let p = self.world(x, y);
+                self.blot.button_down(p);
+            }
+            Msg::Release => self.blot.button_up(),
+            Msg::Menu => self.want_menu = true,
+            Msg::Call => {
+                self.away_until = None;
+                self.blot.perform(Trick::Wave);
+            }
+            Msg::Clip => self.save_clip(),
+            Msg::Pick(id) => self.pick(id),
+            Msg::ScreenOff(b) => self.screen_off = b,
+            Msg::Locked(b) => self.locked = b,
+            Msg::Display => self.new_display(),
+            Msg::TrayLost => self.tray.add(),
+            Msg::Save => self.save(),
+            Msg::Quit => {
+                self.save();
+                self.quit = true;
+            }
+        }
+    }
+
+    fn new_display(&mut self) {
+        let scale = eyes::dpi_scale();
+        eyes::note_change();
+        if (scale - self.eyes.scale).abs() > 0.001 {
+            self.blot.remember_bed(&self.senses);
+            self.eyes.scale = scale;
+            self.eyes.look(&mut self.senses, None, false);
+            self.blot = Blot::wake(self.blot.mind.clone(), &self.senses);
+            self.blot.calm = self.settings.calm;
+        }
+    }
+
+    fn save(&mut self) {
+        (self.saved, self.want_save) = (Instant::now(), false);
+        self.blot.remember_bed(&self.senses);
+        self.store.save_mind(&self.blot.mind);
+    }
+
+    // Eating.
+
+    fn taste(&mut self, at: V2, paths: Vec<PathBuf>) {
+        let sure = self.asked.take().is_some_and(|(p, t)| p == paths && t.elapsed() < Duration::from_secs(30));
+        let food = paths.first().map_or(Food::Other, |p| Food::from_name(&p.to_string_lossy()));
+        self.blot.food_near(Some((at, food)));
+        self.bowl = Some(Bowl { at, food });
+        let _ = self.jobs.send(Job::Eat { paths, sure, when: (self.senses.unix * 1000.0) as u64 });
+    }
+
+    fn swallow(&mut self, r: Reply) {
+        let bowl = self.bowl.take();
+        match r {
+            Reply::Refused(why) => {
+                self.note = Some(format!("It left that alone, {why}"));
+                self.blot.refuse();
+            }
+            Reply::Ask(paths) => {
+                self.note = Some("Drop it once more if you are sure".into());
+                self.asked = Some((paths, Instant::now()));
+                self.blot.hesitate();
+            }
+            Reply::Eaten { meal, left } => {
+                self.note = (left > 0).then(|| format!("It could not eat {left} of those, so they are still there"));
+                let at = bowl.map_or(self.blot.position(), |b| b.at);
+                self.plate.push_back((meal.food, meal.bytes, at));
+                self.meals.push(meal);
+                self.store.save_meals(&self.meals);
+            }
+            Reply::Returned { mut meal, still_gone } => {
+                self.note = None;
+                if !still_gone.is_empty() {
+                    self.note = Some(format!("{} could not be put back, look in the Recycle Bin", meal.name()));
+                    meal.bites = still_gone;
+                    self.meals.push(meal);
+                }
+                self.store.save_meals(&self.meals);
+            }
+        }
+    }
+
+    /// Hands over what is ready, one mouthful at a time.
+    fn serve(&mut self) {
+        if let Some(b) = &self.bowl {
+            self.blot.food_near(Some((b.at, b.food)));
+        }
+        if !matches!(self.blot.act, Act::Eat { .. } | Act::Burp) {
+            if let Some((food, bytes, at)) = self.plate.pop_front() {
+                self.blot.eat(food, bytes, at);
+            }
+        }
+    }
+
+    fn give_back(&mut self, m: Meal) {
+        let _ = self.jobs.send(Job::Return(m));
+    }
+
+    // The menu.
+
+    fn menu(&mut self) -> Vec<Item> {
+        let before = self.meals.len();
+        self.meals.retain(|m| m.bites.iter().any(|b| b.bin.exists()));
+        if self.meals.len() != before {
+            self.store.save_meals(&self.meals);
+        }
+        let now = (self.senses.unix * 1000.0) as u64;
+        let mut items = Vec::new();
+        if let Some(n) = &self.note {
+            items.extend([Item::Note(n.clone()), Item::Line]);
+        }
+        let meals: Vec<Item> = (0..self.meals.len())
+            .rev()
+            .take(15)
+            .map(|i| {
+                let m = &self.meals[i];
+                Item::Do(MEAL + i as u32, format!("{}\t{}", short(&m.name()), ago(now.saturating_sub(m.when) / 1000)))
+            })
+            .collect();
+        if meals.is_empty() {
+            items.push(Item::Note("Nothing eaten yet".into()));
+        } else {
+            items.push(Item::More("Give back".into(), meals));
+        }
+        items.extend([
+            Item::Line,
+            Item::Do(CLIP, "Save the last 15 seconds\tCtrl+Alt+B".into()),
+            Item::Do(CLIPS, "Show saved clips".into()),
+            Item::Line,
+            Item::Check(CALM, "Calm mode".into(), self.settings.calm),
+            Item::Check(SOUND, "Sound".into(), self.settings.sound),
+            Item::Check(LOGIN, "Start with Windows".into(), store::starts_with_windows()),
+            Item::Line,
+            Item::Do(BREAK, if self.away_until.is_some() { "Come back" } else { "Go away for an hour" }.into()),
+            Item::Do(QUIT, "Quit".into()),
+        ]);
+        items
+    }
+
+    fn pick(&mut self, id: u32) {
+        match id {
+            CLIP => self.save_clip(),
+            CLIPS => {
+                let dir = clips_folder();
+                let _ = std::fs::create_dir_all(&dir);
+                unsafe {
+                    ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL);
+                }
+            }
+            CALM => {
+                self.settings.calm = !self.settings.calm;
+                self.blot.calm = self.settings.calm;
+                self.store.save_settings(self.settings);
+            }
+            SOUND => {
+                self.settings.sound = !self.settings.sound;
+                self.store.save_settings(self.settings);
+            }
+            LOGIN => store::start_with_windows(!store::starts_with_windows()),
+            BREAK => {
+                self.away_until = match self.away_until {
+                    Some(_) => None,
+                    None => Some(Instant::now() + Duration::from_secs(3600)),
+                };
+            }
+            QUIT => post(Msg::Quit),
+            id if id >= MEAL && ((id - MEAL) as usize) < self.meals.len() => {
+                let m = self.meals.remove((id - MEAL) as usize);
+                self.blot.burp(m.food);
+                // The belly click undoes the latest meal only, so there is no
+                // Restore event to wait for here.
+                self.give_back(m);
+            }
+            _ => {}
+        }
+    }
+
+    fn save_clip(&mut self) {
+        if self.recorder.is_empty() {
+            return;
+        }
+        let film = self.recorder.clone();
+        let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        let name = format!("Blot {}-{:02}-{:02} {:02}.{:02}.{:02}.gif", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+        let dir = clips_folder();
+        self.blot.perform(Trick::Bow);
+        std::thread::spawn(move || {
+            let _ = std::fs::create_dir_all(&dir);
+            let part = dir.join(format!("{name}.part"));
+            if std::fs::write(&part, film.gif()).is_ok() {
+                let _ = std::fs::rename(part, dir.join(name));
+            }
+        });
+    }
+}
+
+unsafe extern "system" fn quiet(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESULT {
+    unsafe { DefWindowProcW(w, m, a, b) }
+}
+
+fn clips_folder() -> PathBuf {
+    if let Some(home) = std::env::var_os("BLOT_HOME") {
+        return PathBuf::from(home).join("clips");
+    }
+    unsafe {
+        SHGetKnownFolderPath(&FOLDERID_Pictures, KNOWN_FOLDER_FLAG(0), None)
+            .ok()
+            .and_then(|p| p.to_string().ok())
+            .map_or_else(std::env::temp_dir, PathBuf::from)
+            .join("Blot")
+    }
+}
+
+fn short(s: &str) -> String {
+    if s.chars().count() <= 44 {
+        return s.into();
+    }
+    let head: String = s.chars().take(30).collect();
+    let tail: Vec<char> = s.chars().rev().take(11).collect();
+    format!("{head}...{}", tail.iter().rev().collect::<String>())
+}
+
+fn ago(secs: u64) -> String {
+    match secs {
+        0..=89 => "just now".into(),
+        90..=5399 => format!("{} minutes ago", (secs + 30) / 60),
+        5400..=129_599 => format!("{} hours ago", (secs + 1800) / 3600),
+        _ => format!("{} days ago", (secs + 43_200) / 86_400),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_names_keep_their_ending() {
+        let s = short("a very long file name that nobody could possibly read in a menu.pdf");
+        assert!(s.ends_with("a menu.pdf") && s.chars().count() <= 44, "{s}");
+        assert_eq!(short("notes.txt"), "notes.txt");
+    }
+
+    #[test]
+    fn times_read_naturally() {
+        assert_eq!(ago(5), "just now");
+        assert_eq!(ago(120), "2 minutes ago");
+        assert_eq!(ago(7200), "2 hours ago");
+        assert_eq!(ago(172_800), "2 days ago");
+    }
+}

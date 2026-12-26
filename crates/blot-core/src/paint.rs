@@ -184,7 +184,7 @@ fn atan2(y: f32, x: f32) -> f32 {
     }
 }
 
-const LOCK: usize = 15;
+const LOCK: usize = 11;
 
 /// The curl as one smooth tapering line.
 fn curl_line(s: &Shot, up: V2) -> [V2; LOCK + 1] {
@@ -260,7 +260,8 @@ impl Page {
             } else if i == 7 && along > l {
                 along - l
             } else if along < 0.0 || along > l {
-                (along - along.clamp(0.0, l)).abs() * 2.0
+                // Neighbouring pieces overlap a little so a bend never shows a crack.
+                (along - along.clamp(0.0, l)).abs() - h * 0.3
             } else {
                 -1.0e3
             };
@@ -352,7 +353,7 @@ impl Painter {
                 let p = world(i, j);
                 let mut d = shape.distance(p);
                 let mut tip = 0.0;
-                if clen > 0.12 && cbox.contains(p) {
+                if clen > 0.12 && d > -14.0 && cbox.contains(p) {
                     let mut c = f32::MAX;
                     for n in 0..LOCK {
                         let (q, t) = capsule(p, curl[n], curl[n + 1], radius[n], radius[n + 1]);
@@ -364,7 +365,8 @@ impl Painter {
                     tip *= smooth(-6.0, 6.0, d - c);
                     d = smin(d, c, 9.0 * size);
                 }
-                for (n, f) in s.feet.iter().enumerate().filter(|_| s.legs > 0.02) {
+                let near_edge = d > -8.0;
+                for (n, f) in s.feet.iter().enumerate().filter(|_| s.legs > 0.02 && near_edge) {
                     let q = *f + s.up * (3.2 * size) - p;
                     if q.x.abs() < 14.0 && q.y.abs() < 14.0 {
                         let toe = if n == 0 { -1.0 } else { 1.0 };
@@ -426,7 +428,7 @@ impl Painter {
                     let gy = (self.soft[at + w + 2] - self.soft[at - w - 2]) * 0.5 * scale;
                     let depth = (-d).max(0.0);
                     let t = clamp01(depth / (17.0 * size));
-                    let slope = (1.0 - t).powf(1.35);
+                    let slope = (1.0 - t) * (1.0 - t).sqrt().sqrt();
                     let g = v(gx, gy).clamp_len(1.0);
                     let (nx, ny) = (g.x * slope, g.y * slope);
                     let nz = (1.0 - (nx * nx + ny * ny).min(0.98)).sqrt();
@@ -440,13 +442,13 @@ impl Painter {
                         glow = mix(EDGE, [k[0] * 0.72, k[1] * 0.72, k[2] * 0.72], stained * 0.9);
                         lit = mix(lit, k, stained * 0.95);
                     }
-                    let mut c = mix(CORE, glow, 0.10 + 0.20 * high + 0.62 * (1.0 - nz).powf(1.4));
+                    let mut c = mix(CORE, glow, 0.10 + 0.20 * high + 0.62 * (1.0 - nz) * (1.0 - nz).sqrt());
                     if stained > 0.01 {
                         c = mix(c, lit, 0.30 * stained * wisps(q, s) * nz * (1.0 - 0.5 * high));
                     }
                     let tip = self.tip[at];
                     if tip > 0.0 {
-                        c = mix(c, lead, (0.5 + 0.35 * stained) * tip.powf(1.3));
+                        c = mix(c, lead, (0.5 + 0.35 * stained) * tip * tip.sqrt().sqrt());
                     }
                     if s.glow > 0.0 {
                         c = mix(c, [1.0, 0.95, 0.75], s.glow * (0.12 + 0.6 * tip));

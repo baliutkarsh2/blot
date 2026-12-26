@@ -62,7 +62,8 @@ impl Recorder {
                 Some(c) => {
                     let d = want - c;
                     let slack = (d.len() - 16.0).max(0.0) / d.len().max(1.0);
-                    c + d * (slack * 0.35)
+                    let c = c + d * (slack * 0.35);
+                    want - (want - c).clamp_len(44.0)
                 }
                 None => want,
             };

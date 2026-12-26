@@ -172,7 +172,7 @@ impl Body {
         let mut at = self.curl_root();
         for n in 0..=i {
             let a = start + self.curl_side * p.curl_k * n as f32;
-            let step = (up * a.cos() + right * a.sin()) * ((6.4 - n as f32 * 0.35) * p.curl_len * self.size);
+            let step = (up * a.cos() + right * a.sin()) * ((7.9 - n as f32 * 0.42) * p.curl_len * self.size);
             if n == i && i > 0 {
                 return (at + step).lerp(self.curl[i - 1] + step, 0.45);
             }

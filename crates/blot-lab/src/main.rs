@@ -1,3 +1,4 @@
+mod icon;
 mod sheet;
 
 fn main() {
@@ -7,6 +8,7 @@ fn main() {
         Some("clip") => sheet::clip(args.get(1).map_or("out", |s| s)),
         Some("sounds") => sheet::sounds(args.get(1).map_or("out", |s| s)),
         Some("speed") => sheet::speed(),
-        _ => eprintln!("usage: blot-lab sheet <name|all> [folder] | clip [folder] | sounds [folder] | speed"),
+        Some("icon") => icon::run(args.get(1).map_or("assets", |s| s)),
+        _ => eprintln!("usage: blot-lab sheet <name|all> [folder] | clip [folder] | sounds [folder] | speed | icon [folder]"),
     }
 }

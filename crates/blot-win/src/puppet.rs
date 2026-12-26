@@ -1,0 +1,216 @@
+//! Test strings. Orders come from a text file, and the pretend mouse exists only
+//! in here, so the real one is never touched.
+
+use std::cell::RefCell;
+use std::io::Write;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use blot_core::{v, Prank, TRICKS, V2};
+use windows::core::*;
+use windows::Win32::Foundation::*;
+use windows::Win32::System::Com::*;
+use windows::Win32::System::Ole::*;
+use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
+use windows::Win32::System::Threading::*;
+use windows::Win32::UI::Shell::*;
+
+use crate::app::{post, App, Msg};
+
+#[derive(Default)]
+struct Strings {
+    mouse: Option<(V2, bool)>,
+    /// Strokes across the body until this moment.
+    petting: Option<Instant>,
+    idle: Option<f32>,
+    typed: bool,
+    cpu: Option<(Instant, u64, u64)>,
+    said: Option<Instant>,
+    log: Option<std::fs::File>,
+    load: f32,
+    rate: f32,
+}
+
+thread_local!(static S: RefCell<Strings> = RefCell::default());
+
+fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
+    unsafe {
+        let ids: Vec<_> = paths.iter().map(|p| ILCreateFromPathW(&HSTRING::from(p.as_os_str())) as *const _).collect();
+        let all = SHCreateShellItemArrayFromIDLists(&ids)?;
+        all.BindToHandler(None, &BHID_DataObject)
+    }
+}
+
+pub fn orders(app: &mut App) {
+    let file = app.store.home.join("orders.txt");
+    let Ok(text) = std::fs::read_to_string(&file) else { return };
+    let _ = std::fs::remove_file(&file);
+    let scale = app.eyes.scale;
+    for line in text.lines() {
+        let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
+        let nums: Vec<f32> = rest.split(' ').filter_map(|n| n.parse().ok()).collect();
+        let me = app.blot.position();
+        S.with(|s| {
+            let mut s = s.borrow_mut();
+            match word {
+                "mouse" => s.mouse = Some((v(nums[0], nums[1]) * (1.0 / scale), s.mouse.is_some_and(|m| m.1))),
+                "near" => s.mouse = Some((me + v(nums[0], nums[1]), s.mouse.is_some_and(|m| m.1))),
+                "press" => {
+                    let p = s.mouse.map_or(me, |m| m.0);
+                    s.mouse = Some((p, true));
+                    post(Msg::Press((p.x * scale) as i32, (p.y * scale) as i32));
+                }
+                "release" => {
+                    s.mouse = s.mouse.map(|m| (m.0, false));
+                    post(Msg::Release);
+                }
+                "pet" => s.petting = Some(Instant::now() + std::time::Duration::from_secs_f32(nums[0])),
+                "idle" => s.idle = Some(nums[0]),
+                "type" => s.typed = true,
+                "real" => *s = Strings { log: s.log.take(), ..Default::default() },
+                _ => {}
+            }
+        });
+        let pt = POINTL { x: (me.x * scale) as i32, y: (me.y * scale) as i32 };
+        let paths: Vec<PathBuf> = rest.split('|').map(PathBuf::from).collect();
+        match word {
+            "list" => {
+                for w in &app.senses.windows {
+                    say(app, &format!("win {} {:?} focus {}", w.app, w.rect, app.senses.focus == Some(w.id)));
+                }
+                for l in app.senses.ledges() {
+                    say(app, &format!("ledge {l:?}"));
+                }
+            }
+            "nap" => app.blot.nap(),
+            "peek" => {
+                app.blot.try_peek();
+            }
+            "climb" => app.blot.climb(&app.senses),
+            "walk" => app.blot.walk_to(nums[0]),
+            "trick" => {
+                if let Some(t) = TRICKS.iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(rest)) {
+                    app.blot.perform(*t);
+                }
+            }
+            "prank" => {
+                let p = match rest {
+                    "tap" => Prank::Tap,
+                    "sit" => Prank::Sit,
+                    "prints" => Prank::Prints,
+                    _ => Prank::Stare,
+                };
+                app.blot.prank(p, &app.senses);
+            }
+            "pick" => post(Msg::Pick(nums[0] as u32)),
+            "clip" => post(Msg::Clip),
+            "quit" => post(Msg::Quit),
+            "hover" | "feed" => unsafe {
+                if let Ok(d) = data_object(&paths) {
+                    let mut e = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+                    let keys = MODIFIERKEYS_FLAGS(1);
+                    let _ = app.mouth.DragEnter(&d, keys, pt, &mut e);
+                    let _ = app.mouth.DragOver(keys, pt, &mut e);
+                    if word == "feed" {
+                        let _ = app.mouth.Drop(&d, keys, pt, &mut e);
+                    }
+                    say(app, &format!("{word} effect {}", e.0));
+                } else {
+                    // What a dragged path looks like when Windows cannot open it.
+                    post(Msg::Dropped(pt.x, pt.y, paths));
+                    say(app, &format!("{word} posted"));
+                }
+            },
+            "unhover" => unsafe {
+                let _ = app.mouth.DragLeave();
+            },
+            _ => {}
+        }
+    }
+}
+
+pub fn senses(app: &mut App) {
+    let me = app.blot.position();
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        if let Some(t) = s.petting {
+            if Instant::now() < t {
+                let w = (app.senses.unix * 14.0).sin() as f32;
+                s.mouse = Some((me + v(w * 17.0, -10.0), false));
+            } else {
+                s.petting = None;
+                s.mouse = Some((me + v(260.0, -120.0), false));
+            }
+        }
+        if let Some((p, b)) = s.mouse {
+            app.senses.cursor = p;
+            app.senses.button = b;
+            app.senses.idle = 0.0;
+            app.senses.typed = false;
+        }
+        if let Some(i) = s.idle {
+            app.senses.idle = i;
+        }
+        app.senses.typed |= std::mem::take(&mut s.typed);
+    });
+}
+
+fn cpu() -> u64 {
+    let mut t = [FILETIME::default(); 4];
+    let [a, b, c, d] = &mut t;
+    unsafe {
+        let _ = GetProcessTimes(GetCurrentProcess(), a, b, c, d);
+    }
+    let n = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    n(t[2]) + n(t[3])
+}
+
+fn say(app: &App, text: &str) {
+    S.with(|s| {
+        let mut s = s.borrow_mut();
+        let home = &app.store.home;
+        let log = s.log.get_or_insert_with(|| std::fs::File::create(home.join("log.txt")).unwrap());
+        let _ = writeln!(log, "{:.2} {text}", app.senses.unix % 100_000.0);
+    });
+}
+
+pub fn report(app: &App) {
+    let due = S.with(|s| {
+        let mut s = s.borrow_mut();
+        let now = Instant::now();
+        match s.cpu {
+            Some((t, c, f)) if now - t > std::time::Duration::from_secs(1) => {
+                let secs = (now - t).as_secs_f32();
+                let used = cpu();
+                let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
+                s.load = (used - c) as f32 / 1.0e7 / secs / cores * 100.0;
+                s.rate = (app.frames - f) as f32 / secs;
+                s.cpu = Some((now, used, app.frames));
+            }
+            None => s.cpu = Some((now, cpu(), app.frames)),
+            _ => {}
+        }
+        let due = s.said.is_none_or(|t| now - t > std::time::Duration::from_millis(100));
+        if due {
+            s.said = Some(now);
+        }
+        due
+    });
+    if due {
+        let p = app.blot.position() * app.eyes.scale;
+        let (load, rate) = S.with(|s| (s.borrow().load, s.borrow().rate));
+        say(
+            app,
+            &format!(
+                "at {:.0} {:.0} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {}",
+                p.x,
+                p.y,
+                app.blot.act,
+                app.blot.on,
+                app.senses.windows.len(),
+                app.senses.mic,
+                app.blot.mind.meals
+            ),
+        );
+    }
+}
