@@ -1,0 +1,3 @@
+# Every processor that can run Windows 11 has these instructions.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-cpu=x86-64-v2"]

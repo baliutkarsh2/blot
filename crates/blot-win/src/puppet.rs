@@ -29,9 +29,23 @@ struct Strings {
     log: Option<std::fs::File>,
     load: f32,
     rate: f32,
+    laps: String,
 }
 
 thread_local!(static S: RefCell<Strings> = RefCell::default());
+thread_local!(static LAPS: RefCell<([f32; 6], Option<Instant>)> = RefCell::default());
+
+/// Adds the time since the last lap to one slot, or just restarts the watch.
+pub fn lap(slot: Option<usize>) {
+    LAPS.with(|l| {
+        let (sums, since) = &mut *l.borrow_mut();
+        let now = Instant::now();
+        if let (Some(i), Some(t)) = (slot, *since) {
+            sums[i] += (now - t).as_secs_f32() * 1000.0;
+        }
+        *since = Some(now);
+    });
+}
 
 fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
     unsafe {
@@ -185,6 +199,11 @@ pub fn report(app: &App) {
                 let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
                 s.load = (used - c) as f32 / 1.0e7 / secs / cores * 100.0;
                 s.rate = (app.frames - f) as f32 / secs;
+                let frames = (app.frames - f).max(1) as f32;
+                LAPS.with(|l| {
+                    s.laps = l.borrow().0.iter().map(|t| format!("{:.2} ", t / frames)).collect();
+                    l.borrow_mut().0 = [0.0; 6];
+                });
                 s.cpu = Some((now, used, app.frames));
             }
             None => s.cpu = Some((now, cpu(), app.frames)),
@@ -198,11 +217,11 @@ pub fn report(app: &App) {
     });
     if due {
         let p = app.blot.position() * app.eyes.scale;
-        let (load, rate) = S.with(|s| (s.borrow().load, s.borrow().rate));
+        let (load, rate, laps) = S.with(|s| (s.borrow().load, s.borrow().rate, s.borrow().laps.clone()));
         say(
             app,
             &format!(
-                "at {:.0} {:.0} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {}",
+                "at {:.0} {:.0} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {} laps {laps}",
                 p.x,
                 p.y,
                 app.blot.act,

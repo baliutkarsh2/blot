@@ -335,6 +335,9 @@ pub fn sounds(out: &str) {
 
 pub fn speed() {
     let mut f = Film::new();
+    for food in [Food::Pdf, Food::Picture, Food::Code] {
+        f.b.mind.fed(food, 1_000_000);
+    }
     f.b.walk_to(760.0);
     let n = 600;
     let start = std::time::Instant::now();

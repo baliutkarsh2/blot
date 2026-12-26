@@ -73,6 +73,12 @@ pub fn post(m: Msg) {
     INBOX.with(|i| i.borrow_mut().push_back(m));
 }
 
+/// Timing marks, only in test builds.
+fn lap(_slot: Option<usize>) {
+    #[cfg(feature = "puppet")]
+    crate::puppet::lap(_slot);
+}
+
 /// Something is on its way down while Windows moves the file.
 struct Bowl {
     at: V2,
@@ -384,6 +390,7 @@ impl App {
     pub fn step(&mut self) -> Duration {
         #[cfg(feature = "puppet")]
         crate::puppet::orders(self);
+        lap(None);
         while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
             self.hear(m);
         }
@@ -404,6 +411,7 @@ impl App {
             _ => None,
         };
         self.eyes.look(&mut self.senses, on, self.blot.asleep());
+        lap(Some(0));
         #[cfg(feature = "puppet")]
         crate::puppet::senses(self);
         if self.eyes.busy {
@@ -418,6 +426,7 @@ impl App {
             self.recorder.watch(&self.blot, dt);
             left -= dt;
         }
+        lap(Some(1));
         self.serve();
         for e in self.blot.events() {
             match e {
@@ -432,6 +441,7 @@ impl App {
             }
         }
         self.place();
+        lap(Some(2));
         self.draw();
         self.frames += 1;
         let fps = self.blot.fps().min(if self.eyes.saving_power { 30.0 } else { 60.0 });
@@ -463,10 +473,12 @@ impl App {
         let k = self.eyes.scale;
         let shot = self.blot.shot();
         self.painter.draw(&shot, k, &mut self.canvas);
+        lap(Some(3));
         if self.food_may_be_coming() {
             self.halo(k);
         }
         self.sprite.show(&self.canvas);
+        lap(Some(4));
         #[cfg(feature = "puppet")]
         crate::puppet::report(self);
 

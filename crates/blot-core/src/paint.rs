@@ -40,7 +40,11 @@ pub struct Painter {
     /// The same distances blurred, so light rolls over creases.
     soft: Vec<f32>,
     row: Vec<f32>,
+    /// How far along the curl each pixel is.
     tip: Vec<f32>,
+    coarse: Vec<(f32, f32)>,
+    /// Dye colour and wisp strength at every second pixel.
+    dyes: Vec<[f32; 4]>,
 }
 
 #[derive(Clone, Copy)]
@@ -71,13 +75,6 @@ fn mix(a: C3, b: C3, t: f32) -> C3 {
 }
 fn add(a: C3, b: C3, k: f32) -> C3 {
     [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
-}
-
-/// Distance to a line whose ends have different thickness, and how far along it is.
-fn capsule(p: V2, a: V2, b: V2, ra: f32, rb: f32) -> (f32, f32) {
-    let ab = b - a;
-    let t = clamp01((p - a).dot(ab) / ab.dot(ab).max(1e-4));
-    (p.dist(a + ab * t) - lerp(ra, rb, t), t)
 }
 
 const RAYS: usize = 128;
@@ -151,10 +148,11 @@ impl Outline {
         if len > self.max + 14.0 {
             return len - self.max;
         }
-        let k = (atan2(d.y, d.x) * (1.0 / TAU)).rem_euclid(1.0) * RAYS as f32 - 0.5;
+        let turn = atan2(d.y, d.x) * (1.0 / TAU);
+        let k = (if turn < 0.0 { turn + 1.0 } else { turn }) * RAYS as f32 - 0.5;
         let k = if k < 0.0 { k + RAYS as f32 } else { k };
         let i = k as usize % RAYS;
-        let (j, t) = ((i + 1) % RAYS, k.fract());
+        let (j, t) = ((i + 1) % RAYS, k - (k as usize) as f32);
         let r = lerp(self.r[i], self.r[j], t);
         let s = lerp(self.slope[i], self.slope[j], t) / r.max(4.0);
         (len - r) / (1.0 + s * s).sqrt()
@@ -206,6 +204,63 @@ fn curl_line(s: &Shot, up: V2) -> [V2; LOCK + 1] {
 fn curl_radius(i: usize) -> f32 {
     let u = i as f32 / LOCK as f32;
     lerp(10.0, 2.0, 1.0 - (1.0 - u).powf(1.35))
+}
+
+/// The tapering pieces of the curl, laid out so several are measured at once.
+struct Lock {
+    x: [f32; LOCK],
+    y: [f32; LOCK],
+    dx: [f32; LOCK],
+    dy: [f32; LOCK],
+    inv: [f32; LOCK],
+    r: [f32; LOCK],
+    dr: [f32; LOCK],
+    room: Rect,
+}
+
+impl Lock {
+    fn new(line: &[V2; LOCK + 1], size: f32) -> Lock {
+        let mut k = Lock {
+            x: [0.0; LOCK],
+            y: [0.0; LOCK],
+            dx: [0.0; LOCK],
+            dy: [0.0; LOCK],
+            inv: [0.0; LOCK],
+            r: [0.0; LOCK],
+            dr: [0.0; LOCK],
+            room: Rect::empty_at(line[0]),
+        };
+        for p in line {
+            k.room.include(*p, 24.0);
+        }
+        for n in 0..LOCK {
+            let d = line[n + 1] - line[n];
+            (k.x[n], k.y[n], k.dx[n], k.dy[n]) = (line[n].x, line[n].y, d.x, d.y);
+            k.inv[n] = 1.0 / d.dot(d).max(1e-4);
+            k.r[n] = curl_radius(n) * size;
+            k.dr[n] = curl_radius(n + 1) * size - k.r[n];
+        }
+        k
+    }
+
+    /// Distance to the curl, and how far along it the nearest spot is.
+    fn distance(&self, p: V2) -> (f32, f32) {
+        let (mut q, mut t) = ([0.0f32; LOCK], [0.0f32; LOCK]);
+        for n in 0..LOCK {
+            let (x, y) = (p.x - self.x[n], p.y - self.y[n]);
+            let u = ((x * self.dx[n] + y * self.dy[n]) * self.inv[n]).max(0.0).min(1.0);
+            let (x, y) = (x - self.dx[n] * u, y - self.dy[n] * u);
+            q[n] = (x * x + y * y).sqrt() - self.r[n] - self.dr[n] * u;
+            t[n] = u;
+        }
+        let mut best = 0;
+        for n in 1..LOCK {
+            if q[n] < q[best] {
+                best = n;
+            }
+        }
+        (q[best], (best as f32 + t[best]) / LOCK as f32)
+    }
 }
 
 struct Page {
@@ -331,65 +386,45 @@ impl Painter {
         let up = (s.rim[0] - s.frame.c).norm();
         let curl = curl_line(s, up);
         let clen = clamp01(s.pose.curl_len * 1.4);
-        let mut cbox = Rect::empty_at(curl[0]);
-        for p in &curl {
-            cbox.include(*p, 24.0);
-        }
-        let mut radius = [0.0; LOCK + 1];
-        for (i, r) in radius.iter_mut().enumerate() {
-            *r = curl_radius(i) * clen * size;
-        }
+        let lock = Lock::new(&curl, clen * size);
         let right = v(-s.normal.y, s.normal.x);
         let across = v(-s.up.y, s.up.x);
         let drops: Vec<(V2, f32)> = s.drops.iter().map(|d| (d.shown, d.r * smooth(0.0, 0.14, d.life))).collect();
 
-        self.field.clear();
-        self.field.resize((w + 2) * (h + 2), 99.0);
-        self.tip.clear();
-        self.tip.resize((w + 2) * (h + 2), 0.0);
         let world = |i: usize, j: usize| v((out.x as f32 + i as f32 - 0.5) * k, (out.y as f32 + j as f32 - 0.5) * k);
-        for j in 0..h + 2 {
-            for i in 0..w + 2 {
-                let p = world(i, j);
-                let mut d = shape.distance(p);
-                let mut tip = 0.0;
-                if clen > 0.12 && d > -14.0 && cbox.contains(p) {
-                    let mut c = f32::MAX;
-                    for n in 0..LOCK {
-                        let (q, t) = capsule(p, curl[n], curl[n + 1], radius[n], radius[n + 1]);
-                        if q < c {
-                            c = q;
-                            tip = (n as f32 + t) / LOCK as f32;
-                        }
-                    }
-                    tip *= smooth(-6.0, 6.0, d - c);
-                    d = smin(d, c, 9.0 * size);
-                }
-                let near_edge = d > -8.0;
-                for (n, f) in s.feet.iter().enumerate().filter(|_| s.legs > 0.02 && near_edge) {
-                    let q = *f + s.up * (3.2 * size) - p;
-                    if q.x.abs() < 14.0 && q.y.abs() < 14.0 {
-                        let toe = if n == 0 { -1.0 } else { 1.0 };
-                        let grow = size * s.legs;
-                        let a = v((q.dot(across) + toe * 0.8) / 7.4, q.dot(s.up) / 4.4) * (1.0 / grow);
-                        let f = (a.len() - 1.0) * 4.6 * grow;
-                        d = smin(d, f, 2.6 * size);
-                    }
-                }
-                for (c, r) in &drops {
-                    let q = p.dist(*c) - r;
-                    if q < 9.0 {
-                        d = smin(d, q, 5.0);
-                    }
-                }
-                if let Some(t) = &s.twin {
-                    d = smin(d, twin_distance(t, p, s.normal, right), 9.0);
-                }
-                let at = j * (w + 2) + i;
-                self.field[at] = d;
-                self.tip[at] = tip;
+        let probe = |p: V2| -> (f32, f32) {
+            let mut d = shape.distance(p);
+            let mut tip = 0.0;
+            if clen > 0.12 && d > -14.0 && lock.room.contains(p) {
+                let c;
+                (c, tip) = lock.distance(p);
+                tip *= smooth(-6.0, 6.0, d - c);
+                d = smin(d, c, 9.0 * size);
             }
-        }
+            let near_edge = d > -8.0;
+            for (n, f) in s.feet.iter().enumerate().filter(|_| s.legs > 0.02 && near_edge) {
+                let q = *f + s.up * (3.2 * size) - p;
+                if q.x.abs() < 14.0 && q.y.abs() < 14.0 {
+                    let toe = if n == 0 { -1.0 } else { 1.0 };
+                    let grow = size * s.legs;
+                    let a = v((q.dot(across) + toe * 0.8) / 7.4, q.dot(s.up) / 4.4) * (1.0 / grow);
+                    let f = (a.len() - 1.0) * 4.6 * grow;
+                    d = smin(d, f, 2.6 * size);
+                }
+            }
+            for (c, r) in &drops {
+                let q = p.dist(*c) - r;
+                if q < 9.0 {
+                    d = smin(d, q, 5.0);
+                }
+            }
+            if let Some(t) = &s.twin {
+                d = smin(d, twin_distance(t, p, s.normal, right), 9.0);
+            }
+            (d, tip)
+        };
+        self.measure(w + 2, h + 2, k, world, probe);
+        let bare = page_free(s);
 
         self.soften(w + 2, h + 2, (1.7 * scale * size).round().max(1.0) as usize);
 
@@ -398,8 +433,27 @@ impl Painter {
         let mouth_c = s.frame.to_world(mouth_local);
         let page = s.noodle.as_ref().map(|n| page(n, s.frame.to_world(v(0.0, -7.0)), size));
         let face = Face::new(s);
+        let origin = s.frame.to_local(V2::ZERO);
+        let (qx, qy) = (s.frame.to_local(v(1.0, 0.0)) - origin, s.frame.to_local(v(0.0, 1.0)) - origin);
         let light = v(-0.54, -0.84);
         let stained = s.stains[0].1;
+        let dw = w / 2 + 2;
+        if stained > 0.01 {
+            self.dyes.clear();
+            for j in 0..h / 2 + 2 {
+                for i in 0..dw {
+                    let near = self.field[(j * 2 + 1).min(h + 1) * (w + 2) + (i * 2 + 1).min(w + 1)] < 4.0 * k + 1.0;
+                    self.dyes.push(if near {
+                        let p = world(i * 2 + 1, j * 2 + 1);
+                        let q = origin + qx * p.x + qy * p.y;
+                        let c = dye(q, clamp01((q.y + 26.0) / 60.0), s);
+                        [c[0], c[1], c[2], wisps(q, s)]
+                    } else {
+                        [0.0; 4]
+                    });
+                }
+            }
+        }
         let lead = if s.stains[0].1 > 0.0 { s.stains[0].0 } else { [0.36, 0.45, 0.95] };
 
         for j in 0..h {
@@ -407,10 +461,14 @@ impl Painter {
                 let at = (j + 1) * (w + 2) + i + 1;
                 let d = self.field[at];
                 let p = world(i + 1, j + 1);
+                let q = p - s.base;
+                let near_floor = s.shadow > 0.0 && q.dot(s.normal).abs() < 3.6;
+                if bare && d > 1.6 && !near_floor {
+                    continue;
+                }
                 let mut px = Px { c: [0.0; 3], a: 0.0 };
 
-                if s.shadow > 0.0 {
-                    let q = p - s.base;
+                if near_floor {
                     let a = v(q.dot(right) / (30.0 * s.pose.wide * size), q.dot(s.normal) / 3.6);
                     let l = a.dot(a);
                     if l < 1.0 {
@@ -433,18 +491,24 @@ impl Painter {
                     let (nx, ny) = (g.x * slope, g.y * slope);
                     let nz = (1.0 - (nx * nx + ny * ny).min(0.98)).sqrt();
 
-                    let q = s.frame.to_local(p);
+                    let q = origin + qx * p.x + qy * p.y;
                     let high = clamp01((q.y + 26.0) / 60.0);
                     let mut glow = EDGE;
                     let mut lit = [0.36, 0.46, 1.0];
+                    let mut wisp = 0.0;
                     if stained > 0.01 {
-                        let k = dye(q, high, s);
+                        let at = j / 2 * dw + i / 2;
+                        let (u, t) = ((i & 1) as f32 * 0.5, (j & 1) as f32 * 0.5);
+                        let [a, b, c, d] = [&self.dyes[at], &self.dyes[at + 1], &self.dyes[at + dw], &self.dyes[at + dw + 1]];
+                        let k: [f32; 4] = std::array::from_fn(|n| lerp(lerp(a[n], b[n], u), lerp(c[n], d[n], u), t));
+                        wisp = k[3];
+                        let k = [k[0], k[1], k[2]];
                         glow = mix(EDGE, [k[0] * 0.72, k[1] * 0.72, k[2] * 0.72], stained * 0.9);
                         lit = mix(lit, k, stained * 0.95);
                     }
                     let mut c = mix(CORE, glow, 0.10 + 0.20 * high + 0.62 * (1.0 - nz) * (1.0 - nz).sqrt());
                     if stained > 0.01 {
-                        c = mix(c, lit, 0.30 * stained * wisps(q, s) * nz * (1.0 - 0.5 * high));
+                        c = mix(c, lit, 0.30 * stained * wisp * nz * (1.0 - 0.5 * high));
                     }
                     let tip = self.tip[at];
                     if tip > 0.0 {
@@ -455,9 +519,11 @@ impl Painter {
                     }
                     let toward = nx * light.x + ny * light.y;
                     let gloss = (toward * 0.80 + nz * 0.60).max(0.0);
-                    c = add(c, [0.62, 0.7, 1.0], 0.22 * gloss.powi(7));
-                    let shine = smooth(0.965, 0.988, gloss);
-                    c = mix(c, [0.94, 0.97, 1.0], shine * 0.93);
+                    if gloss > 0.5 {
+                        let g2 = gloss * gloss;
+                        c = add(c, [0.62, 0.7, 1.0], 0.22 * g2 * g2 * g2 * gloss);
+                        c = mix(c, [0.94, 0.97, 1.0], smooth(0.965, 0.988, gloss) * 0.93);
+                    }
                     let under = (nx * 0.42 + ny * 0.8).max(0.0) * (1.0 - nz);
                     c = add(c, lit, 0.75 * under);
                     let thin = lerp(0.88, 1.0, smooth(0.0, 4.0, depth));
@@ -506,6 +572,49 @@ impl Painter {
                         *slot = px.pack();
                     }
                 }
+            }
+        }
+    }
+
+    /// Fills in distances. They change so evenly that every second pixel is enough
+    /// near an edge and every fourth elsewhere. The rest are blended.
+    fn measure(&mut self, w: usize, h: usize, k: f32, world: impl Fn(usize, usize) -> V2, probe: impl Fn(V2) -> (f32, f32)) {
+        const UNKNOWN: (f32, f32) = (f32::MAX, 0.0);
+        let mean = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+        let (gw, gh) = (w.div_ceil(4) * 2 + 1, h.div_ceil(4) * 2 + 1);
+        let g = &mut self.coarse;
+        g.clear();
+        g.resize(gw * gh, UNKNOWN);
+        for j in (0..gh).step_by(2) {
+            for i in (0..gw).step_by(2) {
+                g[j * gw + i] = probe(world(i * 2, j * 2));
+            }
+        }
+        for j in (1..gh).step_by(2) {
+            for i in (1..gw).step_by(2) {
+                let at = j * gw + i;
+                let c = [g[at - gw - 1], g[at - gw + 1], g[at + gw - 1], g[at + gw + 1]];
+                let plain = c.iter().all(|c| c.0 > 3.8 * k + 1.6) || c.iter().all(|c| c.0 < -3.8 * k - 0.6);
+                let sides = [(at - gw, c[0], c[1]), (at - 1, c[0], c[2]), (at + 1, c[1], c[3]), (at + gw, c[2], c[3])];
+                for (n, a, b) in sides {
+                    if plain && g[n] == UNKNOWN {
+                        g[n] = mean(a, b);
+                    } else if !plain {
+                        g[n] = probe(world(n % gw * 2, n / gw * 2));
+                    }
+                }
+                g[at] = if plain { mean(mean(c[0], c[1]), mean(c[2], c[3])) } else { probe(world(i * 2, j * 2)) };
+            }
+        }
+        self.field.clear();
+        self.tip.clear();
+        for j in 0..h {
+            let (top, low) = (&g[j / 2 * gw..][..gw], &g[j.div_ceil(2) * gw..][..gw]);
+            for i in 0..w {
+                let (a, b) = (i / 2, i.div_ceil(2));
+                let m = mean(mean(top[a], top[b]), mean(low[a], low[b]));
+                self.field.push(m.0);
+                self.tip.push(m.1);
             }
         }
     }
@@ -560,6 +669,11 @@ impl Painter {
             }
         }
     }
+}
+
+/// Nothing is drawn away from the body itself.
+fn page_free(s: &Shot) -> bool {
+    s.noodle.is_none() && s.bubble <= 0.0 && s.rings.is_empty()
 }
 
 pub fn marks_bounds(marks: &[Mark]) -> Option<Rect> {
