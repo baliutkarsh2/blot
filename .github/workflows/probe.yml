@@ -1,0 +1,60 @@
+name: probe
+on:
+  push:
+    branches: [screens]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, xcode-27]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: gh run download 52117648584 -n blot-mac -D got && ditto -x -k got/BlotTest.zip got && bash crates/blot-mac/trial/screens.sh got/BlotTest.app trial
+        env: { GH_TOKEN: '${{ github.token }}' }
+        timeout-minutes: 15
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: 'screens-${{ matrix.os }}', path: trial }
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the sample display driver
+        shell: pwsh
+        run: |
+          git clone --quiet --depth 1 --filter=blob:none --sparse https://github.com/microsoft/Windows-driver-samples C:\samples
+          cd C:\samples; git sparse-checkout set video/IndirectDisplay; git log -1 --oneline
+          (Get-Content video\IndirectDisplay\IddSampleDriver\Driver.cpp) -replace 'IDD_SAMPLE_MONITOR_COUNT = 3', 'IDD_SAMPLE_MONITOR_COUNT = 1' | Set-Content video\IndirectDisplay\IddSampleDriver\Driver.cpp
+          nuget restore .\packages.config -PackagesDirectory .\packages
+          $ms = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          & $ms video\IndirectDisplay\IddSampleDriver.sln -p:Configuration=Release -p:Platform=x64 -v:minimal -nologo
+          Get-ChildItem -Recurse video -Include *.dll,*.inf,*.cat,*.cer,*.exe | ForEach-Object FullName
+      - name: Install it on this spare machine
+        shell: pwsh
+        run: |
+          $inf = Get-ChildItem -Recurse C:\samples\video -Filter IddSampleDriver.inf | Where-Object { Test-Path (Join-Path $_.DirectoryName '*.cat') } | Select-Object -First 1
+          $cer = Get-ChildItem -Recurse C:\samples\video -Filter *.cer | Select-Object -First 1
+          Import-Certificate $cer.FullName -CertStoreLocation Cert:\LocalMachine\Root | Out-Null
+          Import-Certificate $cer.FullName -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
+          pnputil /add-driver $inf.FullName /install
+      - run: cargo build --release --locked -p blot-win
+      - run: pip install --quiet pillow uiautomation pywin32
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Blot" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\Blot\settings.txt" "calm off`nmet on`nshape Blot"
+          Start-Process target\release\blot.exe; Start-Sleep 9
+          $app = Get-ChildItem -Recurse C:\samples\video -Filter IddSampleApp.exe | Select-Object -First 1
+          python crates/blot-win/trial/screens.py $app.FullName shots
+        timeout-minutes: 10
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with: { name: screens-windows, path: shots }
