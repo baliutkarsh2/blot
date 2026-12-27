@@ -28,7 +28,7 @@ const HELLO: [&str; 4] = [
     "click me right after and you get it back",
     "right click me for tricks and other stuff",
 ];
-const NEWS: [&str; 3] = ["hey i can talk now", "right click me, i do tricks too", "and turn my sound on, it’s way better"];
+const NEWS: [&str; 3] = ["hey i can talk now", "right click me, i do tricks too", "i make noise now too. you can turn that off"];
 
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
@@ -82,8 +82,8 @@ impl Talk {
     }
 
     /// For someone who knew him before he could talk.
-    pub fn news(&mut self, silent: bool) {
-        self.list(&NEWS[..if silent { 3 } else { 2 }]);
+    pub fn news(&mut self, loud: bool) {
+        self.list(&NEWS[..if loud { 3 } else { 2 }]);
     }
 
     /// The bubble was clicked, so that has been read.

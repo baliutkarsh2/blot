@@ -24,7 +24,8 @@ impl Settings {
         let find = |key: &str| text.lines().filter_map(|l| l.split_once(' ')).find(|(k, _)| *k == key).map(|(_, v)| v.trim());
         Settings {
             calm: find("calm") == Some("on"),
-            sound: find("sound") != Some("off"),
+            // Before he could say hello this was off by itself, so that was nobody's wish.
+            sound: find("sound") != Some("off") || find("met").is_none(),
             talk: find("talk") != Some("off"),
             met: find("met") == Some("on"),
             shape: find("shape").and_then(shapes::named).unwrap_or(shapes::blot()),
@@ -207,6 +208,9 @@ mod tests {
         }
         // Files from before there were shapes.
         assert!(Settings::read("calm on\nsound off\n").calm);
-        assert!(!Settings::read("calm on\nsound off\n").sound, "whoever turned it off keeps it off");
+        assert!(Settings::read("calm on\nsound off\n").sound, "older ones wrote that down by themselves");
+        for met in ["on", "off"] {
+            assert!(!Settings::read(&format!("sound off\nmet {met}\n")).sound, "whoever turned it off keeps it off");
+        }
     }
 }

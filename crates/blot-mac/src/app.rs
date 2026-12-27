@@ -669,7 +669,7 @@ impl App {
             return;
         }
         if self.old_friend {
-            self.talk.news(!self.settings.sound);
+            self.talk.news(self.settings.sound);
         } else {
             self.talk.hello();
         }

@@ -54,7 +54,8 @@ impl Settings {
         let find = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(' '));
         Settings {
             calm: find("calm") == Some("on"),
-            sound: find("sound") != Some("off"),
+            // Before he could say hello this was off by itself, so that was nobody's wish.
+            sound: find("sound") != Some("off") || find("met").is_none(),
             talk: find("talk") != Some("off"),
             met: find("met") == Some("on"),
             shape: find("shape").and_then(shapes::named).unwrap_or_else(shapes::blot),
@@ -394,5 +395,7 @@ mod tests {
             assert_eq!(Settings::read(&s.write()), s);
         }
         assert_eq!(Settings::read("shape Nobody\nsound on\n").shape.name, "Blot");
+        assert!(Settings::read("calm off\nsound off\n").sound, "older ones wrote that down by themselves");
+        assert!(!Settings::read("sound off\nmet off\n").sound, "whoever turned it off keeps it off");
     }
 }

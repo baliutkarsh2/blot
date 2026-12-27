@@ -22,7 +22,7 @@ Windows will warn you the first time, because Blot is new and does not have a pa
 
 Blot wakes up with your computer. You can turn that off in its menu. To remove it, open Windows Settings, go to Apps and uninstall it there.
 
-There is a Mac version too. Download [Blot-Mac.dmg](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg), drag Blot into Applications and open it there. It needs macOS 14 or later. The Mac will stop it the first time, for the same reason. Press Done, open System Settings, go to Privacy & Security, scroll down and press Open Anyway.
+There is a Mac version too. Download [Blot-Mac.dmg](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg), drag Blot into Applications and open it there. It needs macOS 14 or later. The Mac will stop it the first time, for the same reason. Press Done, open System Settings, go to Privacy & Security, scroll down and press Open Anyway. To get a newer one later, quit Blot first and then drag the new one in the same way.
 
 It does everything there that it does on Windows, with one difference. It dances when Music, Spotify or another music program plays, but a Mac does not let it hear the beat without a permission, so it keeps a beat of its own.
 
