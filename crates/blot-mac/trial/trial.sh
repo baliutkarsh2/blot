@@ -184,6 +184,8 @@ wait_for 8 '! pgrep -qx BlotTest'; echo "left mid meal with $(ls "$scrap/many" |
 cut -f5 "$play/meals.txt" | while read -r f; do [ -e "$f" ] && rm -rf "$f"; done
 cp "$play/log.txt" "$out/strings.txt"
 
+t "The diary and the music"; bash "$here/diary.sh" "$test_app" "$out" "$hands"
+
 t "Crash reports"
 ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -i blot || echo none
 cp ~/Library/Logs/DiagnosticReports/*lot* "$out/" 2>/dev/null
