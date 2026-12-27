@@ -318,7 +318,7 @@ impl Board {
 define_class!(
     /// What VoiceOver finds in place of a drawing.
     #[unsafe(super(NSAccessibilityElement))]
-    #[name = "BlotKnob"]
+    #[name = "BlotSpot"]
     #[ivars = Spot]
     struct Knob;
 
