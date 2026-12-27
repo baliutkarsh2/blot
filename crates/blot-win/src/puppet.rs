@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use blot_core::{v, Prank, TRICKS, V2};
+use blot_core::{shapes, v, Prank, TRICKS, V2};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -15,7 +15,8 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 
-use crate::app::{post, App, Msg};
+use crate::app::{post, App, Msg, SHAPES};
+use crate::menu;
 
 #[derive(Default)]
 struct Strings {
@@ -30,6 +31,7 @@ struct Strings {
     load: f32,
     rate: f32,
     laps: String,
+    dark: Option<bool>,
 }
 
 thread_local!(static S: RefCell<Strings> = RefCell::default());
@@ -45,6 +47,11 @@ pub fn lap(slot: Option<usize>) {
         }
         *since = Some(now);
     });
+}
+
+/// The theme a test asked for, if any. The real setting is left alone.
+pub fn theme() -> Option<bool> {
+    S.with(|s| s.borrow().dark)
 }
 
 fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
@@ -117,6 +124,20 @@ pub fn orders(app: &mut App) {
                 app.blot.prank(p, &app.senses);
             }
             "pick" => post(Msg::Pick(nums[0] as u32)),
+            "menu" => post(Msg::Menu),
+            "choose" => post(Msg::Pick(SHAPES)),
+            "wear" => {
+                if let Some(k) = shapes::named(rest) {
+                    post(Msg::Wear(k));
+                }
+            }
+            "theme" => {
+                let dark = rest == "dark";
+                S.with(|s| s.borrow_mut().dark = Some(dark));
+                menu::theme(if dark { 2 } else { 3 });
+            }
+            "locked" => post(Msg::Locked(rest == "on")),
+            "screen" => post(Msg::ScreenOff(rest == "off")),
             "clip" => post(Msg::Clip),
             "quit" => post(Msg::Quit),
             "hover" | "feed" => unsafe {
@@ -161,6 +182,10 @@ pub fn senses(app: &mut App) {
             app.senses.button = b;
             app.senses.idle = 0.0;
             app.senses.typed = false;
+            // Pranks go for the window in use, which in a test is the one being pointed at.
+            if let Some(w) = app.senses.window_at(p) {
+                app.senses.focus = Some(w.id);
+            }
         }
         if let Some(i) = s.idle {
             app.senses.idle = i;
@@ -221,9 +246,10 @@ pub fn report(app: &App) {
         say(
             app,
             &format!(
-                "at {:.0} {:.0} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {} laps {laps}",
+                "at {:.0} {:.0} as {} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {} laps {laps}",
                 p.x,
                 p.y,
+                app.blot.shape().name,
                 app.blot.act,
                 app.blot.on,
                 app.senses.windows.len(),

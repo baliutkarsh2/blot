@@ -1427,7 +1427,7 @@ fn odd(a: &mut Vec<Shape>) {
     let bolt: Vec<_> = bolt.iter().flat_map(|p| [*p, *p]).collect();
     let rain = |x: f32, y: f32| {
         let s = [(0.0, 5.0), (0.0, 5.0), (2.6, -1.0), (0.0, -3.6), (-2.6, -1.0)];
-        sail(&s, 0x7fb6ee).trailing(x, y).puff(2.0).loose(0.5)
+        sail(&s, 0x7fb6ee).trailing(x, y).puff(2.0).loose(0.5).hangs()
     };
     a.push(
         new("Nimbus", 0xeef3fb)
@@ -1438,7 +1438,7 @@ fn odd(a: &mut Vec<Shape>) {
             .no_feet()
             .gloss(0.3)
             .parts([puff(0.35, 14.0, 0.62, 13.5), puff(0.95, 5.0, 0.86, 13.0), puff(1.35, -5.0, 1.02, 11.5), puff(0.5, -9.0, 0.8, 11.0)])
-            .sails([sail(&bolt, 0xffd65c).trailing(5.0, -15.0).loose(0.2), rain(-16.0, -25.0), rain(-7.0, -29.0), rain(21.0, -26.0)])
+            .sails([sail(&bolt, 0xffd65c).trailing(5.0, -15.0).loose(0.2).hangs(), rain(-16.0, -25.0), rain(-7.0, -29.0), rain(21.0, -26.0)])
             .hover(22.0)
             .pitch(1.4),
     );
@@ -1574,9 +1574,10 @@ fn odd(a: &mut Vec<Shape>) {
                     .round()
                     .band(0xf4c95d, -5.0, -2.0)
                     .veins(&[(-2.0, -17.0), (2.0, -17.0)])
-                    .loose(1.4),
+                    .loose(1.4)
+                    .hangs(),
                 cap(22.0, 1.0),
-                cap(-22.0, 1.0).shy(),
+                cap(-22.0, 1.0),
             ])
             .hover(24.0)
             .pitch(1.35),

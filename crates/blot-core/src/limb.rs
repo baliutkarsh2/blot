@@ -57,6 +57,15 @@ impl Limb {
         b
     }
 
+    /// How far a point is from its surface.
+    pub fn distance(&self, p: V2) -> f32 {
+        if self.web {
+            self.web_at(p).0
+        } else {
+            Bones::new(self).distance(p)
+        }
+    }
+
     /// A polygon with a bite taken out between each pair of fingers.
     fn web_at(&self, q: V2) -> (f32, V2, f32, f32) {
         let p = &self.p[..self.n];
@@ -174,6 +183,15 @@ impl Bones {
     }
 }
 
+/// A colour on its way to ink while one shape becomes another.
+pub fn melted(s: &Shot, c: C3) -> C3 {
+    if s.melt > 0.0 {
+        mix(c, crate::shapes::blot().coat, s.melt)
+    } else {
+        c
+    }
+}
+
 /// How far the face has turned from the front.
 pub fn facing(s: &Shot) -> f32 {
     s.yaw + s.pose.turn * 0.55
@@ -236,6 +254,15 @@ pub fn limbs(s: &Shot) -> Vec<Limb> {
             build(s, p, side, n * 2 + 1 + (side > 0.0) as usize, &stance, &mut out);
         }
     }
+    if s.melt > 0.0 {
+        for l in &mut out {
+            // No colour of their own means darker than the limb, which melts with it.
+            l.rings = l.rings.filter(|r| r.0 != [0.0; 3] || s.melt < 0.5).map(|r| if r.0 == [0.0; 3] { r } else { (melted(s, r.0), r.1) });
+            l.colour = melted(s, l.colour);
+            l.tip = l.tip.map(|t| (melted(s, t.0), t.1));
+            l.stain = l.stain.map(|t| (t.0, t.1 * (1.0 - s.melt)));
+        }
+    }
     out
 }
 
@@ -252,8 +279,7 @@ fn build(s: &Shot, p: &Part, side: f32, group: usize, st: &Stance, out: &mut Vec
     let y = p.y + if on_face { st.gape * (19.0 - p.y * 0.3) } else { 0.0 };
     let reach = s.shape.half_width(p.y).max(4.0) * p.out;
     let beat = if p.flap > 0.0 {
-        let fast = lerp(3.0, 21.0, s.air);
-        (s.time * fast + side * 0.2).sin() * p.flap * lerp(0.10, 1.0, s.air)
+        (s.beat + side * 0.2).sin() * p.flap * lerp(0.10, 1.0, s.air)
     } else {
         0.0
     };
@@ -324,6 +350,12 @@ fn build(s: &Shot, p: &Part, side: f32, group: usize, st: &Stance, out: &mut Vec
         let u = i as f32 / (n - 1) as f32;
         limb.p[i] = at + sway(u);
         limb.r[i] = (lerp(p.r0, p.r1, u) + p.bulge * (u * PI).sin()) * st.k * thin * (1.0 - gone);
+        if s.shape.hover > 0.0 && p.y < -9.0 {
+            // Tentacles spread out over the ground once it lands.
+            let under = (limb.r[i] - (limb.p[i] - s.base).dot(s.normal)).max(0.0) * (1.0 - s.air);
+            let aside = if sin.abs() < 0.05 { 0.4 } else { sin };
+            limb.p[i] += s.normal * under + s.frame.ax.norm() * (under * aside * 0.9);
+        }
         at += way(angle(u)) * step;
     }
     out.push(limb);
@@ -642,7 +674,7 @@ pub fn paint_ruff(s: &Shot, r: &Ruff, line: C3, scale: f32, gloss: f32, body: Fi
             col = mix(col, r.edge.map(|x| x * 0.75), 1.0 - smooth(0.06, 0.2, (w - 0.5).abs()));
         }
         Px::flat(line, halo).onto(slot);
-        Px::flat(lit(col, nx, ny, nz, gloss), cov).onto(slot);
+        Px::flat(lit(melted(s, col), nx, ny, nz, gloss), cov).onto(slot);
     });
 }
 
@@ -682,6 +714,6 @@ pub fn paint_hat(s: &Shot, h: &Hat, line: C3, scale: f32, gloss: f32, out: &mut 
             }
         }
         Px::flat(line, halo).onto(slot);
-        Px::flat(lit(col, nx, ny, nz, gloss), cov).onto(slot);
+        Px::flat(lit(melted(s, col), nx, ny, nz, gloss), cov).onto(slot);
     });
 }

@@ -3,7 +3,7 @@
 //! and y up. Writing a point twice makes a sharp corner.
 
 use crate::blot::Shot;
-use crate::limb::{catmull, facing, lit, mix, Limb};
+use crate::limb::{catmull, facing, lit, melted, mix, Limb};
 use crate::math::*;
 use crate::paint::{Canvas, Px};
 use crate::shape::{rgb, C3};
@@ -38,6 +38,8 @@ pub struct Sail {
     round: bool,
     /// Gone while the mouth is wide open.
     shy: bool,
+    /// Dangles under it in the air, and is tucked away on the ground.
+    hangs: bool,
     pub front: bool,
 }
 
@@ -81,6 +83,7 @@ pub fn sail(points: &[(f32, f32)], colour: u32) -> Sail {
         on_tail: false,
         round: false,
         shy: false,
+        hangs: false,
         front: false,
     }
 }
@@ -112,6 +115,10 @@ impl Sail {
     }
     pub fn shy(mut self) -> Sail {
         self.shy = true;
+        self
+    }
+    pub fn hangs(mut self) -> Sail {
+        self.hangs = true;
         self
     }
     pub fn in_front(mut self) -> Sail {
@@ -185,8 +192,7 @@ impl Sail {
     fn stand(&self, s: &Shot, tail: Option<&Limb>, side: f32) -> Option<[V2; 3]> {
         let face = facing(s);
         let droop = clamp01((s.pose.curl_a - 0.15) * 1.1) - clamp01(0.15 - s.pose.curl_a) * 0.8;
-        let air = if s.shape.hover > 0.0 { 1.0 } else { s.air };
-        let beat = (s.time * lerp(2.6, 19.0, air)).sin() * self.flap * lerp(0.14, 1.0, air);
+        let beat = s.beat.sin() * self.flap * lerp(0.14, 1.0, s.air);
         let sway = s.sway.dot(s.frame.ax.norm()) * self.loose * 0.045;
         if self.on_tail {
             let t = tail?;
@@ -212,8 +218,12 @@ impl Sail {
         };
         let a = self.tilt + self.mood * droop + beat * 0.55;
         let wide = wide * shown;
-        let ax = v(a.cos() * wide, -a.sin()) * (self.size * (1.0 - beat.abs() * 0.55));
-        let ay = v(a.sin() * wide, a.cos()) * self.size;
+        let size = self.size * if self.hangs { smooth(0.2, 0.9, s.air) } else { 1.0 };
+        if size < 0.05 {
+            return None;
+        }
+        let ax = v(a.cos() * wide, -a.sin()) * (size * (1.0 - beat.abs() * 0.55));
+        let ay = v(a.sin() * wide, a.cos()) * size;
         let turn = |q: V2| (s.frame.ax * q.x + s.frame.ay * q.y).rotate(sway);
         Some([s.frame.to_world(v(x, self.y)), turn(ax), turn(ay)])
     }
@@ -245,12 +255,34 @@ pub fn sail_bounds(s: &Shot, limbs: &[Limb]) -> Option<Rect> {
     all
 }
 
+/// Whether a point is on one of them, or closer than `grip`.
+pub fn touches_sail(s: &Shot, limbs: &[Limb], p: V2, grip: f32) -> bool {
+    s.shape.sails.iter().any(|f| {
+        f.sides().iter().any(|side| {
+            let Some([o, x, y]) = f.stand(s, tail_of(s, limbs), *side) else { return false };
+            let edge = |i: usize| o + x * f.outline[i].x + y * f.outline[i].y;
+            let mut a = edge(f.outline.len() - 1);
+            let mut inside = false;
+            for i in 0..f.outline.len() {
+                let b = edge(i);
+                let ab = b - a;
+                if (p - a - ab * clamp01((p - a).dot(ab) / ab.dot(ab).max(1e-4))).len() < grip {
+                    return true;
+                }
+                inside ^= (a.y > p.y) != (b.y > p.y) && p.x < ab.x * (p.y - a.y) / ab.y + a.x;
+                a = b;
+            }
+            inside
+        })
+    })
+}
+
 /// `hidden` says which pixels something solid will cover later.
 pub fn paint_sails(s: &Shot, limbs: &[Limb], pick: fn(&Sail) -> bool, line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
     for f in s.shape.sails.iter().filter(|f| pick(f) && !(f.shy && s.pose.gape > 0.12)) {
         for side in f.sides() {
             if let Some(stand) = f.stand(s, tail_of(s, limbs), *side) {
-                paint(f, stand, line, scale, s.shape.gloss, hidden, out);
+                paint(s, f, stand, line, scale, hidden, out);
             }
         }
     }
@@ -331,7 +363,7 @@ impl Edges {
     }
 }
 
-fn paint(f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, gloss: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
+fn paint(s: &Shot, f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
     let det = x.x * y.y - x.y * y.x;
     if det.abs() < 1e-3 {
         return;
@@ -373,7 +405,7 @@ fn paint(f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, gloss: f32, hidden:
             normal = off.norm() * (if inside { -1.0 } else { 1.0 } * k * k.sqrt() * 0.85);
         }
         let nz = (1.0 - normal.dot(normal).min(0.97)).sqrt();
-        let c = lit(f.dye(q, d, size, scale), normal.x, normal.y, nz, gloss);
+        let c = lit(melted(s, f.dye(q, d, size, scale)), normal.x, normal.y, nz, s.shape.gloss);
         Px::flat(c, cov).onto(&mut out.px[i]);
     }
 }

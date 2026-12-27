@@ -286,10 +286,11 @@ fn moods(out: &Path) {
 }
 
 /// A fifteen second film touching most of what it does.
-pub fn clip(out: &str) {
+pub fn clip(out: &str, name: &str) {
     let out = Path::new(out);
     std::fs::create_dir_all(out).unwrap();
     let mut f = Film::new();
+    f.b.wear(shapes::named(name).unwrap_or_else(|| panic!("no shape called {name}")));
     let mut rec = clip::Recorder::default();
     f.s.cursor = v(640.0, 330.0);
     let mut t = 0.0f32;
@@ -318,7 +319,7 @@ pub fn clip(out: &str) {
     let start = std::time::Instant::now();
     let gif = rec.gif();
     println!("{} frames, {} KB, {:.1}s to make", rec.len(), gif.len() / 1024, start.elapsed().as_secs_f32());
-    std::fs::write(out.join("clip.gif"), gif).unwrap();
+    std::fs::write(out.join(format!("clip-{}.gif", name.to_lowercase())), gif).unwrap();
 }
 
 pub fn sounds(out: &str) {

@@ -1,5 +1,6 @@
 use crate::math::*;
 use crate::mind::Food;
+use crate::shape::Shape;
 use crate::world::WinId;
 
 #[derive(Clone, Copy, Debug)]
@@ -20,6 +21,8 @@ pub struct Mark {
     pub age: f32,
     pub life: f32,
     pub win: Option<WinId>,
+    /// Nothing for real ink, otherwise the colour of whoever left it.
+    pub tint: Option<[f32; 3]>,
 }
 
 impl Mark {
@@ -29,6 +32,17 @@ impl Mark {
     pub fn wet(&self) -> f32 {
         1.0 - smooth(0.0, 6.0, self.age)
     }
+}
+
+/// The colour of a footprint. Pale feet leave a darker print, or it would not
+/// show on a white page.
+pub fn print_tint(shape: &Shape) -> Option<[f32; 3]> {
+    if shape.is_ink() {
+        return None;
+    }
+    let c = shape.feet.unwrap_or(shape.coat);
+    let bright = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
+    Some(c.map(|x| x * lerp(0.9, 0.55, smooth(0.35, 0.85, bright))))
 }
 
 /// A file on its way in or out of the mouth.

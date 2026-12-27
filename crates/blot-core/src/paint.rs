@@ -435,7 +435,7 @@ impl Painter {
         let world = |i: usize, j: usize| v((ox + i as f32 - 0.5) * k, (oy + j as f32 - 0.5) * k);
         let limbs = limbs(s);
         let joined: Vec<(Bones, Rect)> = limbs.iter().filter(|l| l.joined).map(|l| (Bones::new(l), l.bounds(9.0))).collect();
-        let line = outline_colour(s.shape);
+        let line = mix(outline_colour(s.shape), RIM_LIGHT, s.melt);
         let is_ink = s.shape.is_ink();
         let has_feet = s.legs > 0.02 && s.shape.feet.is_some();
         let foot = |n: usize, p: V2| {
@@ -610,7 +610,7 @@ impl Painter {
                             let crease = smooth(2.4, 0.2, f) * smooth(-1.2, 0.2, f) * smooth(0.0, 2.0, depth);
                             c = c.map(|x| x * (1.0 - 0.18 * crease));
                         }
-                        let c = lit(c, nx, ny, nz, 0.0);
+                        let c = lit(melted(s, c), nx, ny, nz, 0.0);
                         // One clean highlight, whatever grows out of the head.
                         let g = q - shine;
                         let g = v(g.x * tilt.1 + g.y * tilt.0, g.y * tilt.1 - g.x * tilt.0);
@@ -824,7 +824,7 @@ impl Painter {
                     }
                     let edge = clamp01(1.0 + d * 0.7);
                     let mut px = Px { c: [0.0; 3], a: 0.0 };
-                    px.over(mix(CORE, EDGE, 0.25 + edge * 0.35), a);
+                    px.over(m.tint.map_or(mix(CORE, EDGE, 0.25 + edge * 0.35), |t| mix(t.map(|x| x * 0.8), t, edge)), a);
                     let shine = clamp01(1.0 - (q - v(-1.6, -0.9)).len() * 0.8) * m.wet();
                     px.over([0.9, 0.94, 1.0], shine * a);
                     out.px[y as usize * out.w + x as usize] = px.pack();
@@ -926,6 +926,8 @@ struct Face {
     side: f32,
     narrow: f32,
     show: f32,
+    /// Less than 1 while cheeks and nose sink into the ink.
+    painted: f32,
     /// Keeps the nose its own shape when the body is squashed.
     keep: V2,
     has: Look,
@@ -985,7 +987,8 @@ impl Face {
             gape,
             side: a.sin(),
             narrow: lerp(0.4, 1.0, a.cos().max(0.0)),
-            show,
+            show: show * (1.0 - s.melt),
+            painted: 1.0 - s.melt,
             keep: v(keep(sx), keep(sy)),
             has,
             ink,
@@ -1081,7 +1084,7 @@ impl Face {
                     continue;
                 }
                 let l = v(d.x / (4.2 * e.narrow * self.keep.x), d.y / (2.8 * self.keep.y)).len();
-                px.over(c, (1.0 - smooth(0.5, 1.15, l)) * 0.85 * cov * self.alpha * e.show * (1.0 - smooth(0.1, 0.4, self.gape)));
+                px.over(c, (1.0 - smooth(0.5, 1.15, l)) * 0.85 * cov * self.alpha * e.show * self.painted * (1.0 - smooth(0.1, 0.4, self.gape)));
             }
         }
         let Some(c) = has.muzzle else { return };

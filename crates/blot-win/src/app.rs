@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
-use blot_core::{v, Act, Blot, Event, Food, Senses, Trick, V2};
+use blot_core::{v, Act, Blot, Event, Food, Senses, Shape, Trick, V2};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -24,6 +24,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::chooser;
 use crate::eyes::{self, Eyes};
 use crate::menu::{self, Item, Tray};
 use crate::mouth::Mouth;
@@ -34,6 +35,7 @@ use crate::voice::Voice;
 const HALO: f32 = 74.0;
 const HOTKEY: i32 = 1;
 const HELLO: u32 = WM_APP + 2;
+const SAVED: u32 = WM_APP + 3;
 
 const CLIP: u32 = 1;
 const CLIPS: u32 = 2;
@@ -42,6 +44,7 @@ const SOUND: u32 = 4;
 const LOGIN: u32 = 5;
 const BREAK: u32 = 6;
 const QUIT: u32 = 7;
+pub(crate) const SHAPES: u32 = 8;
 const MEAL: u32 = 100;
 
 #[derive(Debug)]
@@ -54,7 +57,9 @@ pub enum Msg {
     Menu,
     Call,
     Clip,
+    Saved,
     Pick(u32),
+    Wear(&'static Shape),
     ScreenOff(bool),
     Locked(bool),
     Display,
@@ -171,9 +176,11 @@ unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> L
         menu::TRAY => match b.0 as u32 & 0xffff {
             WM_CONTEXTMENU => post(Msg::Menu),
             NIN_SELECT => post(Msg::Call),
+            NIN_BALLOONUSERCLICK => post(Msg::Pick(CLIPS)),
             _ => {}
         },
         HELLO => post(Msg::Call),
+        SAVED => post(Msg::Saved),
         WM_HOTKEY => post(Msg::Clip),
         WM_TIMER => pulse(),
         WM_DISPLAYCHANGE | WM_DPICHANGED => post(Msg::Display),
@@ -193,6 +200,8 @@ unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> L
             post(Msg::Save);
             pulse();
         }
+        #[cfg(not(feature = "puppet"))]
+        WM_SETTINGCHANGE => menu::follow_theme(),
         WM_CLOSE => post(Msg::Quit),
         _ if m == TRAY_LOST.with(|t| *t) => post(Msg::TrayLost),
         _ => return unsafe { DefWindowProcW(w, m, a, b) },
@@ -305,6 +314,7 @@ impl App {
         class(w!("Blot"), Some(on_sprite));
         class(w!("BlotPrints"), Some(quiet));
         class(w!("BlotControl"), Some(on_control));
+        class(w!("BlotSheet"), Some(chooser::on_sheet));
         let sprite = Sprite::new(w!("Blot"), w!("Blot"), false)?;
         let prints = Sprite::new(w!("BlotPrints"), w!("Blot"), true)?;
         let mouth: IDropTarget = Mouth::new(sprite.hwnd).into();
@@ -339,6 +349,7 @@ impl App {
             None => Blot::hatch((senses.unix * 1000.0) as u64, &senses),
         };
         blot.calm = settings.calm;
+        blot.wear(settings.shape);
         let (jobs, replies) = store::stomach();
         let now = Instant::now();
         Ok(App {
@@ -558,16 +569,28 @@ impl App {
                 self.blot.perform(Trick::Wave);
             }
             Msg::Clip => self.save_clip(),
+            Msg::Saved => self.tray.tell("The clip is saved. Click here to see it."),
             Msg::Pick(id) => self.pick(id),
+            Msg::Wear(shape) => self.wear(shape),
             Msg::ScreenOff(b) => self.screen_off = b,
             Msg::Locked(b) => self.locked = b,
             Msg::Display => self.new_display(),
             Msg::TrayLost => self.tray.add(),
             Msg::Save => self.save(),
             Msg::Quit => {
+                chooser::close();
                 self.save();
                 self.quit = true;
             }
+        }
+    }
+
+    fn wear(&mut self, shape: &'static Shape) {
+        self.away_until = None;
+        if shape != self.blot.shape() {
+            self.blot.turn_into(shape);
+            self.settings.shape = shape;
+            self.store.save_settings(self.settings);
         }
     }
 
@@ -580,6 +603,7 @@ impl App {
             self.eyes.look(&mut self.senses, None, false);
             self.blot = Blot::wake(self.blot.mind.clone(), &self.senses);
             self.blot.calm = self.settings.calm;
+            self.blot.wear(self.settings.shape);
         }
     }
 
@@ -674,6 +698,8 @@ impl App {
         }
         items.extend([
             Item::Line,
+            Item::Do(SHAPES, "Turn into something else".into()),
+            Item::Line,
             Item::Do(CLIP, "Save the last 15 seconds\tCtrl+Alt+B".into()),
             Item::Do(CLIPS, "Show saved clips".into()),
             Item::Line,
@@ -689,6 +715,10 @@ impl App {
 
     fn pick(&mut self, id: u32) {
         match id {
+            SHAPES => {
+                let p = self.blot.position() * self.eyes.scale;
+                chooser::open(POINT { x: p.x as i32, y: p.y as i32 }, self.settings.shape);
+            }
             CLIP => self.save_clip(),
             CLIPS => {
                 let dir = clips_folder();
@@ -734,11 +764,13 @@ impl App {
         let name = format!("Blot {}-{:02}-{:02} {:02}.{:02}.{:02}.gif", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
         let dir = clips_folder();
         self.blot.perform(Trick::Bow);
+        let owner = self.tray_owner().0 as usize;
         std::thread::spawn(move || {
             let _ = std::fs::create_dir_all(&dir);
             let part = dir.join(format!("{name}.part"));
             if std::fs::write(&part, film.gif()).is_ok() {
                 let _ = std::fs::rename(part, dir.join(name));
+                let _ = unsafe { PostMessageW(Some(HWND(owner as *mut _)), SAVED, WPARAM(0), LPARAM(0)) };
             }
         });
     }

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-desk="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Blot, a playground</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 31C8 31 4 26 4 20 4 12 13 9 15 3c5-3 9 0 9 4-2-2-5-1-4 2 2 4 8 6 8 12 0 6-4 10-12 10z' fill='%23181d4d'/%3E%3Ccircle cx='12' cy='19' r='3.4' fill='%23fbf6e7'/%3E%3Ccircle cx='21' cy='19' r='3.4' fill='%23fbf6e7'/%3E%3C/svg%3E">
+<style>
+/* style */
+</style>
+</head>
+<body>
+<canvas id="desk" aria-hidden="true"></canvas>
+<main id="files" aria-label="Files on the desk"></main>
+<div id="windows"></div>
+<canvas id="prints" aria-hidden="true"></canvas>
+<canvas id="blot" role="img" aria-label="Blot, a small creature"></canvas>
+<p id="say" role="status"></p>
+<div id="tricks" class="menu" hidden></div>
+<footer id="shelf">
+  <nav id="tabs" aria-label="Windows"></nav>
+  <div id="moments" role="group" aria-label="Moments"></div>
+  <div id="settings" role="group" aria-label="Settings"></div>
+</footer>
+<div id="hand" aria-hidden="true"></div>
+
+<template id="terminal">
+  <div class="screen"><div class="lines" role="log"></div>
+  <form><label for="line">&gt;</label><input id="line" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Type a command"></form></div>
+</template>
+
+<template id="notes">
+  <textarea spellcheck="false" aria-label="Notes">Things to try
+
+Stroke it with the pointer.
+Pick it up and throw it.
+Give it a file from the desk, then press its belly to get the file back.
+Drag this window while it stands on top, then close it.
+Stroke it right after a trick. Do that three times and it learns.
+Type something here and watch it listen.
+</textarea>
+</template>
+
+<template id="diary">
+  <div class="diary">
+    <div class="who"><canvas width="1" height="1"></canvas><div><h2></h2><p class="mood"></p></div></div>
+    <dl><div><dt>Strokes</dt><dd class="pets"></dd></div><div><dt>Meals</dt><dd class="meals"></dd></div></dl>
+    <h3>Tricks it is learning</h3>
+    <ul class="lessons"></ul>
+    <h3>Change its mood</h3>
+    <div class="row moods"></div>
+    <h3>Let it misbehave</h3>
+    <div class="row pranks"></div>
+    <button class="plain forget">Forget everything and hatch a new one</button>
+  </div>
+</template>
+
+<template id="shapes"><div class="packs"></div></template>
+<template id="eaten"><ul class="eaten"></ul></template>
+
+<script type="application/octet-stream" id="wasm">WASM_GOES_HERE</script>
+<script>
+/* script */
+</script>
+</body>
+</html>
