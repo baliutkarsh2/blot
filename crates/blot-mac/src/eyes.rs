@@ -204,6 +204,9 @@ impl Eyes {
         };
         if self.looked.elapsed() >= Duration::from_millis(every) {
             self.looked = Instant::now();
+            if !s.button {
+                self.hand.rest(self.drags.changeCount());
+            }
             s.screens = self.screens();
             let all = all_windows();
             s.windows = place::windows(&all, self.pid);

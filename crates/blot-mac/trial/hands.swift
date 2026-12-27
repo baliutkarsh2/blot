@@ -50,6 +50,16 @@ class Source: NSView, NSDraggingSource {
     override func draw(_ r: NSRect) { NSColor.systemTeal.setFill(); r.fill() }
 }
 
+/// Takes any file that is dropped on it, the way an ordinary program does.
+class Target: NSView {
+    override func draggingEntered(_ d: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func draggingUpdated(_ d: NSDraggingInfo) -> NSDragOperation { .copy }
+    override func performDragOperation(_ d: NSDraggingInfo) -> Bool {
+        let got = d.draggingPasteboard.readObjects(forClasses: [NSURL.self]) as? [URL] ?? []
+        print("got \(got.map { $0.lastPathComponent }.joined(separator: " "))"); fflush(stdout); return true
+    }
+}
+
 func show(_ frame: NSRect, title: String, view: NSView? = nil, full: Bool = false) {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
@@ -97,6 +107,7 @@ case "find": find(args[1], CGRect(origin: point(2), size: CGSize(width: num(4), 
 case "window": show(box(1), title: args[5])
 case "full": show(box(1), title: "Film", full: true)
 case "source": show(box(2), title: "Files", view: Source(URL(fileURLWithPath: args[1]), box(2)))
+case "target": let t = Target(frame: box(1)); t.registerForDraggedTypes([.fileURL]); show(box(1), title: "Plain", view: t)
 case "move": glide(.mouseMoved, to: point(1), over: 0.3)
 case "down": mouse(.leftMouseDown, point(1))
 case "drag": glide(.leftMouseDragged, to: point(1), over: Double(num(3)))

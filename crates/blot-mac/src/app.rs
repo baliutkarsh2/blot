@@ -256,6 +256,7 @@ pub(crate) struct App {
     smelling: bool,
     /// A file is right here, and when it was let go without reaching his mouth.
     offered: bool,
+    rush: place::Rush,
     let_go: Option<Instant>,
     /// Scrolling over Blot belongs to the page below, so it steps aside.
     aside_until: Option<Instant>,
@@ -411,6 +412,7 @@ impl App {
             held: false,
             smelling: false,
             offered: false,
+            rush: place::Rush::default(),
             let_go: None,
             aside_until: None,
             away_until: None,
@@ -562,13 +564,15 @@ impl App {
         // The mouth opens for a file that is still on its way. The panel takes the drag
         // from whatever is below when it is close, and he only eats what is let go on him.
         let on = coming && self.on_body(p);
-        let file = coming && self.eyes.dragging_files();
-        let feeding = on || file && p.dist(self.blot.position()) < CLOSE;
+        let away = p.dist(self.blot.position());
+        let close = away < CLOSE;
         if self.senses.button {
-            self.offered = file && feeding;
-        } else if std::mem::take(&mut self.offered) {
+            self.offered = !busy && self.eyes.dragging_files();
+        } else if std::mem::take(&mut self.offered) && close {
             self.let_go = Some(Instant::now());
         }
+        let file = coming && self.offered;
+        let feeding = on || file && close;
         if self.let_go.take_if(|t| t.elapsed() > Duration::from_millis(600)).is_some() {
             self.talk.tell(talk::MISSED);
         }
@@ -580,8 +584,11 @@ impl App {
         POINTER.set(p);
         // A button already down over something else belongs to that something.
         let free = !self.senses.button;
+        // The panel has to be ready before the file is here, because a flick crosses
+        // the last stretch between two looks.
+        let flick = !free && !busy && away < CLOSE + self.rush.follow(p, Instant::now()) * 0.12;
         // The drop arrives a moment after the button came up.
-        self.skin.catch(self.held || feeding || self.let_go.is_some() || touching && free);
+        self.skin.catch(self.held || feeding || flick || self.let_go.is_some() || touching && free);
         if let Some(t) = &mut self.toy {
             t.catch(&self.blot, p, self.senses.button);
         }

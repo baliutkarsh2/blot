@@ -135,6 +135,8 @@ fn stamp(c: &mut Canvas) {
 pub struct Hand {
     /// The drag counter when the button went down.
     began: Option<isize>,
+    /// The counter while the button was up. He may look so late that the drag has begun.
+    before: Option<isize>,
 }
 
 impl Hand {
@@ -142,11 +144,36 @@ impl Hand {
     /// Counting means asking another program, so that waits until a button is down.
     pub fn dragging(&mut self, button: bool, drags: impl FnOnce() -> isize) -> bool {
         if !button {
-            self.began = None;
+            if self.began.take().is_some() {
+                self.before = None;
+            }
             return false;
         }
         let drags = drags();
-        *self.began.get_or_insert(drags) != drags
+        *self.began.get_or_insert(self.before.unwrap_or(drags)) != drags
+    }
+
+    /// Now and then while no button is down.
+    pub fn rest(&mut self, drags: isize) {
+        self.before = Some(drags);
+    }
+}
+
+/// How fast the pointer goes, in points a second. It takes a moment to forget.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rush {
+    last: Option<(V2, std::time::Instant)>,
+    speed: f32,
+}
+
+impl Rush {
+    pub fn follow(&mut self, p: V2, now: std::time::Instant) -> f32 {
+        if let Some((q, then)) = self.last {
+            let secs = now.duration_since(then).as_secs_f32().max(0.004);
+            self.speed = (p.dist(q) / secs).max(self.speed * 0.02f32.powf(secs * 4.0));
+        }
+        self.last = Some((p, now));
+        self.speed
     }
 }
 
@@ -328,6 +355,29 @@ mod tests {
         assert!(h.dragging(true, || 8));
         assert!(!h.dragging(false, || 8));
         assert!(!h.dragging(true, || 8));
+    }
+
+    #[test]
+    fn a_drag_that_began_while_he_dozed_is_still_a_drag() {
+        let mut h = Hand::default();
+        h.rest(7);
+        assert!(h.dragging(true, || 8), "the first look comes after it began");
+        assert!(!h.dragging(false, || 8));
+        assert!(!h.dragging(true, || 8), "and the next press is only a press");
+        h.dragging(false, || 8);
+        h.rest(8);
+        assert!(!h.dragging(true, || 8));
+    }
+
+    #[test]
+    fn a_flick_is_fast_and_a_hand_that_stops_is_not() {
+        let (mut r, start) = (Rush::default(), std::time::Instant::now());
+        let at = |ms: u64| start + std::time::Duration::from_millis(ms);
+        assert_eq!(r.follow(v(0.0, 0.0), at(0)), 0.0);
+        assert!(r.follow(v(80.0, 0.0), at(16)) > 4000.0);
+        assert!(r.follow(v(160.0, 0.0), at(32)) > 4000.0);
+        let still = (3..30).map(|n| r.follow(v(160.0, 0.0), at(n * 16))).last().unwrap();
+        assert!(still < 60.0, "{still}");
     }
 
     #[test]

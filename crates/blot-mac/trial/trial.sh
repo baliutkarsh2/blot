@@ -126,6 +126,14 @@ for go in "0.15 0" "0.15 0.06" "0.3 0" "0.3 0.06" "0.6 0" "0.6 0.2" "0.15 0" "0.
     elif [ -e "$HOME/Desktop/quick $n.txt" ]; then echo "$go FAIL it is on the desktop"; shot "08-thrown-$n"; rm -f "$HOME/Desktop/quick $n.txt"
     else echo "$go FAIL it stayed where it was"; shot "08-thrown-$n"; fi
 done
+# The same quick hand with an ordinary window, to see what macOS itself can do.
+"$hands" target 700 180 260 200 > "$out/plain.txt" 2>&1 & plain=$!; sleep 1.5
+for go in "0.15 0" "0.15 0.06" "0.15 0" "0.3 0"; do
+    n=$((n + 1)); fresh "plain $n.txt"; "$hands" throw $fx $fy 830 290 $go; sleep 1.6
+    if grep -q "plain $n.txt" "$out/plain.txt"; then echo "$go an ordinary window took it"; else echo "$go an ordinary window did not get it either"; fi
+    rm -f "$HOME/Desktop/plain $n.txt"
+done
+kill $plain
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 
 t "The menu"
