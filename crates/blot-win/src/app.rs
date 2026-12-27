@@ -588,7 +588,7 @@ impl App {
     fn ring(&mut self) {
         if self.blot.rings(&self.senses) {
             self.told = None;
-            self.tray.tell("Time is up. That went well, so stretch a little.");
+            self.tray.tell("Time’s up. Nice. Go stretch for a bit.");
         }
     }
 

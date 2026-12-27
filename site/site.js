@@ -414,7 +414,7 @@ function keepDiary(now) {
 $('#other').onclick = () => {
   reading = !reading;
   $('#other').textContent = reading ? 'Back to today' : 'Read a random day';
-  $('#whose').textContent = reading ? 'You shouldn’t be reading this.' : 'This is today’s. It’s about you.';
+  $('#whose').textContent = reading ? 'hey, that’s private' : 'He wrote this just now. It’s about you.';
   if (reading) write(heard(blot.diary_sample(Math.random() * 1e6 | 0)));
   readAt = 0;
 };
