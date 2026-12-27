@@ -319,6 +319,9 @@ impl Edges {
         let blocks = w.div_ceil(BLOCK);
         let size = blocks * h;
         let mut e = Edges { x0, y0, w, h, blocks, near: vec![[FAR; BLOCK]; size], piece: vec![[0; BLOCK]; size], inside: vec![false; w * h] };
+        if w * h == 0 {
+            return e;
+        }
         let left = (x0 as i32 + out.x) as f32 + 0.5;
         let across: Vec<[f32; BLOCK]> = (0..blocks).map(|b| std::array::from_fn(|n| (left + (b * BLOCK + n) as f32) * k)).collect();
         let shown = |x: usize, y: usize| !hidden(beside(out.w, x, y));
