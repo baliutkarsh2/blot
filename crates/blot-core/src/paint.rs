@@ -192,65 +192,63 @@ pub(crate) fn atan2(y: f32, x: f32) -> f32 {
     }
 }
 
-const LOCK: usize = 11;
-
 /// The curl as one smooth tapering line.
-fn curl_line(s: &Shot, up: V2) -> [V2; LOCK + 1] {
+fn curl_line<const DOTS: usize>(s: &Shot, up: V2) -> [V2; DOTS] {
     let root = s.rim[0] - up * (8.0 * s.size);
     let mut k = [V2::ZERO; CURL + 3];
     k[0] = root - up * (8.0 * s.size);
     k[1] = root;
     k[2..CURL + 2].copy_from_slice(&s.curl);
     k[CURL + 2] = s.curl[CURL - 1] * 2.0 - s.curl[CURL - 2];
-    let mut out = [V2::ZERO; LOCK + 1];
+    let mut out = [V2::ZERO; DOTS];
     for (i, o) in out.iter_mut().enumerate() {
-        let u = i as f32 / LOCK as f32 * CURL as f32;
+        let u = i as f32 / (DOTS - 1) as f32 * CURL as f32;
         let n = (u as usize).min(CURL - 1);
         *o = catmull(&[k[n], k[n + 1], k[n + 2], k[n + 3]], u - n as f32);
     }
     out
 }
 
-fn curl_radius(i: usize) -> f32 {
-    let u = i as f32 / LOCK as f32;
+fn curl_radius(u: f32) -> f32 {
     lerp(10.0, 2.0, 1.0 - (1.0 - u).powf(1.35))
 }
 
 /// The tapering pieces of the curl, laid out so several are measured at once.
-struct Lock {
-    x: [f32; LOCK],
-    y: [f32; LOCK],
-    dx: [f32; LOCK],
-    dy: [f32; LOCK],
-    inv: [f32; LOCK],
-    lean: [f32; LOCK],
-    r: [f32; LOCK],
-    dr: [f32; LOCK],
+struct Lock<const N: usize> {
+    x: [f32; N],
+    y: [f32; N],
+    dx: [f32; N],
+    dy: [f32; N],
+    inv: [f32; N],
+    lean: [f32; N],
+    r: [f32; N],
+    dr: [f32; N],
     room: Rect,
 }
 
-impl Lock {
-    fn new(line: &[V2; LOCK + 1], size: f32, scale: f32) -> Lock {
+impl<const N: usize> Lock<N> {
+    fn new(line: &[V2], size: f32, scale: f32) -> Lock<N> {
         let mut k = Lock {
-            x: [0.0; LOCK],
-            y: [0.0; LOCK],
-            dx: [0.0; LOCK],
-            dy: [0.0; LOCK],
-            inv: [0.0; LOCK],
-            lean: [0.0; LOCK],
-            r: [0.0; LOCK],
-            dr: [0.0; LOCK],
+            x: [0.0; N],
+            y: [0.0; N],
+            dx: [0.0; N],
+            dy: [0.0; N],
+            inv: [0.0; N],
+            lean: [0.0; N],
+            r: [0.0; N],
+            dr: [0.0; N],
             room: Rect::empty_at(line[0]),
         };
         for p in line {
             k.room.include(*p, 24.0);
         }
-        for n in 0..LOCK {
+        let wide = |n: usize| curl_radius(n as f32 / N as f32) * size;
+        for n in 0..N {
             let d = line[n + 1] - line[n];
             (k.x[n], k.y[n], k.dx[n], k.dy[n]) = (line[n].x, line[n].y, d.x, d.y);
             k.inv[n] = 1.0 / d.dot(d).max(1e-4);
-            k.r[n] = curl_radius(n) * size;
-            k.dr[n] = curl_radius(n + 1) * size - k.r[n];
+            k.r[n] = wide(n);
+            k.dr[n] = wide(n + 1) - k.r[n];
             // The nearest spot lies a little towards the thick end. Leaving that out
             // only shows on very sharp screens, where the edge would look scalloped.
             let taper = -k.dr[n] * k.inv[n].sqrt();
@@ -261,8 +259,8 @@ impl Lock {
 
     /// Distance to the curl, and how far along it the nearest spot is.
     fn distance(&self, p: V2) -> (f32, f32) {
-        let (mut q, mut t) = ([0.0f32; LOCK], [0.0f32; LOCK]);
-        for n in 0..LOCK {
+        let (mut q, mut t) = ([0.0f32; N], [0.0f32; N]);
+        for n in 0..N {
             let (x, y) = (p.x - self.x[n], p.y - self.y[n]);
             let beside = (x * self.dy[n] - y * self.dx[n]).abs();
             let u = ((x * self.dx[n] + y * self.dy[n]) * self.inv[n] - beside * self.lean[n]).max(0.0).min(1.0);
@@ -271,12 +269,43 @@ impl Lock {
             t[n] = u;
         }
         let mut best = 0;
-        for n in 1..LOCK {
+        for n in 1..N {
             if q[n] < q[best] {
                 best = n;
             }
         }
-        (q[best], (best as f32 + t[best]) / LOCK as f32)
+        (q[best], (best as f32 + t[best]) / N as f32)
+    }
+}
+
+/// Eleven pieces look round until he is drawn big, and more of them take longer.
+enum Curl {
+    Small(Lock<11>),
+    Sharp(Lock<22>),
+    Huge(Lock<44>),
+}
+
+impl Curl {
+    fn new(s: &Shot, up: V2, size: f32, scale: f32) -> Curl {
+        match s.size * scale {
+            k if k <= 1.6 => Curl::Small(Lock::new(&curl_line::<12>(s, up), size, scale)),
+            k if k <= 3.2 => Curl::Sharp(Lock::new(&curl_line::<23>(s, up), size, scale)),
+            _ => Curl::Huge(Lock::new(&curl_line::<45>(s, up), size, scale)),
+        }
+    }
+    fn room(&self) -> &Rect {
+        match self {
+            Curl::Small(l) => &l.room,
+            Curl::Sharp(l) => &l.room,
+            Curl::Huge(l) => &l.room,
+        }
+    }
+    fn distance(&self, p: V2) -> (f32, f32) {
+        match self {
+            Curl::Small(l) => l.distance(p),
+            Curl::Sharp(l) => l.distance(p),
+            Curl::Huge(l) => l.distance(p),
+        }
     }
 }
 
@@ -440,9 +469,8 @@ impl Painter {
         let shape = Outline::new(&s.rim);
         let size = s.size;
         let up = (s.rim[0] - s.frame.c).norm();
-        let curl = curl_line(s, up);
         let clen = clamp01(s.pose.curl_len * 1.4);
-        let lock = Lock::new(&curl, clen * size, scale);
+        let lock = Curl::new(s, up, clen * size, scale);
         let right = v(-s.normal.y, s.normal.x);
         let across = v(-s.up.y, s.up.x);
         let drops: Vec<(V2, f32)> = s.drops.iter().map(|d| (d.shown, d.r * smooth(0.0, 0.14, d.life))).collect();
@@ -477,7 +505,7 @@ impl Painter {
                     d = smin(d, l.distance(p), 3.2);
                 }
             }
-            if is_ink && clen > 0.12 && d > -14.0 && lock.room.contains(p) {
+            if is_ink && clen > 0.12 && d > -14.0 && lock.room().contains(p) {
                 let c;
                 (c, tip) = lock.distance(p);
                 tip *= smooth(-6.0, 6.0, d - c);

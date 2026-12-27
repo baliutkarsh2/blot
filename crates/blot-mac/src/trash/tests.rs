@@ -126,7 +126,7 @@ fn a_guarded_trash_cannot_keep_a_meal_from_coming_back() {
 #[test]
 fn finder_brings_back_an_older_meal_from_a_guarded_trash() {
     let d = Desk::new("finder");
-    for name in ["old letter.txt", "it's \"odd\" 🐙.txt", "-e", "box"] {
+    for name in ["old letter.txt", "it's \"odd\" 🐙.txt", "10:30.txt", "-e", "box"] {
         let p = if name == "box" { d.file("box/in.txt", name).parent().unwrap().into() } else { d.file(name, name) };
         let was = std::fs::metadata(&p).unwrap().st_ino();
         let when = d.ate(&[p.clone()]);
@@ -141,9 +141,12 @@ fn finder_brings_back_an_older_meal_from_a_guarded_trash() {
         d.file(name, "somebody else");
         d.belly.borrow_mut().empty();
         let h = d.back(when);
-        assert!(h.any && h.note.unwrap().contains("its name was taken"), "{name}");
+        assert!(h.any && h.note.as_ref().unwrap().contains("its name was taken"), "{name} {:?}", h.note);
         assert_eq!(std::fs::read_to_string(&p).unwrap(), "somebody else");
+        assert!(std::fs::metadata(&h.show[0]).unwrap().st_ino() == was);
         std::fs::remove_file(&p).unwrap();
+        std::fs::remove_file(&h.show[0]).or_else(|_| std::fs::remove_dir_all(&h.show[0])).unwrap();
+        assert_eq!(std::fs::read_dir(&d.dir).unwrap().count(), 0, "{name}");
     }
     // Emptied in the meantime, and Finder can tell.
     let when = d.ate(&[d.file("gone.txt", "x")]);

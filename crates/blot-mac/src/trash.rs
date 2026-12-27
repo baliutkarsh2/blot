@@ -362,35 +362,51 @@ fn restore(b: &Bite, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
 
 /// For when macOS will not let Blot take it out of the Trash himself.
 fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
-    let free = || rules::names(old).map(|n| dir.join(n)).find(|p| missing(p));
     let stuck = || Stuck::Held("because macOS did not let Blot take it out. Right click it there and press Put Back".into());
-    if let (Some(copy), Some(to)) = (belly.find(b), free()) {
-        if move_to_free(copy, &to).is_ok() {
-            return Ok((to, true));
-        }
+    let free = |name: &str| rules::names(name).map(|n| dir.join(n)).find(|p| missing(p)).ok_or_else(stuck);
+    let to = free(old)?;
+    if belly.find(b).is_some_and(|copy| move_to_free(copy, &to).is_ok()) {
+        return Ok((to, true));
     }
-    let to = free().ok_or_else(stuck)?;
-    match ask_finder(&b.bin, &to) {
-        Err(why) if why.contains("(-1728)") => Err(Stuck::Gone),
-        _ if !missing(&to) && (b.made == 0 || made(&to).is_none_or(|m| m == b.made)) => Ok((to, false)),
+    // Finder keeps the name it has in the Trash, and gives up if that one is taken.
+    let straight = to.file_name() == b.bin.file_name();
+    let place = if straight { dir.to_path_buf() } else { free("Back from the Trash")? };
+    if !straight {
+        std::fs::create_dir(&place).map_err(|_| stuck())?;
+    }
+    let said = ask_finder(&name(&b.bin), &place);
+    let got = place.join(name(&b.bin));
+    let unknown = said.is_err_and(|why| why.contains("(-1728)"));
+    let done = match still_there(&Bite { bin: got.clone(), ..b.clone() }) {
+        Some(true) if straight => Ok((got, false)),
+        Some(true) => free(old).and_then(|to| move_to_free(&got, &to).map(|_| (to, false)).map_err(|_| stuck())),
+        _ if still_there(b) == Some(false) || unknown && still_there(b).is_none() => Err(Stuck::Gone),
         _ => Err(stuck()),
+    };
+    if !straight {
+        let _ = std::fs::remove_dir(&place);
     }
+    done
 }
 
-const PUT_BACK: &str = r#"on run {thing, place, wanted}
+// Finder needs a moment to notice what has just been thrown away.
+const PUT_BACK: &str = r#"on run {thing, place}
     with timeout of 100 seconds
         tell application "Finder"
-            set moved to move (item thing of trash) to (POSIX file place as alias)
-            if name of moved is not wanted then set name of moved to wanted
+            repeat 8 times
+                if exists item thing of trash then exit repeat
+                delay 0.3
+            end repeat
+            move item thing of trash to (POSIX file place as alias)
         end tell
     end timeout
 end run"#;
 
 /// Finder may always open the Trash. The first time, macOS asks whether Blot may
 /// talk to it, which can take as long as the person likes.
-fn ask_finder(bin: &Path, to: &Path) -> Result<(), String> {
-    let place = to.parent().unwrap_or(to);
-    let r = Command::new("/usr/bin/osascript").args(["-e", PUT_BACK, "--"]).args([name(bin).as_ref(), place.as_os_str(), name(to).as_ref()]).output();
+fn ask_finder(thing: &str, place: &Path) -> Result<(), String> {
+    // What is a colon on the disk is a slash in Finder.
+    let r = Command::new("/usr/bin/osascript").args(["-e", PUT_BACK, "--", &thing.replace(':', "/")]).arg(place).output();
     let r = r.map_err(|e| e.to_string())?;
     r.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&r.stderr).into())
 }
