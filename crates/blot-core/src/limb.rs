@@ -2,6 +2,7 @@
 //! with a thickness, lit as if it were round.
 
 use crate::blot::Shot;
+use crate::coat::{in_runs, lay, run, RUN};
 use crate::math::*;
 use crate::paint::{atan2, Canvas, Px};
 use crate::shape::*;
@@ -439,7 +440,11 @@ pub fn catmull(q: &[V2; 4], t: f32) -> V2 {
 }
 
 /// Rounded, softly lit colour. `n` points out of the surface.
+#[inline(always)]
 pub fn lit(c: C3, nx: f32, ny: f32, nz: f32, gloss: f32) -> C3 {
+    if nz >= 1.0 {
+        return c.map(|x| x * (0.70 + 0.22));
+    }
     let toward = nx * -0.54 + ny * -0.84;
     let shade = 0.70 + 0.22 * nz + 0.24 * toward;
     let rim = (1.0 - nz) * (1.0 - nz).max(0.0).sqrt();
@@ -449,13 +454,21 @@ pub fn lit(c: C3, nx: f32, ny: f32, nz: f32, gloss: f32) -> C3 {
         o[i] = lerp(c[i] * shade, bright * (0.8 + 0.3 * toward.max(0.0)), rim * 0.42);
         o[i] += c[i] * 0.34 * (nx * 0.42 + ny * 0.8).max(0.0) * rim;
     }
-    let spot = smooth(0.955, 0.988, toward * 0.80 + nz * 0.60);
-    for v in &mut o {
-        *v = lerp(*v, 1.0, spot * 0.85 * gloss);
+    let shine = toward * 0.80 + nz * 0.60;
+    if gloss <= 0.0 || shine <= 0.955 {
+        return o;
     }
-    o
+    let spot = smooth(0.955, 0.988, shine) * 0.85 * gloss;
+    o.map(|x| lerp(x, 1.0, spot))
 }
 
+/// Where a pixel is among the distances to the body, which have a border of one.
+pub fn beside(w: usize, x: usize, y: usize) -> usize {
+    (y + 1) * (w + 2) + x + 1
+}
+
+/// Hands over the place of each pixel among the distances to the body, where it is
+/// in the scene, and the pixel.
 fn each_pixel(b: Rect, scale: f32, out: &mut Canvas, mut f: impl FnMut(usize, V2, &mut u32)) {
     let (y0, y1) = rows(b, scale, out);
     for y in y0..y1 {
@@ -468,14 +481,17 @@ fn rows(b: Rect, scale: f32, out: &Canvas) -> (i32, i32) {
     (k((b.y0 * scale).floor()), k((b.y1 * scale).ceil() + 1.0))
 }
 
+fn columns(from: f32, to: f32, scale: f32, out: &Canvas) -> std::ops::Range<usize> {
+    let k = |x: i32| (x - out.x).clamp(0, out.w as i32) as usize;
+    k((from * scale).floor() as i32)..k((to * scale).ceil() as i32 + 1)
+}
+
 fn each_in_row(y: i32, from: f32, to: f32, scale: f32, out: &mut Canvas, f: &mut impl FnMut(usize, V2, &mut u32)) {
     let k = 1.0 / scale;
-    let x0 = ((from * scale).floor() as i32 - out.x).clamp(0, out.w as i32);
-    let x1 = ((to * scale).ceil() as i32 + 1 - out.x).clamp(0, out.w as i32);
-    let start = y as usize * out.w;
-    for x in x0..x1 {
-        let i = start + x as usize;
-        f(i, v((x + out.x) as f32 + 0.5, (y + out.y) as f32 + 0.5) * k, &mut out.px[i]);
+    let (start, w) = (y as usize * out.w, out.w);
+    for x in columns(from, to, scale, out) {
+        let p = v((x as i32 + out.x) as f32 + 0.5, (y + out.y) as f32 + 0.5) * k;
+        f(beside(w, x, y as usize), p, &mut out.px[start + x]);
     }
 }
 
@@ -512,28 +528,15 @@ impl Limb {
     }
 }
 
-/// Distances to the body, one for each pixel with a border of one.
-#[derive(Clone, Copy)]
-pub struct Field<'a> {
-    pub d: &'a [f32],
-    pub w: usize,
-}
-
-impl Field<'_> {
-    pub fn at(self, i: usize) -> f32 {
-        self.d[(i / self.w + 1) * (self.w + 2) + i % self.w + 1]
-    }
-}
-
 /// Draws limbs in order. Those of one group are outlined together, so an antler
 /// has no lines across its joints. In front of the body they cast a soft shadow
-/// on it, and behind it whatever it covers is skipped.
-pub fn paint_limbs(all: &[&Limb], line: C3, scale: f32, gloss: f32, body: Field, front: bool, out: &mut Canvas) {
+/// on it, and behind it whatever it covers is skipped. `body` holds the distances to it.
+pub fn paint_limbs(all: &[&Limb], line: C3, scale: f32, gloss: f32, body: &[f32], front: bool, out: &mut Canvas) {
     let edge = |d: f32, i: usize, slot: &mut u32| {
         if d < -1.0 || d > 2.6 {
             return;
         }
-        let outside = if front { smooth(-0.5, 1.2, body.at(i)) } else { 1.0 };
+        let outside = if front { smooth(-0.5, 1.2, body[i]) } else { 1.0 };
         let shade = (1.0 - smooth(-0.5, 2.6, d)) * 0.34 * (1.0 - outside);
         if shade > 0.0 {
             Px::flat([0.10, 0.05, 0.10], shade).onto(slot);
@@ -543,7 +546,7 @@ pub fn paint_limbs(all: &[&Limb], line: C3, scale: f32, gloss: f32, body: Field,
             Px::flat(line, a).onto(slot);
         }
     };
-    let hidden = |i: usize| !front && body.at(i) < -0.75;
+    let hidden = |i: usize| !front && body[i] < -0.75;
     for group in all.chunk_by(|a, b| a.group == b.group) {
         let alone = group.iter().filter(|l| !l.inlay).count() == 1;
         if !alone {
@@ -627,53 +630,66 @@ pub fn ruff_bounds(s: &Shot, r: &Ruff) -> Rect {
 }
 
 /// A mane, a wreath of petals, a coat of spines or a shell.
-pub fn paint_ruff(s: &Shot, r: &Ruff, line: C3, scale: f32, gloss: f32, body: Field, out: &mut Canvas) {
+pub fn paint_ruff(s: &Shot, r: &Ruff, line: C3, scale: f32, gloss: f32, body: &[f32], out: &mut Canvas) {
     let c = ruff_place(s, r);
     let origin = s.frame.to_local(c);
     let spin = facing(s) * 0.35;
     let most = r.r + r.deep + 6.0;
-    each_pixel(ruff_bounds(s, r), scale, out, |i, p, slot| {
-        if body.at(i) < -0.75 {
-            return;
-        }
-        let q = s.frame.to_local(p) - origin;
-        let len = q.len();
-        if len > most {
-            return;
-        }
-        let a = atan2(q.x, q.y);
-        let mut edge = r.r;
-        let mut lump = 0.0;
+    let b = ruff_bounds(s, r);
+    let (y0, y1) = rows(b, scale, out);
+    let (w, x0, y) = (out.w, out.x, out.y);
+    let cols = columns(b.x0, b.x1, scale, out);
+    let all = (y0 as usize..y1 as usize).flat_map(|j| cols.clone().map(move |i| (i, j)));
+    let spots = all.filter(|(i, j)| body[beside(w, *i, *j)] >= -0.75).map(|(i, j)| {
+        let p = v((i as i32 + x0) as f32 + 0.5, (j as i32 + y) as f32 + 0.5) * (1.0 / scale);
+        (j * w + i, s.frame.to_local(p) - origin)
+    });
+    in_runs(spots.filter(|(_, q)| q.len() <= most), |at, q| {
+        let len = run(|n| q[n].len());
+        let a = run(|n| atan2(q[n].x, q[n].y));
+        let mut lump = [0.0; RUN];
         if r.lumps > 0.0 {
-            let u = ((a + spin) * r.lumps / TAU).rem_euclid(1.0) - 0.5;
-            lump = 1.0 - 2.0 * u.abs();
+            let u = run(|n| past_whole((a[n] + spin) * r.lumps / TAU) - 0.5);
+            lump = run(|n| 1.0 - 2.0 * u[n].abs());
             if r.sharp < 1.0 {
-                lump = lerp((u * PI).cos().powf(0.7), lump, r.sharp);
+                lump = run(|n| lerp((u[n] * PI).cos().powf(0.7), lump[n], r.sharp));
             }
-            edge += r.deep * lump;
         }
-        edge -= (r.r * 0.35 + r.deep) * r.open * smooth(-0.15, -0.95, q.y / len.max(0.01));
         let slope = if r.lumps > 0.0 { 1.0 + r.sharp * 0.9 + r.deep * r.lumps * 0.006 } else { 1.0 };
-        let d = (len - edge) / slope;
-        let halo = clamp01(1.55 - d) * clamp01(d * scale + 1.0) * 0.62;
-        let cov = clamp01(0.5 - d * scale);
-        if halo <= 0.0 && cov <= 0.0 {
-            return;
-        }
-        let dir = q * (1.0 / len.max(0.01));
-        let deep = clamp01(-d / 9.0);
-        let k = (1.0 - deep) * (1.0 - deep).sqrt() * 0.85;
-        let (nx, ny) = (dir.x * k, -dir.y * k);
-        let nz = (1.0 - (nx * nx + ny * ny).min(0.97)).sqrt();
-        let mut col = mix(r.colour, r.edge, smooth(r.r * 0.72, r.r + r.deep * 0.9, len));
+        let d = run(|n| {
+            let gap = (r.r * 0.35 + r.deep) * r.open * smooth(-0.15, -0.95, q[n].y / len[n].max(0.01));
+            (len[n] - (r.r + r.deep * lump[n] - gap)) / slope
+        });
+        let mut c = r.colour.map(|k| [k; RUN]);
+        lay(&mut c, r.edge, &run(|n| smooth(r.r * 0.72, r.r + r.deep * 0.9, len[n])));
         if r.lumps > 0.0 {
-            col = mix(col, col.map(|x| x * 0.78), (1.0 - lump) * smooth(r.r * 0.55, r.r, len) * 0.8);
+            let dark = run(|n| 1.0 - 0.22 * ((1.0 - lump[n]) * smooth(r.r * 0.55, r.r, len[n]) * 0.8));
+            c = c.map(|c| run(|n| c[n] * dark[n]));
         }
         if r.swirl {
-            let w = (len / r.r * 2.6 - a / TAU * s.side).rem_euclid(1.0);
-            col = mix(col, r.edge.map(|x| x * 0.75), 1.0 - smooth(0.06, 0.2, (w - 0.5).abs()));
+            let turn = run(|n| past_whole(len[n] / r.r * 2.6 - a[n] / TAU * s.side));
+            lay(&mut c, r.edge.map(|x| x * 0.75), &run(|n| 1.0 - smooth(0.06, 0.2, (turn[n] - 0.5).abs())));
         }
-        Px::flat(line, halo).onto(slot);
-        Px::flat(lit(melted(s, col), nx, ny, nz, gloss), cov).onto(slot);
+        if s.melt > 0.0 {
+            lay(&mut c, crate::shapes::blot().coat, &[s.melt; RUN]);
+        }
+        let [red, green, blue] = &mut c;
+        for n in 0..RUN {
+            let deep = clamp01(-d[n] / 9.0);
+            let k = (1.0 - deep) * (1.0 - deep).sqrt() * 0.85 / len[n].max(0.01);
+            let (nx, ny) = (q[n].x * k, -q[n].y * k);
+            let nz = (1.0 - (nx * nx + ny * ny).min(0.97)).sqrt();
+            [red[n], green[n], blue[n]] = lit([red[n], green[n], blue[n]], nx, ny, nz, gloss);
+        }
+        for (n, i) in at.iter().enumerate() {
+            let halo = clamp01(1.55 - d[n]) * clamp01(d[n] * scale + 1.0) * 0.62;
+            let cov = clamp01(0.5 - d[n] * scale);
+            if halo > 0.0 {
+                Px::flat(line, halo).onto(&mut out.px[*i]);
+            }
+            if cov > 0.0 {
+                Px::flat(c.map(|c| c[n]), cov).onto(&mut out.px[*i]);
+            }
+        }
     });
 }
