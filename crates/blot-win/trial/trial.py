@@ -57,8 +57,8 @@ for i in range(6):
     p = f'{FOOD}\\letter {i}.txt'; open(p, 'wb').write(b'hello %d\r\n' % i * 900); made[p] = hashlib.sha256(open(p, 'rb').read()).hexdigest()
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
 win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus()
-u.MoveWindow(win.NativeWindowHandle, 60, 40, 760, 420, True); time.sleep(1.5); shot('01-explorer')
-print('screen', u.GetSystemMetrics(0), u.GetSystemMetrics(1), 'he is at', where(), flush=True)
+k = u.GetDpiForSystem() / 96; u.MoveWindow(win.NativeWindowHandle, 60, 40, int(760 * k), int(480 * k), True); time.sleep(1.5); shot('01-explorer')
+print('scale', u.GetDpiForSystem(), 'screen', u.GetSystemMetrics(0), u.GetSystemMetrics(1), 'he is at', where(), flush=True)
 def find(name):
     item = win.ListItemControl(Name=name)
     if not item.Exists(2): item = win.ListItemControl(Name=os.path.splitext(name)[0])
@@ -88,5 +88,5 @@ belly(); time.sleep(3); check('the folder is back', os.path.exists(d + r'\one.tx
 bx, by, *_ = where(); move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0); time.sleep(1); shot('30-menu')
 for _ in range(20): key(0x28)
 key(0x1B); time.sleep(.5)
-move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0); time.sleep(.8); key(0x54); time.sleep(.6); shot('31-tricks'); key(0x27); time.sleep(.4); shot('32-tricks'); key(0x28); key(0x0D); time.sleep(.45); shot('33-trick'); time.sleep(2)
+bx, by, *_ = where(); move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0); time.sleep(.8); key(0x54); time.sleep(.6); shot('31-tricks'); key(0x27); time.sleep(.4); shot('32-tricks'); key(0x28); key(0x0D); time.sleep(.45); shot('33-trick'); time.sleep(2)
 print(read('blot.txt')); print(read('settings.txt')); print('meals:', read('meals.txt')); print(len(fails), 'failed', fails); sys.exit(bool(fails))

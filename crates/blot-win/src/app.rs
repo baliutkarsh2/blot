@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use blot_core::blot::UNDO_SECONDS;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
-use blot_core::{talk, v, Act, Blot, Event, Food, On, Rect, Senses, Shape, Sound, Talk, Trick, TRICKS, V2};
+use blot_core::{talk, v, Act, Blot, Event, Food, On, Prank, Rect, Senses, Shape, Sound, Talk, Trick, PRANKS, TRICKS, V2};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -58,6 +58,7 @@ const NAP: u32 = 15;
 const DANCE: u32 = 16;
 const CLIMB: u32 = 17;
 const PEEK: u32 = 18;
+const PRANK: u32 = 20;
 const TRICK: u32 = 50;
 const FOCUS: u32 = 11;
 const FOCUS_LONG: u32 = 12;
@@ -179,7 +180,10 @@ pub struct App {
     raised: Instant,
     pressed_at: Option<V2>,
     away_until: Option<Instant>,
+    /// Asked for from the menu. The window in front comes back first.
+    mischief: Option<(Instant, Prank)>,
     want_menu: bool,
+    menu_open: bool,
     pub(crate) quit: bool,
 }
 
@@ -351,6 +355,7 @@ fn live() {
             let a = a.as_mut().unwrap();
             let wait = a.step();
             let menu = std::mem::take(&mut a.want_menu).then(|| a.menu());
+            a.menu_open = menu.is_some();
             (wait, menu, a.tray_owner(), a.quit)
         });
         #[cfg(feature = "puppet")]
@@ -360,6 +365,7 @@ fn live() {
         }
         if let Some(items) = menu {
             let picked = menu::choose(owner, &items);
+            APP.with(|a| a.borrow_mut().iter_mut().for_each(|a| a.menu_open = false));
             post(Msg::Pick(picked));
             continue;
         }
@@ -500,7 +506,9 @@ impl App {
             raised: now,
             pressed_at: None,
             away_until: None,
+            mischief: None,
             want_menu: false,
+            menu_open: false,
             quit: false,
         })
     }
@@ -580,6 +588,9 @@ impl App {
         }
         lap(Some(1));
         self.meet();
+        if let Some((_, p)) = self.mischief.take_if(|m| Instant::now() > m.0) {
+            self.blot.prank(p, &self.senses);
+        }
         self.sniff();
         self.serve();
         for e in self.blot.events() {
@@ -622,6 +633,10 @@ impl App {
 
     /// Keeps it in front of everything, or tucked just behind one window.
     fn place(&mut self) {
+        if self.menu_open {
+            // He would climb over his own menu.
+            return;
+        }
         let behind = self.blot.behind();
         let stale = self.raised.elapsed() > Duration::from_millis(if behind.is_some() { 250 } else { 1500 });
         if behind != self.behind || stale {
@@ -706,7 +721,7 @@ impl App {
             return;
         }
         if self.old_friend {
-            self.talk.news();
+            self.talk.news(!self.settings.sound);
         } else {
             self.talk.hello();
         }
@@ -798,6 +813,7 @@ impl App {
             Msg::Saved => {
                 self.told = Some(clips_folder());
                 self.tray.tell("The clip is saved. Click here to see it.");
+                self.talk.tell(talk::CLIP);
             }
             Msg::Told => {
                 if let Some(f) = &self.told {
@@ -1023,7 +1039,7 @@ impl App {
         let ready = self.meals.ready();
         self.offered = ready.iter().map(|m| m.when).collect();
         let now = (self.senses.unix * 1000.0) as u64;
-        let mut items = Vec::new();
+        let mut items = vec![Item::Note(self.blot.feeling().into()), Item::Line];
         let diary = &self.blot.mind.diary;
         if let Some(day) = diary.occasion() {
             items.extend([Item::Note(day), Item::Line]);
@@ -1073,7 +1089,8 @@ impl App {
     }
 
     fn tricks(&self) -> Item {
-        let mut all: Vec<Item> = (0..).zip(TRICKS).map(|(i, t)| Item::Do(TRICK + i, format!("{t:?}"))).collect();
+        let mut all: Vec<Item> = (0..).zip(TRICKS).map(|(i, t)| Item::Check(TRICK + i, format!("{t:?}"), self.blot.mind.knows(t))).collect();
+        all.push(Item::Note("Pet him right after one, 3 times, and he learns it".into()));
         all.extend([Item::Line, Item::Do(DANCE, "Dance".into()), Item::Do(NAP, "Take a nap".into())]);
         if self.blot.on == On::Floor {
             all.push(Item::Do(CLIMB, "Climb something".into()));
@@ -1081,6 +1098,8 @@ impl App {
         if matches!(self.blot.on, On::Edge(_)) {
             all.push(Item::Do(PEEK, "Hide behind the window".into()));
         }
+        let naughty = (0..).zip(PRANKS).map(|(i, (_, name))| Item::Do(PRANK + i, name.into())).collect();
+        all.extend([Item::Line, Item::More("Misbehave".into(), naughty)]);
         Item::More("Tricks".into(), all)
     }
 
@@ -1122,6 +1141,10 @@ impl App {
             TRICK.. if id < TRICK + TRICKS.len() as u32 => {
                 self.away_until = None;
                 self.blot.perform(TRICKS[(id - TRICK) as usize]);
+            }
+            PRANK.. if id < PRANK + PRANKS.len() as u32 => {
+                self.away_until = None;
+                self.mischief = Some((Instant::now() + Duration::from_millis(600), PRANKS[(id - PRANK) as usize].0));
             }
             TALK => {
                 self.settings.talk = !self.settings.talk;

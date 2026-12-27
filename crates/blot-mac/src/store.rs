@@ -381,11 +381,11 @@ mod tests {
     #[test]
     fn settings_survive_a_round_trip_and_start_gently() {
         let first = Settings::read("");
-        assert!(!first.calm && !first.sound);
+        assert!(!first.calm && first.sound && first.talk && !first.met);
         assert_eq!(first.shape.name, "Blot");
         assert!(!first.settled);
         for settled in [true, false] {
-            let s = Settings { calm: true, sound: false, shape: shapes::named("Midnight cat").unwrap(), settled };
+            let s = Settings { calm: true, sound: false, talk: false, met: true, shape: shapes::named("Midnight cat").unwrap(), settled };
             assert_eq!(Settings::read(&s.write()), s);
         }
         assert_eq!(Settings::read("shape Nobody\nsound on\n").shape.name, "Blot");

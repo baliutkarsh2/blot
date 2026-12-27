@@ -56,6 +56,7 @@ open /Applications/Blot.app
 for n in 1 2 3 4; do sleep 1.5; shot "02-hatch-$n"; done
 sleep 3; pgrep -lx Blot; where
 shot 03-awake
+for n in 1 2 3 4; do "$hands" move $((300 + n * 20)) 300; sleep 3; shot "03-hello-$n"; done
 cat "$home/settings.txt"
 sudo perl -e 'alarm 10; exec @ARGV' sfltool dumpbtm 2>/dev/null | grep -B2 -A12 -i 'blot' | head -40
 
@@ -100,6 +101,24 @@ if [ ! -e "$scrap/letter.txt" ]; then
 fi
 kill $src
 
+t "Out of Finder, with a slow and shaky hand"
+one="$HOME/One file"; mkdir -p "$one"; echo "letter 1" > "$one/finder 1.txt"
+open "$one"; sleep 3
+ask -e 'tell application "Finder" to set bounds of front window to {60, 60, 620, 420}' >/dev/null
+# A folder with one file in it always shows it in the same place.
+fx=280 fy=157 n=0
+for hold in .1 .7 1.6 bubble; do
+    n=$((n + 1)); rm -f "$one"/*; echo "letter $n" > "$one/finder $n.txt"; sleep 2
+    "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
+    at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; at; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; shot "08-from-finder-$n"; "$hands" up $((x + (n % 2) * 18)) "$y"
+    sleep 4.5; [ -e "$one/finder $n.txt" ] && { echo "FAIL finder $n.txt was not eaten"; shot "08-not-eaten-$n"; continue; }
+    shot "08-fed-$n"; at
+    if [ "$hold" = bubble ]; then "$hands" click "$x" $((y - 75))
+    else "$hands" move "$x" $((y + 6)); "$hands" down "$x" $((y + 6)); sleep "$hold"; "$hands" drag $((x + 3 * n)) $((y + 6)) .1; "$hands" up $((x + 3 * n)) $((y + 6)); fi
+    sleep 2.5; [ "$(cat "$one/finder $n.txt" 2>/dev/null)" = "letter $n" ] && echo "ok, eaten and back after a press of $hold" || { echo "FAIL finder $n.txt did not come back after $hold"; shot "08-not-back-$n"; }
+done
+ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+
 t "The menu"
 at; "$hands" button; "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu-still
 ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; sleep .5
@@ -143,6 +162,11 @@ say menu .5; grep '^menu' "$play/log.txt" | tail -14
 say "pick 100" 3; ls -R "$scrap"; last
 say "drop 0 0 $scrap/b.txt" 5; echo new > "$scrap/b.txt"; say menu; say "pick 100" 3; head "$scrap"/b*.txt; last; shot 15-came-back-renamed
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+for n in $(seq 50 60); do say "pick $n" .5; last | sed -E 's/.*act (.*) undo.*/trick '$n' \1/'; [ $n = 55 ] && shot 18-wave; sleep 1.6; done
+say "pick 17" 3; last | sed -E 's/ undo.*//'; shot 18-dance; sleep 18; say "pick 18" 1; last | sed -E 's/ undo.*//'; sleep 9; last | sed -E 's/ undo.*//'
+say "pick 21" 2.5; last | sed -E 's/ undo.*//'; say "pick 23" 4; last | sed -E 's/ undo.*//'; shot 18-sits-on-it; say "pick 50" 3
+say "pick 16" 4; last | sed -E 's/ undo.*//'; say "pick 50" 2
+say "pick 4" 1; say "pick 4" .5; last | sed -E 's/.*says/sound says/'; shot 18-sound; sleep 1
 say "name Pip"; say "pick 14" 4; shot 18-surprise; grep shape "$play/settings.txt"; say "wear Blot" 3
 say "pick 10" 1; shot 19-ball; sleep 4; shot 19-ball-later; last
 ball() { tail -1 "$play/log.txt" | sed -nE 's/.*ball Some\(V2 \{ x: ([0-9.-]+), y: ([0-9.-]+) \}\).*/\1 \2/p' | awk '{ printf "%d %d", $1, $2 }'; }
@@ -150,6 +174,7 @@ read -r x y <<< "$(ball)"; echo "ball at $x $y"
 "$hands" move "$x" "$y"; sleep .4; "$hands" down "$x" "$y"; sleep .2; "$hands" drag $((x - 60)) $((y - 250)) .5; sleep .2; shot 19-ball-in-hand; echo "held at $(ball)"
 "$hands" drag $((x + 60)) $((y - 350)) .1; "$hands" up $((x + 60)) $((y - 350)); "$hands" button; sleep .2; shot 19-ball-thrown; sleep 2; echo "came down at $(ball)"
 say "pick 10" 2; say "pick 11" 4; shot 20-focus; say menu; grep '^menu' "$play/log.txt" | tail -18; say "pick 13" 1
+say "focus 6" 8; shot 20-time-is-up; last; say "pick 1" 5; shot 20-clip; ls "$play" "$play/clips" 2>/dev/null | tail -3
 say "pick 8" 2; shot 21-diary; say "pick 9" 2; shot 22-name; ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; sleep .5
 last; head -c 600 "$play/diary.txt"; echo
 mkdir "$scrap/many"; for n in $(seq 1500); do echo $n > "$scrap/many/$n"; done

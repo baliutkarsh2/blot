@@ -5,13 +5,15 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::mix::Recipe;
-use blot_core::{shapes, talk, v, Act, Blot, Event, Food, On, Rect, Senses, Shape, Sound, Talk, Trick, TRICKS, V2};
+use blot_core::{shapes, talk, v, Act, Blot, Event, Food, On, Rect, Senses, Prank, Shape, Sound, Talk, Trick, PRANKS, TRICKS, V2};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
@@ -197,7 +199,10 @@ pub(crate) struct App {
     keeper: Retained<Keeper>,
     timer: Retained<NSTimer>,
     link: Retained<CADisplayLink>,
-    _status: Retained<NSStatusItem>,
+    status: Retained<NSStatusItem>,
+    /// Since when the menu bar says that the time is up.
+    rang: Option<Instant>,
+    clip: Arc<AtomicBool>,
     _lock: Option<File>,
     pub(crate) blot: Blot,
     pub(crate) senses: Senses,
@@ -216,7 +221,7 @@ pub(crate) struct App {
     old_friend: bool,
     /// Made when the ball is taken out for the first time.
     toy: Option<Toy>,
-    voice: Voice,
+    pub(crate) voice: Voice,
     settings: Settings,
     pantry: Pantry,
     /// The meals in the menu that was opened last.
@@ -242,6 +247,8 @@ pub(crate) struct App {
     /// Scrolling over Blot belongs to the page below, so it steps aside.
     aside_until: Option<Instant>,
     away_until: Option<Instant>,
+    /// Asked for from the menu. The window in front comes back first.
+    mischief: Option<(Instant, Prank)>,
     screen_off: bool,
     elsewhere: bool,
 }
@@ -352,7 +359,9 @@ impl App {
             keeper,
             timer,
             link,
-            _status: status,
+            status,
+            rang: None,
+            clip: Arc::default(),
             _lock: lock,
             blot,
             senses,
@@ -390,6 +399,7 @@ impl App {
             smelling: false,
             aside_until: None,
             away_until: None,
+            mischief: None,
             screen_off: false,
             elsewhere: false,
         }
@@ -409,6 +419,13 @@ impl App {
     fn step(&mut self) -> Duration {
         while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
             self.hear(m);
+        }
+        if self.rang.is_some_and(|t| t.elapsed() > Duration::from_secs(120)) {
+            self.rang = None;
+            self.sign(None);
+        }
+        if self.clip.swap(false, Ordering::Relaxed) {
+            self.talk.tell(talk::CLIP);
         }
         while let Some(r) = self.stomach.reply() {
             self.swallow(r);
@@ -451,6 +468,9 @@ impl App {
             left -= dt;
         }
         self.meet();
+        if let Some((_, p)) = self.mischief.take_if(|m| Instant::now() > m.0) {
+            self.blot.prank(p, &self.senses);
+        }
         self.serve();
         for e in self.blot.events() {
             match e {
@@ -477,6 +497,17 @@ impl App {
         if self.blot.rings(&self.senses) {
             self.note = Some("Time’s up. Nice. Go stretch for a bit".into());
             self.talk.tell(talk::TIME_IS_UP);
+            self.rang = Some(Instant::now());
+            self.sign(Some("Time’s up"));
+        }
+    }
+
+    /// Words beside the drop in the menu bar, which can be seen when he cannot.
+    fn sign(&self, text: Option<&str>) {
+        self.status.setLength(if text.is_some() { NSVariableStatusItemLength } else { NSSquareStatusItemLength });
+        if let Some(b) = self.status.button(self.mtm) {
+            b.setTitle(&NSString::from_str(text.unwrap_or("")));
+            b.setImagePosition(if text.is_some() { NSCellImagePosition::ImageLeading } else { NSCellImagePosition::ImageOnly });
         }
     }
 
@@ -595,7 +626,7 @@ impl App {
             return;
         }
         if self.old_friend {
-            self.talk.news();
+            self.talk.news(!self.settings.sound);
         } else {
             self.talk.hello();
         }
@@ -748,6 +779,9 @@ impl App {
     }
 
     pub(crate) fn items(&mut self) -> Vec<Item> {
+        if self.rang.take().is_some() {
+            self.sign(None);
+        }
         self.pantry.cross_out(trash::gone);
         let mut meals = self.pantry.all();
         // Those on a disk that is not plugged in are kept, but there is no point in showing them.
@@ -763,6 +797,8 @@ impl App {
             talk: self.settings.talk,
             mic: self.senses.mic,
             on: self.blot.on,
+            feeling: self.blot.feeling(),
+            knows: TRICKS.map(|t| self.blot.mind.knows(t)),
             login: match unsafe { SMAppService::mainAppService().status() } {
                 SMAppServiceStatus::Enabled => Login::On,
                 _ if trash::at_home() => Login::Off,
@@ -800,6 +836,10 @@ impl App {
                     self.talk.tell(if self.senses.mic { talk::MIC } else { talk::LOUD });
                     self.voice.say(Sound::Aha, self.blot.shape().pitch);
                 }
+            }
+            Pick::Prank(n) => {
+                self.away_until = None;
+                self.mischief = PRANKS.get(n).map(|p| (Instant::now() + Duration::from_millis(600), p.0));
             }
             Pick::Talk => {
                 self.settings.talk = !self.settings.talk;
@@ -916,13 +956,14 @@ impl App {
         let when = NSDateFormatter::new();
         when.setDateFormat(Some(ns_string!("yyyy-MM-dd HH.mm.ss")));
         let name = format!("Blot {}.gif", when.stringFromDate(&NSDate::now()));
-        let dir = self.store.clips();
+        let (dir, done) = (self.store.clips(), self.clip.clone());
         self.blot.perform(Trick::Bow);
         std::thread::spawn(move || {
             let _ = std::fs::create_dir_all(&dir);
             let part = dir.join(format!("{name}.part"));
             if std::fs::write(&part, film.gif()).is_ok() {
-                let _ = std::fs::rename(part, dir.join(name));
+                let saved = std::fs::rename(part, dir.join(name)).is_ok();
+                done.store(saved, Ordering::Relaxed);
             }
         });
     }

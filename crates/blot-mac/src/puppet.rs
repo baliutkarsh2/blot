@@ -95,6 +95,7 @@ pub(crate) fn act(app: &mut App) {
             "book" => say(app, &format!("book {}", book::tell())),
             // None goes back to what the screen really is.
             "sharp" => book::sharpen(nums.first().copied()),
+            "focus" => app.blot.focus(nums[0], &app.senses),
             "name" => post(Msg::Named(rest.into())),
             "screen" => post(Msg::ScreenOff(rest == "off")),
             "away" => post(Msg::Away(rest == "on")),
@@ -115,7 +116,7 @@ pub(crate) fn act(app: &mut App) {
             s.said = Some(Instant::now());
             let p = app.blot.position();
             let (act, on) = (&app.blot.act, &app.blot.on);
-            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} music {} ball {:?} note {:?}", p.x, p.y, app.blot.can_undo(), app.senses.music.is_some(), app.blot.ball().map(|b| b.shown()), app.note));
+            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} ball {:?} note {:?} says {:?} played {:?} music {}", p.x, p.y, app.blot.can_undo(), app.blot.ball().map(|b| b.shown()), app.note, app.talk.shown().map(|l| l.text), app.voice.played, app.senses.music.is_some()));
         }
     });
 }

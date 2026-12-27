@@ -13,6 +13,8 @@ pub struct Voice {
     made: HashMap<(Sound, u64), Option<Retained<NSSound>>>,
     turn: u64,
     pitch: f32,
+    /// How many sounds macOS took and how many it did not.
+    pub played: [u32; 2],
 }
 
 impl Voice {
@@ -35,7 +37,7 @@ impl Voice {
             NSSound::initWithData(NSSound::alloc(), &wav)
         });
         if let Some(n) = made {
-            n.play();
+            self.played[!n.play() as usize] += 1;
         }
     }
 }

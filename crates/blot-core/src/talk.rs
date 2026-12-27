@@ -17,6 +17,7 @@ pub const TWICE: &str = "that’s a lot. drop it again if you mean it";
 pub const BACK: &str = "here you go";
 pub const UNDO: &str = "yum. click me to get it back";
 pub const TIME_IS_UP: &str = "time’s up. go stretch";
+pub const CLIP: &str = "saved. it’s with your pictures";
 pub const LOUD: &str = "ok i can make noise now";
 pub const MIC: &str = "i stay quiet while your mic is on";
 
@@ -26,7 +27,7 @@ const HELLO: [&str; 4] = [
     "click me right after and you get it back",
     "right click me for tricks and other stuff",
 ];
-const NEWS: [&str; 2] = ["hey i can talk now", "right click me, i do tricks too"];
+const NEWS: [&str; 3] = ["hey i can talk now", "right click me, i do tricks too", "and turn my sound on, it’s way better"];
 
 #[derive(Clone, Debug, PartialEq)]
 struct Line {
@@ -80,8 +81,8 @@ impl Talk {
     }
 
     /// For someone who knew him before he could talk.
-    pub fn news(&mut self) {
-        self.list(&NEWS);
+    pub fn news(&mut self, silent: bool) {
+        self.list(&NEWS[..if silent { 3 } else { 2 }]);
     }
 
     /// The bubble was clicked, so that has been read.
