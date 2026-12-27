@@ -33,7 +33,7 @@ use crate::eyes::{self, Eyes};
 use crate::login::Login;
 use crate::menu::{self, Item, Tray};
 use crate::mouth::Mouth;
-use crate::nose::{Load, Nose, Smell, HALO, REACH};
+use crate::nose::{Load, Nose, Smell, CLOSE, HALO, REACH};
 use crate::sprite::Sprite;
 use crate::store::{Settings, Store};
 use crate::toy::Toy;
@@ -738,7 +738,12 @@ impl App {
         }
         match self.nose.follow(self.senses.button, at.dist(self.blot.position())) {
             Smell::Near(food) => self.blot.food_near(Some((at, food))),
-            Smell::Gone => self.blot.food_near(None),
+            Smell::Gone => {
+                self.blot.food_near(None);
+                if !self.senses.button && at.dist(self.blot.position()) < CLOSE {
+                    self.talk.tell(talk::MISSED);
+                }
+            }
             Smell::Same => {}
         }
     }

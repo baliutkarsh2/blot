@@ -89,10 +89,11 @@ define_class!(
         }
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, d: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            // This is only asked after he said yes, and he may have moved since then.
             let paths = files(d);
-            let at = app::mouth();
-            let took = !paths.is_empty() && at.is_some();
-            post(at.filter(|_| took).map_or(Msg::FoodGone, |p| Msg::Dropped(p, paths)));
+            let at = app::mouth().map(|m| m.0).filter(|_| !paths.is_empty());
+            let took = at.is_some();
+            post(at.map_or(Msg::FoodGone, |p| Msg::Dropped(p, paths)));
             took
         }
     }
@@ -117,10 +118,13 @@ fn smell(d: &ProtocolObject<dyn NSDraggingInfo>) -> Option<Food> {
 }
 
 fn hover(d: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    let (Some(food), Some(at)) = (smell(d), app::mouth()) else {
+    let (Some(food), Some((at, on))) = (smell(d), app::mouth()) else {
         post(Msg::FoodGone);
         return NSDragOperation::None;
     };
+    if !on {
+        return NSDragOperation::None;
+    }
     post(Msg::FoodNear(at, food));
     // Neither of these asks the sender to do anything to the original. Blot moves
     // it to the Trash itself, where it can be found again.
