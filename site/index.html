@@ -3,17 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Blot, a little pet that lives on your screen</title>
-<meta name="description" content="It walks along your windows, naps on your terminal and eats your files. Free for Windows.">
+<title>Blot, the guy who lives on your computer</title>
+<meta name="description" content="He walks around on top of your windows, falls off when you close them and eats your files. Free for Windows.">
 <link rel="canonical" href="https://blot.ubali.dev/">
 <meta property="og:type" content="website">
-<meta property="og:title" content="Blot, a little pet that lives on your screen">
-<meta property="og:description" content="It walks along your windows, naps on your terminal and eats your files.">
+<meta property="og:title" content="This guy lives on your computer now">
+<meta property="og:description" content="He walks around on top of your windows, falls off when you close them and eats your files.">
 <meta property="og:url" content="https://blot.ubali.dev/">
 <meta property="og:image" content="https://blot.ubali.dev/card.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="A tiger, a unicorn, a drop of ink, a penguin and a dragon standing on the words a little pet that lives on your screen">
+<meta property="og:image:alt" content="A tiger, a unicorn, a drop of ink, a penguin and a dragon standing on the words this guy lives on your computer now">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#f6c5c1">
 <link rel="icon" href="icon.png" type="image/png">
@@ -25,56 +25,74 @@
 <body>
 <header class="top">
   <a class="name" href="./">Blot</a>
-  <a href="https://github.com/baliutkarsh2/blot">Source code</a>
+  <a href="https://github.com/baliutkarsh2/blot">GitHub</a>
 </header>
 
 <main>
 <section class="hero">
   <img class="spare" src="icon.png" alt="" width="84" height="84">
-  <h1><span data-line>A little pet</span> <span data-line>that lives on</span> <span data-line>your screen</span></h1>
+  <h1><span data-line>This guy</span> <span data-line>lives on your</span> <span data-line>computer now</span></h1>
   <div class="pitch">
-    <p>It walks along your windows, naps on your terminal and eats your files.</p>
+    <p>He walks around on top of your windows and falls off when you close them. If you give him a file he eats it.</p>
     <div class="gets">
-      <a class="get" data-for="windows" data-ledge="button" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Get it for Windows</a>
-      <span class="soon">Mac version coming soon</span>
-      <button class="plain" id="wake" type="button" hidden>Wake it up</button>
+      <a class="get" data-ledge="button" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Download him</a>
+      <p class="small">Free, 3 MB, Windows 11.<br>The Mac one is coming.</p>
+      <button class="plain" id="wake" type="button" hidden>Wake him up</button>
     </div>
   </div>
-  <div class="files" id="files" aria-hidden="true"><p id="hint">Feed it one</p></div>
+  <div class="things">
+    <div class="files" id="files" aria-hidden="true"><p id="hint">he’s hungry</p></div>
+    <button class="ball" id="ball" type="button" aria-pressed="false"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="19" fill="#f0683f"/><path d="M3.4 18.5C8 8 16 3 22 3c10 0 18 7 19 17-5 5-8-2-13 0s-6 8-11 5-8-9-13.6-6.5z" fill="#151a4b"/><ellipse cx="16" cy="10.5" rx="4.5" ry="2.6" transform="rotate(-28 16 10.5)" fill="#fffdfc"/></svg>ball</button>
+  </div>
 </section>
 
-<section class="shapes" id="shapes">
-  <h2><span data-line>Or something else</span></h2>
-  <div class="wall" id="wall"></div>
+<section class="pit" id="pit">
+  <h2 aria-live="polite"><span data-line>He can also</span> <span data-line id="now-a">be a cow</span></h2>
+  <p>Click one and that’s him now. Drop one on top of another one and you get both.</p>
+  <button class="plain" id="shake" type="button">Shake them</button>
+  <div class="heap" id="heap"><p class="tag" id="tag" hidden></p></div>
 </section>
 
-<section class="never">
-  <p>It never goes online. It can’t tell what you type. Whatever it eats sits in your Recycle Bin, and a poke in the belly gets the last one back.</p>
+<section class="diary" id="diary">
+  <h2><span data-line>He keeps</span> <span data-line>a diary</span></h2>
+  <div class="sheet">
+    <p class="day" id="day"></p>
+    <p class="date" id="date"></p>
+    <p class="entry" id="entry"></p>
+  </div>
+  <div class="aside">
+    <p id="whose">This is today’s. It’s about you.</p>
+    <button class="plain" id="other" type="button">Read a random day</button>
+  </div>
 </section>
 
 <section class="install" id="get">
-  <h2><span data-line>Take it home</span></h2>
+  <h2><span data-line>Take him home</span></h2>
   <div class="gets">
-    <a class="get" data-for="windows" data-ledge="button" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Get it for Windows</a>
-    <span class="soon">Mac version coming soon</span>
+    <a class="get" data-ledge="button" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Download him</a>
+    <p class="small">Free, 3 MB, Windows 11.<br>The Mac one is coming.</p>
   </div>
-  <p>Windows doesn’t know Blot yet and will try to stop you. Press <b>More info</b>, then <b>Run anyway</b>.</p>
-  <p>It’s free, and it wakes up with your computer. Right click it if you’d rather it didn’t.</p>
+  <div class="asked">
+    <div><h3>Windows says not to run it</h3><p>Yeah, it does that because I haven’t paid for a certificate. Click <b>More info</b>, then <b>Run anyway</b>. All the code is on <a href="https://github.com/baliutkarsh2/blot">GitHub</a> if you want to check it first.</p></div>
+    <div><h3>Does he really eat my files?</h3><p>He puts them in the Recycle Bin. If you click his belly in the first ten seconds he coughs it back up. After that, right click him and pick it from the list.</p></div>
+    <div><h3>Is he spying on me?</h3><p>No. He can’t go online, there’s no code in him for that. He can tell when you’re typing but not what.</p></div>
+    <div><h3>How do I get rid of him?</h3><p>Right click him and press Quit. He’ll be back when you restart your computer, unless you turn that off in the same menu.</p></div>
+  </div>
 </section>
 </main>
 
 <footer>
   <p>Made by Utkarsh Bali</p>
-  <nav aria-label="Small print">
+  <nav aria-label="More">
     <a href="play/">Playground</a>
-    <a href="https://github.com/baliutkarsh2/blot">Source code</a>
+    <a href="https://github.com/baliutkarsh2/blot">GitHub</a>
     <a href="https://github.com/baliutkarsh2/blot/releases/latest">Checksums</a>
     <a href="https://github.com/baliutkarsh2/blot/blob/main/PRIVACY.md">Privacy</a>
-    <a href="https://github.com/baliutkarsh2/blot/issues">Something broke</a>
+    <a href="https://github.com/baliutkarsh2/blot/issues">Report a bug</a>
   </nav>
 </footer>
 
-<div class="world" aria-hidden="true"><canvas id="prints"></canvas><canvas id="blot"></canvas></div>
+<div class="world" aria-hidden="true"><canvas id="prints"></canvas><canvas id="ground"></canvas><canvas id="blot"></canvas><canvas id="toy"></canvas></div>
 <p class="now" id="now" hidden></p>
 <p id="say" class="unseen" role="status"></p>
 </body>
