@@ -100,12 +100,12 @@ def his_menu():
     return bool(h) and u.IsWindowVisible(h) and pid.value == him.value
 def right(): u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0)
 def aim():
-    # Drops that fly off him make his window bigger, so the smallest one counts. He may also be walking.
+    # Drops that fly off him make his window bigger, so the smallest one counts. He may also be walking, or up on the edge of the screen.
     for _ in range(12):
         seen = []
         for _ in range(16): seen.append(where()); time.sleep(.05)
         x, y = min(seen, key=lambda r: r[2] * r[3])[:2]; move(x, y); time.sleep(.3)
-        if max(r[0] for r in seen) - min(r[0] for r in seen) < 12 and under(x, y) == 'Blot': break
+        if max(r[0] for r in seen) - min(r[0] for r in seen) < 12 and under(x, y) == 'Blot' and y > u.GetSystemMetrics(1) * .8: break
     return x, y
 for n, late in enumerate([.1, .15, .2, .25, .3, .35, .4, .45, .5, .55]):
     bx, by = aim(); right(); time.sleep(.8); key(0x54); time.sleep(.4); key(0x27); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
