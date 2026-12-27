@@ -31,12 +31,12 @@ impl Toy {
         }
         self.done = !ball.busy();
         if look.draw_ground(scale, &mut self.canvas) {
-            self.ground.show(&self.canvas, scale, tall);
+            self.ground.show(&self.canvas, scale, tall, ball.shown());
         } else {
             self.ground.hide();
         }
         look.draw(scale, &mut self.canvas);
-        self.ball.show(&self.canvas, scale, tall);
+        self.ball.show(&self.canvas, scale, tall, ball.shown());
     }
 
     /// A file on its way to somewhere never stops at the ball, so a button that

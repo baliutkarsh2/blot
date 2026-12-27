@@ -53,7 +53,7 @@ impl Bubble {
         }
         self.drawn = Some(now);
         talk::draw(&self.words, &shown, &mut self.spot, him, room, k, &mut self.canvas);
-        self.panel.show(&self.canvas, k, tall);
+        self.panel.show(&self.canvas, k, tall, him.center() * (1.0 / k));
         self.place = talk::outline(&self.canvas).map(|r| Rect::new(r.x0 / k, r.y0 / k, r.x1 / k, r.y1 / k));
     }
 

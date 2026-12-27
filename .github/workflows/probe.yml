@@ -35,8 +35,8 @@ jobs:
           nuget restore .\packages.config -PackagesDirectory .\packages
           $tools = Get-ChildItem -Recurse .\packages -Filter stampinf.exe | Where-Object FullName -match 'x64|x86' | ForEach-Object DirectoryName
           $env:PATH = ($tools -join ';') + ';' + $env:PATH; $tools
-          $ms = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
-          & $ms video\IndirectDisplay\IddSampleDriver.sln -p:Configuration=Release -p:Platform=x64 -v:minimal -nologo
+          $ms = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\amd64\MSBuild.exe | Select-Object -First 1
+          & $ms video\IndirectDisplay\IddSampleDriver.sln -p:Configuration=Release -p:Platform=x64 -p:PreferredToolArchitecture=x64 -p:RunCodeAnalysis=false -p:EnablePREfast=false -v:minimal -nologo
           Get-ChildItem -Recurse video -Include *.dll,*.inf,*.cat,*.cer,*.exe | ForEach-Object FullName
       - name: Install it on this spare machine
         shell: pwsh

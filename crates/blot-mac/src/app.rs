@@ -631,7 +631,7 @@ impl App {
     fn draw(&mut self) {
         let k = self.eyes.sharpness(self.blot.position());
         self.painter.draw(&self.blot.shot(), k, &mut self.canvas);
-        self.skin.show(&self.canvas, k, self.eyes.tall);
+        self.skin.show(&self.canvas, k, self.eyes.tall, self.blot.position());
         if let Some(t) = &mut self.toy {
             t.draw(&self.blot, k, self.eyes.tall);
         }
@@ -646,7 +646,7 @@ impl App {
                 let (w, h) = ((r.w() * k) as usize + 2, (r.h() * k) as usize + 2);
                 self.print_canvas.reset(x, y, w.min(8000), h.min(8000));
                 self.painter.draw_marks(&self.blot.marks, k, &mut self.print_canvas);
-                self.prints.show(&self.print_canvas, k, self.eyes.tall);
+                self.prints.show(&self.print_canvas, k, self.eyes.tall, v(r.center().x, r.y0));
             }
         }
     }

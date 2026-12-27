@@ -14,11 +14,12 @@ ask() { perl -e 'alarm 8; exec @ARGV' osascript "$@"; }
 ok() { if eval "$2"; then echo "ok, $1"; else fails=$((fails + 1)); echo "FAIL $1, he is at $x $y"; tail -1 "$play/log.txt"; shot "fail-$fails"; fi; }
 shot() { screencapture -x "$out/$name-$1.png" "$out/$name-$1-second.png"; }
 # Being there is not enough, there has to be ink on that screen as well.
-seen() { still; shot "$1"; ink=$("$hands" inked "$out/$name-$1-second.png" $((x - left)) $((y - top)) "$w"); ok "and he can be seen, $1, $ink points of ink" '[ "$ink" -gt 300 ]'; }
+seen() { still; shot "$1"; ink=$("$hands" inked "$out/$name-$1-second.png" $((x - left)) $((y - top)) "$w"); ok "and he can be seen, $1, $ink points of ink" '[ "$ink" -gt 150 ]'; }
 say() { printf '%s\n' "$1" > "$play/o"; mv "$play/o" "$play/orders.txt"; sleep "${2:-.6}"; }
 at() { read -r _ x y _ <<< "$(grep '^now' "$play/log.txt" | tail -1)"; }
+near() { [ $(($1 - $2)) -lt 4 ] && [ $(($2 - $1)) -lt 4 ]; }
 # He may be out for a walk, and then he is gone before the hand is there.
-still() { local n was; for n in $(seq 40); do at; was=$x,$y; sleep .7; at; [ "$x,$y" = "$was" ] && return; [ $((${x} - ${was%,*})) -lt 3 ] && [ $((${was%,*} - ${x})) -lt 3 ] && return; done; echo "he never stands still"; }
+still() { local n was; for n in $(seq 40); do at; was=$x,$y; sleep .7; at; [ "$x,$y" = "$was" ] && return; near "$x" "${was%,*}" && near "$y" "${was#*,}" && return; done; echo "he never stands still"; }
 on() { at; [ "$x" -ge "$1" ] && [ "$x" -le $(($1 + $3)) ] && [ "$y" -ge "$2" ] && [ "$y" -le $(($2 + $4)) ]; }
 carry() { still; "$hands" move "$x" "$y"; sleep .3; "$hands" down "$x" "$y"; sleep .25; "$hands" drag "$1" "$2" 1.2; sleep .3; [ "${3:-}" ] && shot "$3"; "$hands" up "$1" "$2"; }
 

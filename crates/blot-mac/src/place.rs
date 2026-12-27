@@ -89,10 +89,9 @@ pub fn room(need: Rect, now: Option<Rect>, spare: f32) -> Rect {
 
 /// macOS shows a panel on one screen only, the one that has the most of it. Most of
 /// the room around Blot can be on the next screen while he is on this one, so the
-/// panel ends where the screen with the middle of the picture does.
-pub fn on_one_screen(need: Rect, room: Rect, screens: &[Rect]) -> Rect {
-    let c = need.center();
-    let Some(s) = screens.iter().find(|s| s.contains(c)).filter(|_| screens.len() > 1) else { return room };
+/// panel ends where the screen he is `at` does.
+pub fn on_one_screen(at: V2, room: Rect, screens: &[Rect]) -> Rect {
+    let Some(s) = screens.iter().find(|s| s.contains(at)).filter(|_| screens.len() > 1) else { return room };
     Rect::new(room.x0.max(s.x0), room.y0.max(s.y0), room.x1.min(s.x1), room.y1.min(s.y1))
 }
 
@@ -290,10 +289,9 @@ mod tests {
     #[test]
     fn a_panel_stays_on_the_screen_he_is_on() {
         let (low, up) = (Rect::new(0.0, 0.0, 1920.0, 1080.0), Rect::new(-200.0, -900.0, 1400.0, 0.0));
-        let (him, wide) = (Rect::new(560.0, -95.0, 640.0, 5.0), Rect::new(410.0, -190.0, 790.0, 260.0));
+        let (him, wide) = (v(600.0, -8.0), Rect::new(410.0, -190.0, 790.0, 260.0));
         assert_eq!(on_one_screen(him, wide, &[low, up]), Rect::new(410.0, -190.0, 790.0, 0.0));
-        let below = Rect::new(560.0, 5.0, 640.0, 105.0);
-        assert_eq!(on_one_screen(below, wide, &[low, up]), Rect::new(410.0, 0.0, 790.0, 260.0));
+        assert_eq!(on_one_screen(v(600.0, 40.0), wide, &[low, up]), Rect::new(410.0, 0.0, 790.0, 260.0));
         assert_eq!(on_one_screen(him, wide, &[low]), wide);
         assert_eq!(on_one_screen(him, wide, &[]), wide);
     }

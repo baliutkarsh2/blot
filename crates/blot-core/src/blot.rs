@@ -541,7 +541,18 @@ impl Blot {
     /// Whether a click there is meant for him. He hops and leans out from under a
     /// pointer that rests on him, and for a moment that place still counts as his.
     pub fn catches(&self, p: V2) -> bool {
-        self.touches(p) || self.hand.is_some_and(|(q, _)| q.dist(p) < SLIP)
+        self.touches(p) || self.stands_at(p) || self.hand.is_some_and(|(q, _)| q.dist(p) < SLIP)
+    }
+
+    /// The spot he does a trick on. A hand on its way to him gets there after he has
+    /// jumped, so it stays his until he is down again.
+    fn stands_at(&self, p: V2) -> bool {
+        if !matches!(self.act, Act::Do { .. }) || !matches!(self.on, On::Floor | On::Edge(_)) {
+            return false;
+        }
+        let (k, build) = (self.body.size, &self.body.shape.build);
+        let d = p - self.anchor + v(0.0, MID * k);
+        (d.x / (30.0 * build.wide * k)).powi(2) + (d.y / (28.0 * build.tall * k)).powi(2) < 1.0
     }
 
     /// The place under the pointer that is his, whether he is painted there right now or not.
@@ -1156,7 +1167,7 @@ impl Blot {
 
     fn feel_stroke(&mut self, d: V2, dt: f32, s: &Senses) {
         let over = !s.button && self.touches(self.cursor);
-        self.keep_hand(over, dt);
+        self.keep_hand(over || !s.button && self.stands_at(self.cursor), dt);
         let len = d.len();
         if over && len > 0.2 && len < 160.0 {
             let dir = d.norm();

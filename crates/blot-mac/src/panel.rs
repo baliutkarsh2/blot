@@ -5,7 +5,7 @@ use std::cell::Cell;
 use std::path::PathBuf;
 
 use blot_core::paint::Canvas;
-use blot_core::{Food, Rect};
+use blot_core::{Food, Rect, V2};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, ProtocolObject};
 use objc2::{define_class, msg_send, ClassType, MainThreadMarker, MainThreadOnly};
@@ -229,14 +229,15 @@ impl Panel {
         Panel { win, view, ink, room: None, visible: false, catching: false }
     }
 
-    pub fn show(&mut self, c: &Canvas, scale: f32, tall: f64) {
+    /// `at` is where he is, or whatever else is in the picture.
+    pub fn show(&mut self, c: &Canvas, scale: f32, tall: f64, at: V2) {
         let need = place::covers(c, scale);
         let room = place::room(need, self.room, SPARE);
         let picture = image(c);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         self.room = Some(room);
-        let room = place::on_one_screen(need, room, &frames(self.win.mtm(), tall));
+        let room = place::on_one_screen(at, room, &frames(self.win.mtm(), tall));
         // macOS moves the panel by itself when a screen changes, so the place it
         // really has is what counts.
         let (now, (x, y, w, h)) = (self.win.frame(), place::unflip(room, tall));
