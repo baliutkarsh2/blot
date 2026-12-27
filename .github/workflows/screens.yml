@@ -1,10 +1,14 @@
-name: probe
+# Plugs a second screen into a spare Mac and a spare Windows machine and lives with him there.
+name: screens
+
 on:
+  workflow_dispatch:
   push:
     branches: [screens]
+
 permissions:
   contents: read
-  actions: read
+
 jobs:
   mac:
     strategy:
@@ -26,6 +30,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+      # The driver is Microsoft's own example. It is only ever installed on a machine that is thrown away.
       - name: Build the sample display driver
         shell: pwsh
         run: |

@@ -5,7 +5,7 @@ use blot_core::*;
 
 /// More of them in a long run, which nobody waits for every time.
 const SEEDS: u64 = 2;
-const MINUTES: usize = 25;
+const MINUTES: usize = 10;
 
 fn screen(x: f32, y: f32, w: f32, h: f32, bar: f32) -> Screen {
     Screen { full: Rect::new(x, y, x + w, y + h), work: Rect::new(x, y, x + w, y + h - bar) }

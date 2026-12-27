@@ -117,7 +117,10 @@ fn a_hand_that_comes_while_he_is_up_still_gets_him() {
             assert!(b.catches(at) && b.kept().is_some(), "{trick:?}, frame {n}");
             b.button_down(at);
             s.button = true;
-            (0..40).for_each(|_| tick(&mut b, &mut s));
+            for _ in 0..12 {
+                s.cursor += v(2.0, -3.0);
+                tick(&mut b, &mut s);
+            }
             assert_eq!(b.act, Act::Held, "{trick:?}, frame {n}");
         }
     }

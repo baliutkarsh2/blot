@@ -101,6 +101,9 @@ for name, width, height, x, y, steps in [('right', 1920, 1080, 1920, 0, 0), ('le
     for _ in range(8): move(*where()); time.sleep(.05)
     button(False); time.sleep(1.5); shot('fed'); check('he eats there', not os.path.exists(p))
     words = u.FindWindowW('BlotWords', None)
+    for _ in range(50):
+        if u.IsWindowVisible(words): break
+        time.sleep(.1)
     check('and talks there', bool(u.IsWindowVisible(words)) and inside(middle(box(words)), full)); print('      his words are at', box(words))
     at = still(); move(*at); time.sleep(.3); button(True); time.sleep(.12); button(False); time.sleep(2.6)
     check('a click on his belly brings it back', os.path.exists(p) and open(p).read() == 'hello ' + name)
