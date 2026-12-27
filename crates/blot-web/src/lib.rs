@@ -364,6 +364,27 @@ pub extern "C" fn state() -> usize {
     })
 }
 
+fn entry(p: &blot_core::Page) -> String {
+    let (day, date) = diary::date_words(p.date);
+    format!("{day}\t{date}\t{}\t{}", p.shape, p.text)
+}
+
+/// A page from a diary that nobody kept, a different one for every number. The
+/// day, the date, the shape and the entry, with tabs between them.
+#[no_mangle]
+pub extern "C" fn diary_sample(n: u32) -> usize {
+    page(|p| p.write(entry(&Diary::sample(n as u64))))
+}
+
+/// What this one would write about today so far, in the same form.
+#[no_mangle]
+pub extern "C" fn diary_today() -> usize {
+    page(|p| {
+        let line = p.blot.as_ref().map(|b| entry(&b.mind.diary.today_page()));
+        p.write(line.unwrap_or_default())
+    })
+}
+
 /// Turns the painter's pixels into the order and form a page canvas wants.
 fn for_page(c: &mut Canvas) {
     for p in &mut c.px {

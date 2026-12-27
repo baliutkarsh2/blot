@@ -119,6 +119,10 @@ impl Act {
     pub fn is_calm(self) -> bool {
         matches!(self, Act::Rest { .. } | Act::Sleep | Act::Sit { .. } | Act::Yawn | Act::Wake)
     }
+    /// It has finished what it was asked to do and found something else.
+    pub fn is_idle(self) -> bool {
+        matches!(self, Act::Look { .. } | Act::Lean { .. } | Act::Walk { .. } | Act::Leap { .. } | Act::Smell | Act::Turn | Act::Rest { .. })
+    }
     /// Nothing may cut these short.
     fn is_firm(self) -> bool {
         matches!(
@@ -591,6 +595,12 @@ impl Blot {
 
     pub fn perform(&mut self, trick: Trick) {
         self.interrupt(Act::Do { trick, mini: false });
+    }
+
+    /// For a drawing of it, which does as it is told.
+    pub fn strike(&mut self, act: Act) {
+        self.interrupt(act);
+        self.petting = if act == Act::Pet { 2.4 } else { 0.0 };
     }
 
     pub fn prank(&mut self, p: Prank, s: &Senses) {
