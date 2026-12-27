@@ -30,6 +30,8 @@ find_blot() {
 where() { find_blot "${1:-Blot}" | tee -a "$out/places.txt"; }
 # Puts its middle into x and y, and keeps looking for a moment if it is hidden.
 at() { local n a b; for n in 1 2 3 4 5; do read -r a b _ < <(where); [ "${a:-no}" -gt 0 ] 2>/dev/null && { x=$a y=$b; return; }; sleep .4; done; x=${x:-512} y=${y:-690}; echo "could not find it, so it is still at $x $y"; }
+# Something that is dragged to the top of the screen opens Mission Control, so nothing is brought to him up there.
+low() { for _ in $(seq 40); do at; [ "$y" -gt 400 ] && return; sleep 1; done; echo "he stays up there"; }
 wait_for() { local n=0; until eval "$2"; do sleep .25; n=$((n + 1)); [ $n -lt $(($1 * 4)) ] || return 1; done; }
 
 t "This Mac"
@@ -84,7 +86,7 @@ echo "keep me safe" > "$scrap/letter.txt"; before=$(shasum < "$scrap/letter.txt"
 sleep 1.5
 feed() {
     local x y
-    "$hands" move 400 500; "$hands" down 400 500; sleep .2; "$hands" drag 420 530 .3
+    low; "$hands" move 400 500; "$hands" down 400 500; sleep .2; "$hands" drag 420 530 .3
     at; "$hands" drag $((x + 130)) "$y" .7; sleep .5; shot "$1-coming"
     at; "$hands" drag "$x" "$y" .4; sleep .6; shot "$1-open"
     [ "${2:-}" = beside ] && { "$hands" drag $((x + 75)) $((y - 40)) .3; sleep .3; x=$((x + 75)); y=$((y - 40)); }
@@ -110,7 +112,7 @@ ask -e 'tell application "Finder" to set sidebar width of front window to 155' >
 side=$(ask -e 'tell application "Finder" to get sidebar width of front window'); echo "the list on the left is ${side:-of unknown size} wide"
 fx=$((60 + ${side:-155} + 66)) fy=157 n=0
 for hold in .1 .7 1.6 bubble; do
-    n=$((n + 1)); fresh "finder $n.txt"
+    n=$((n + 1)); fresh "finder $n.txt"; low
     # A busy Mac does not always notice that somebody wants to drag this.
     for _ in 1 2 3 4; do
         was=$("$hands" drags); "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
@@ -127,7 +129,7 @@ done
 
 t "Thrown at him in a hurry"
 for go in "0.15 0" "0.15 0.06" "0.3 0" "0.3 0.06" "0.6 0" "0.6 0.2" "0.15 0" "0.3 0" "0.6 0"; do
-    n=$((n + 1)); fresh "quick $n.txt"; at
+    n=$((n + 1)); fresh "quick $n.txt"; low
     "$hands" throw $fx $fy "$x" "$y" $go; sleep 1.6
     if grep -q "quick $n.txt" "$home/meals.txt" 2>/dev/null; then echo "$go taken"
     elif [ -e "$HOME/Desktop/quick $n.txt" ]; then echo "$go FAIL it is on the desktop"; shot "08-thrown-$n"; rm -f "$HOME/Desktop/quick $n.txt"
