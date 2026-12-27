@@ -1,8 +1,8 @@
 # Blot
 
-[![Blot standing on the words of its own web page](site/card.png)](https://baliutkarsh2.github.io/blot/)
+[![Blot standing on the words of its own web page](site/card.png)](https://blot.ubali.dev/)
 
-**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or [meet it on its web page first](https://baliutkarsh2.github.io/blot/).
+**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or [meet it on its web page first](https://blot.ubali.dev/).
 
 A small creature that lives on your screen, on top of whatever you are doing. It walks along the edges of your windows, falls when you close one, and naps on your terminal.
 
