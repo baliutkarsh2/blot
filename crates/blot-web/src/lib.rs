@@ -170,12 +170,17 @@ pub extern "C" fn tick(mut left: f32) -> f32 {
             left -= 0.034;
             p.senses.typed = false;
         }
+        let news: Vec<Event> = b.events().into_iter().collect();
+        if news.iter().any(|e| matches!(e, Event::Restore)) {
+            // The one that goes back may still be waiting for its turn.
+            p.plate.pop_back();
+        }
+        p.events.extend(news);
         if !matches!(b.act, Act::Eat { .. } | Act::Burp) {
             if let Some((f, bytes, at)) = p.plate.pop_front() {
                 b.eat(f, bytes, at);
             }
         }
-        p.events.extend(b.events());
         b.fps()
     })
 }
