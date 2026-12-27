@@ -139,12 +139,45 @@ pub struct Hand {
 
 impl Hand {
     /// True while something is being dragged. `drags` goes up at each new drag.
-    pub fn dragging(&mut self, button: bool, drags: isize) -> bool {
+    /// Counting means asking another program, so that waits until a button is down.
+    pub fn dragging(&mut self, button: bool, drags: impl FnOnce() -> isize) -> bool {
         if !button {
             self.began = None;
             return false;
         }
+        let drags = drags();
         *self.began.get_or_insert(drags) != drags
+    }
+}
+
+/// A little room around Blot, so that a file dropped a hair beside it still counts.
+/// Anything further away belongs to whatever is under it.
+pub const LIPS: f32 = 8.0;
+
+pub fn on_body(p: V2, touches: impl Fn(V2) -> bool) -> bool {
+    touches(p) || (0..12).any(|n| touches(p + v(LIPS, 0.0).rotate(n as f32 * std::f32::consts::TAU / 12.0)))
+}
+
+/// Time as Blot lives it. When someone sets the clock a year ahead, Blot has not
+/// been alone for a year and must not forget its tricks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Clock {
+    seen: Option<(f64, f64)>,
+    off: f64,
+}
+
+impl Clock {
+    /// `wall` is what the clock says and `steady` only ever counts up, also while
+    /// the computer sleeps. Both in seconds.
+    pub fn tell(&mut self, wall: f64, steady: f64) -> f64 {
+        if let Some((w, s)) = self.seen {
+            let jump = (wall - w) - (steady - s);
+            if jump.abs() > 120.0 {
+                self.off += jump;
+            }
+        }
+        self.seen = Some((wall, steady));
+        wall - self.off
     }
 }
 
@@ -164,6 +197,37 @@ mod tests {
 
     fn seen(id: u32, owner: &str, layer: i32, r: (f32, f32, f32, f32)) -> Seen {
         Seen { id, pid: id as i32 * 10, owner: owner.into(), layer, alpha: 1.0, rect: Rect::new(r.0, r.1, r.2, r.3) }
+    }
+
+    #[test]
+    fn only_a_drop_on_blot_is_a_meal() {
+        let s = Senses { hour: 12.0, ..Default::default() };
+        let mut b = Blot::wake(Mind::new(1, 0.0), &s);
+        (0..240).for_each(|_| b.tick(1.0 / 60.0, &s));
+        let me = b.position();
+        let on = |x: f32, y: f32| on_body(me + v(x, y), |p| b.touches(p));
+        assert!(on(0.0, 0.0));
+        let edge = (0..200).find(|n| !b.touches(me + v(*n as f32, 0.0))).unwrap() as f32;
+        assert!(on(edge + LIPS * 0.5, 0.0));
+        for far in [edge + LIPS + 2.0, 60.0, 74.0] {
+            assert!(!on(far, 0.0) && !on(-far, 0.0), "{far}");
+        }
+    }
+
+    #[test]
+    fn a_clock_that_jumps_is_not_time_that_passed() {
+        let mut c = Clock::default();
+        assert_eq!(c.tell(1000.0, 5.0), 1000.0);
+        assert_eq!(c.tell(1010.0, 15.0), 1010.0);
+        // Eight hours of sleep are real.
+        assert_eq!(c.tell(29_810.0, 28_815.0), 29_810.0);
+        let year = 3.0e7;
+        assert_eq!(c.tell(29_820.0 + year, 28_825.0), 29_820.0);
+        assert_eq!(c.tell(29_830.0 + year, 28_835.0), 29_830.0);
+        assert_eq!(c.tell(29_840.0, 28_845.0), 29_840.0);
+        assert_eq!(c.tell(29_850.0 - year, 28_855.0), 29_850.0);
+        // Small corrections go straight through.
+        assert_eq!(c.tell(29_861.0 - year, 28_865.0), 29_861.0);
     }
 
     #[test]
@@ -254,12 +318,12 @@ mod tests {
     #[test]
     fn a_drag_is_told_apart_from_a_click() {
         let mut h = Hand::default();
-        assert!(!h.dragging(false, 7));
-        assert!(!h.dragging(true, 7));
-        assert!(h.dragging(true, 8));
-        assert!(h.dragging(true, 8));
-        assert!(!h.dragging(false, 8));
-        assert!(!h.dragging(true, 8));
+        assert!(!h.dragging(false, || 7));
+        assert!(!h.dragging(true, || 7));
+        assert!(h.dragging(true, || 8));
+        assert!(h.dragging(true, || 8));
+        assert!(!h.dragging(false, || 8));
+        assert!(!h.dragging(true, || 8));
     }
 
     #[test]

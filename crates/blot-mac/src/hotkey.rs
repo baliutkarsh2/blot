@@ -53,7 +53,11 @@ unsafe extern "C" fn pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> 
 }
 
 /// Stays registered until the app quits. Fails quietly if another app has it.
+/// VoiceOver begins its own shortcuts with these keys, so it goes first.
 pub fn listen() {
+    if objc2_app_kit::NSWorkspace::sharedWorkspace().isVoiceOverEnabled() {
+        return;
+    }
     unsafe {
         let target = GetApplicationEventTarget();
         let kind = EventType { class: code(b"keyb"), kind: HOT_KEY_PRESSED };

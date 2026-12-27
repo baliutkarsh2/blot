@@ -90,8 +90,9 @@ define_class!(
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, d: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
             let paths = files(d);
-            let took = !paths.is_empty() && app::in_reach();
-            post(if took { Msg::Dropped(app::pointer(), paths) } else { Msg::FoodGone });
+            let at = app::mouth();
+            let took = !paths.is_empty() && at.is_some();
+            post(at.filter(|_| took).map_or(Msg::FoodGone, |p| Msg::Dropped(p, paths)));
             took
         }
     }
@@ -116,11 +117,11 @@ fn smell(d: &ProtocolObject<dyn NSDraggingInfo>) -> Option<Food> {
 }
 
 fn hover(d: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    let Some(food) = smell(d).filter(|_| app::in_reach()) else {
+    let (Some(food), Some(at)) = (smell(d), app::mouth()) else {
         post(Msg::FoodGone);
         return NSDragOperation::None;
     };
-    post(Msg::FoodNear(app::pointer(), food));
+    post(Msg::FoodNear(at, food));
     // Neither of these asks the sender to do anything to the original. Blot moves
     // it to the Trash itself, where it can be found again.
     let offered = d.draggingSourceOperationMask();
@@ -220,9 +221,12 @@ impl Panel {
         let picture = image(c);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        if self.room != Some(room) {
-            self.room = Some(room);
-            let (x, y, w, h) = place::unflip(room, tall);
+        self.room = Some(room);
+        // macOS moves the panel by itself when a screen changes, so the place it
+        // really has is what counts.
+        let (now, (x, y, w, h)) = (self.win.frame(), place::unflip(room, tall));
+        let off = [now.origin.x - x, now.origin.y - y, now.size.width - w, now.size.height - h];
+        if off.iter().any(|d| d.abs() > 0.6) {
             self.win.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), false);
         }
         // Layers go up from the bottom of the panel.
