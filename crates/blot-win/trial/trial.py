@@ -99,13 +99,16 @@ def his_menu():
     h = u.FindWindowW('#32768', None); pid = w.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); him = w.DWORD(); u.GetWindowThreadProcessId(u.FindWindowW('Blot', None), ctypes.byref(him))
     return bool(h) and u.IsWindowVisible(h) and pid.value == him.value
 def right(): u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0)
-def still():
-    # Drops that fly off him make his window bigger, so the smallest one counts.
-    seen = []
-    for _ in range(40): seen.append(where()); time.sleep(.05)
-    return min(seen, key=lambda r: r[2] * r[3])[:2]
+def aim():
+    # Drops that fly off him make his window bigger, so the smallest one counts. He may also be walking.
+    for _ in range(12):
+        seen = []
+        for _ in range(16): seen.append(where()); time.sleep(.05)
+        x, y = min(seen, key=lambda r: r[2] * r[3])[:2]; move(x, y); time.sleep(.3)
+        if max(r[0] for r in seen) - min(r[0] for r in seen) < 12 and under(x, y) == 'Blot': break
+    return x, y
 for n, late in enumerate([.1, .15, .2, .25, .3, .35, .4, .45, .5, .55]):
-    bx, by = still(); move(bx, by); time.sleep(.4); right(); time.sleep(.8); key(0x54); time.sleep(.4); key(0x27); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
+    bx, by = aim(); right(); time.sleep(.8); key(0x54); time.sleep(.4); key(0x27); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
     time.sleep(late); r = where(); on = under(bx, by); right(); time.sleep(.6); shot(f'4{n}-in-the-air')
     check(f'his menu opens {late} s into a hop, pointer {bx, by} on {on}, his window {[round(v) for v in r]}', his_menu()); key(0x1B); key(0x1B); time.sleep(1.5)
 print(read('blot.txt')); print(read('settings.txt')); print('meals:', read('meals.txt')); print(len(fails), 'failed', fails); sys.exit(bool(fails))

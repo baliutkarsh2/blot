@@ -544,9 +544,9 @@ impl Blot {
         self.touches(p) || self.hand.is_some_and(|(q, _)| q.dist(p) < SLIP)
     }
 
-    /// The place that is still his although he is not there right now.
+    /// The place under the pointer that is his, whether he is painted there right now or not.
     pub fn kept(&self) -> Option<V2> {
-        self.hand.filter(|h| h.1 > 0.0).map(|h| h.0)
+        self.hand.map(|h| h.0)
     }
 
     fn keep_hand(&mut self, over: bool, dt: f32) {
