@@ -195,7 +195,8 @@ textarea {
 #tabs button.open::before { opacity: 1; }
 #moments button { font-family: var(--serif); font-size: 15px; }
 #moments button.busy { color: var(--mark); }
-#settings { gap: 6px; }
+#settings { gap: 6px; margin-left: auto; }
+#home { padding: 7px 14px; border-radius: 8px; background: var(--ink); color: var(--shelf); font-size: 14px; text-decoration: none; }
 #settings .desk { width: 26px; height: 26px; padding: 0; border-radius: 50%; border: 1px solid var(--soft); }
 #settings .desk[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--shelf), 0 0 0 4px var(--mark); }
 #settings [data-to="light"] { background: #f5f1e6; }

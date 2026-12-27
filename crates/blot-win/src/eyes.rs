@@ -55,8 +55,10 @@ pub struct Eyes {
     pub own: Vec<HWND>,
     pub scale: f32,
     known: HashMap<isize, Known>,
-    looked: Instant,
-    checked: Instant,
+    hooks: Vec<HWINEVENTHOOK>,
+    /// Nothing at first, because a computer may have been on for seconds only.
+    looked: Option<Instant>,
+    checked: Option<Instant>,
     input: u32,
     cursor: POINT,
     button: bool,
@@ -95,6 +97,10 @@ pub fn dpi_scale() -> f32 {
         let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut x, &mut y);
         x as f32 / 96.0
     }
+}
+
+fn past(t: Option<Instant>, ms: u64) -> bool {
+    t.is_none_or(|t| t.elapsed() > Duration::from_millis(ms))
 }
 
 fn frame_of(w: HWND) -> Option<RECT> {
@@ -172,6 +178,30 @@ fn microphone_on() -> bool {
 
 impl Eyes {
     pub fn new() -> Eyes {
+        let mut e = Eyes {
+            own: Vec::new(),
+            scale: dpi_scale(),
+            known: HashMap::new(),
+            hooks: Vec::new(),
+            looked: None,
+            checked: None,
+            input: 0,
+            cursor: POINT::default(),
+            button: false,
+            busy: false,
+            saving_power: false,
+        };
+        e.open();
+        e
+    }
+
+    /// Starts watching, or starts over if it was watching already.
+    pub fn open(&mut self) {
+        for h in self.hooks.drain(..) {
+            unsafe {
+                let _ = UnhookWinEvent(h);
+            }
+        }
         for (a, b) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
@@ -180,22 +210,13 @@ impl Eyes {
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
         ] {
             unsafe {
-                SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                let h = SetWinEventHook(a, b, None, Some(on_event), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                self.hooks.push(h);
             }
         }
-        let long_ago = Instant::now() - Duration::from_secs(60);
-        Eyes {
-            own: Vec::new(),
-            scale: dpi_scale(),
-            known: HashMap::new(),
-            looked: long_ago,
-            checked: long_ago,
-            input: 0,
-            cursor: POINT::default(),
-            button: false,
-            busy: false,
-            saving_power: false,
-        }
+        MOVING.store(false, Ordering::Relaxed);
+        note_change();
+        (self.looked, self.checked) = (None, None);
     }
 
     fn unit(&self, r: RECT) -> Rect {
@@ -212,8 +233,8 @@ impl Eyes {
         } else {
             280
         };
-        if CHANGED.swap(false, Ordering::Relaxed) || self.looked.elapsed() > Duration::from_millis(every) {
-            self.looked = Instant::now();
+        if CHANGED.swap(false, Ordering::Relaxed) || past(self.looked, every) {
+            self.looked = Some(Instant::now());
             self.windows(s);
         } else if let Some(id) = standing_on {
             // The one window that matters every frame is the one it stands on.
@@ -229,8 +250,8 @@ impl Eyes {
                 None => s.windows.retain(|k| k.id != id),
             }
         }
-        if self.checked.elapsed() > Duration::from_millis(700) {
-            self.checked = Instant::now();
+        if past(self.checked, 700) {
+            self.checked = Some(Instant::now());
             s.mic = microphone_on();
             self.busy = self.screen_taken();
             let mut p = SYSTEM_POWER_STATUS::default();
@@ -281,7 +302,11 @@ impl Eyes {
         }
         let front = unsafe { GetForegroundWindow() }.0 as isize as u64;
         s.focus = s.windows.iter().any(|w| w.id == front).then_some(front);
-        s.screens = self.screens();
+        // For a moment after sleep there may be no screen at all.
+        let screens = self.screens();
+        if !screens.is_empty() {
+            s.screens = screens;
+        }
     }
 
     fn consider(&mut self, w: HWND) -> Option<Win> {

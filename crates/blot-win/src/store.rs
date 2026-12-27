@@ -1,13 +1,12 @@
 //! Blot's own small files, all in one folder under AppData\Local\Blot.
 
+use std::fs::File;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
 use blot_core::{shapes, Food, Mind, Shape, FOODS};
-use windows::core::*;
-use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
-use windows::Win32::System::Registry::*;
 
 use crate::bin::{self, Bite, Verdict};
 
@@ -58,11 +57,25 @@ pub struct Store {
     pub home: PathBuf,
 }
 
+/// A battery can run out in the middle of this, so the new file is safely on the
+/// disk before it takes the place of the last one, and the last one is kept.
 fn write_whole(path: &Path, text: &str) {
     let part = path.with_extension("part");
-    if std::fs::write(&part, text).is_ok() {
+    let written = File::create(&part).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    });
+    if written.is_ok() {
+        let _ = std::fs::rename(path, path.with_extension("old"));
         let _ = std::fs::rename(&part, path);
     }
+}
+
+/// Reads a file, or the copy before it if the file is missing or makes no sense.
+fn read_whole<T>(path: &Path, parse: impl Fn(&str) -> Option<T>) -> Option<T> {
+    [path.to_path_buf(), path.with_extension("old")]
+        .iter()
+        .find_map(|p| std::fs::read_to_string(p).ok().filter(|t| !t.contains('\0')).and_then(|t| parse(&t)))
 }
 
 impl Store {
@@ -76,21 +89,21 @@ impl Store {
     }
 
     pub fn mind(&self) -> Option<Mind> {
-        Mind::load(&std::fs::read_to_string(self.home.join("blot.txt")).ok()?)
+        read_whole(&self.home.join("blot.txt"), Mind::load)
     }
     pub fn save_mind(&self, m: &Mind) {
         write_whole(&self.home.join("blot.txt"), &m.save());
     }
 
     pub fn settings(&self) -> Settings {
-        Settings::read(&std::fs::read_to_string(self.home.join("settings.txt")).unwrap_or_default())
+        read_whole(&self.home.join("settings.txt"), |t| Some(Settings::read(t))).unwrap_or_else(|| Settings::read(""))
     }
     pub fn save_settings(&self, s: Settings) {
         write_whole(&self.home.join("settings.txt"), &s.write());
     }
 
     pub fn meals(&self) -> Vec<Meal> {
-        let text = std::fs::read_to_string(self.home.join("meals.txt")).unwrap_or_default();
+        let text = read_whole(&self.home.join("meals.txt"), |t| Some(t.to_string())).unwrap_or_default();
         let mut out: Vec<Meal> = Vec::new();
         for line in text.lines() {
             let p: Vec<&str> = line.split('\t').collect();
@@ -112,29 +125,6 @@ impl Store {
             }
         }
         write_whole(&self.home.join("meals.txt"), &t);
-    }
-}
-
-const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-
-pub fn starts_with_windows() -> bool {
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, RUN, w!("Blot"), RRF_RT_REG_SZ, None, None, None) == ERROR_SUCCESS }
-}
-
-pub fn start_with_windows(on: bool) {
-    unsafe {
-        let mut key = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, RUN, None, KEY_SET_VALUE, &mut key) != ERROR_SUCCESS {
-            return;
-        }
-        if let (true, Ok(me)) = (on, std::env::current_exe()) {
-            let text = bin::wide(format!("\"{}\"", me.display()));
-            let raw: Vec<u8> = text.iter().flat_map(|c| c.to_le_bytes()).collect();
-            let _ = RegSetValueExW(key, w!("Blot"), None, REG_SZ, Some(&raw));
-        } else {
-            let _ = RegDeleteValueW(key, w!("Blot"));
-        }
-        let _ = RegCloseKey(key);
     }
 }
 
@@ -207,6 +197,29 @@ mod tests {
             let s = Settings { calm: true, sound: false, shape };
             assert_eq!(Settings::read(&s.write()), s);
         }
+    }
+
+    #[test]
+    fn a_broken_save_falls_back_to_the_one_before() {
+        let home = std::env::temp_dir().join("BlotTestSave");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let store = Store { home: home.clone() };
+        assert!(store.mind().is_none());
+        let mut m = Mind::new(9, 1.0e9);
+        m.pets = 41;
+        store.save_mind(&m);
+        m.pets = 42;
+        store.save_mind(&m);
+        assert_eq!(store.mind().unwrap().pets, 42);
+        // What a dead battery leaves behind, then a file that never arrived.
+        for damage in ["", "\0\0\0\0\0\0\0\0"] {
+            std::fs::write(home.join("blot.txt"), damage).unwrap();
+            assert_eq!(store.mind().unwrap().pets, 41, "{damage:?}");
+        }
+        std::fs::remove_file(home.join("blot.txt")).unwrap();
+        assert_eq!(store.mind().unwrap().pets, 41);
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     /// The Mac version reads the same file.
