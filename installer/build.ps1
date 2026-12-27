@@ -28,6 +28,6 @@ Compress-Archive "$bag\*" "$out\Blot-portable.zip"
 Remove-Item $bag -Recurse
 
 $files = Get-ChildItem $out -File | Sort-Object Name
-$lines = $files | ForEach-Object { "$((Get-FileHash $_ -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+$lines = $files | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
 [IO.File]::WriteAllText("$out\SHA256SUMS.txt", ($lines -join "`n") + "`n")
 Get-ChildItem $out | Select-Object Name, Length | Format-Table -AutoSize

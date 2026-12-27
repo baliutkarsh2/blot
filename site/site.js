@@ -1,6 +1,6 @@
 // The creature on this page is the real one, compiled for the web. The page is its
-// world. Headings and cards are the windows it walks on, and the bottom of the
-// view is its floor.
+// world. The big words are the windows it walks on, and the bottom of the view is
+// its floor.
 
 const $ = (s, from = document) => from.querySelector(s);
 const all = (s, from = document) => [...from.querySelectorAll(s)];
@@ -40,8 +40,8 @@ const say = text => { $('#say').textContent = text; };
 
 let me = {};
 function ask() {
-  const [act, on, win, x, y, , , , , shape, lessons, prints] = heard(blot.state()).split('\t');
-  me = { act, on, win: +win, x: +x, y: +y, shape: +shape, lessons: lessons.split(',').map(Number), prints: +prints };
+  const [act, on, win, x, y, , , , , shape, lessons, prints, trick] = heard(blot.state()).split('\t');
+  me = { act, on, win: +win, x: +x, y: +y, shape: +shape, lessons: lessons.split(',').map(Number), prints: +prints, trick };
 }
 
 function paint(canvas, which, scale) {
@@ -65,27 +65,75 @@ function paint(canvas, which, scale) {
 
 // Where capital letters begin inside a line of the headline font.
 const ABOVE_CAPITALS = 1.16 - .73;
-let ledges = [], stale = true;
+let ledges = [], stale = true, awake = true;
+const lines = all('[data-line]').map(el => ({ el, x: 0, y: 0, vx: 0, vy: 0, held: null, gone: false }));
+
+/** Any line of big words can be thrown around or closed. It always comes home. */
+for (const l of lines) {
+  const shut = document.createElement('button');
+  Object.assign(shut, { type: 'button', className: 'shut', textContent: '×', tabIndex: -1 });
+  shut.setAttribute('aria-hidden', true);
+  shut.onclick = () => {
+    l.gone = stale = awake = true;
+    l.el.classList.add('gone');
+    setTimeout(() => {
+      l.gone = false;
+      stale = awake = true;
+      l.el.classList.remove('gone');
+      l.el.classList.add('back');
+      setTimeout(() => l.el.classList.remove('back'), 400);
+    }, 3600);
+  };
+  l.el.append(shut);
+  l.el.addEventListener('pointerdown', e => {
+    if (e.button || e.pointerType === 'touch' || e.target === shut) return;
+    l.el.setPointerCapture(e.pointerId);
+    l.held = { x: e.pageX - l.x, y: e.pageY - l.y, to: [l.x, l.y] };
+    l.el.classList.add('up');
+  });
+  l.el.addEventListener('pointermove', e => { if (l.held) l.held.to = [e.pageX - l.held.x, e.pageY - l.held.y]; });
+  for (const end of ['pointerup', 'pointercancel']) l.el.addEventListener(end, () => { l.held = null; });
+}
+function swing(dt) {
+  for (const l of lines) {
+    if (!l.held && !l.x && !l.y) continue;
+    for (let left = dt; left > 0; left -= .008) {
+      const h = Math.min(left, .008), [tx, ty, k, c] = l.held ? [...l.held.to, 900, 48] : [0, 0, 210, 13];
+      l.vx += ((tx - l.x) * k - l.vx * c) * h;
+      l.vy += ((ty - l.y) * k - l.vy * c) * h;
+      l.x += l.vx * h;
+      l.y += l.vy * h;
+    }
+    if (!l.held && Math.hypot(l.x, l.y) < .3 && Math.hypot(l.vx, l.vy) < 6) {
+      l.x = l.y = l.vx = l.vy = 0;
+      l.el.classList.remove('up');
+    }
+    l.el.style.transform = l.x || l.y ? `translate(${l.x}px, ${l.y}px)` : '';
+    stale = awake = true;
+  }
+}
 
 function measure() {
   stale = false;
   Z = size();
   ledges = [];
-  // The numbers stay the same when a card goes away, so that it knows what it stands on.
-  all('[data-ledge]').forEach((card, i) => {
-    if (card.classList.contains('gone') || !card.offsetParent) return;
-    const r = card.getBoundingClientRect();
-    ledges.push({ id: i + 1, name: card.dataset.card, x0: r.left + scrollX, x1: r.right + scrollX, y0: r.top + scrollY, y1: r.bottom + scrollY });
+  all('[data-ledge]').forEach((el, i) => {
+    if (!el.offsetParent) return;
+    const r = el.getBoundingClientRect();
+    ledges.push({ id: i + 1, name: el.dataset.ledge, x0: r.left + scrollX, x1: r.right + scrollX, y0: r.top + scrollY, y1: r.bottom + scrollY });
   });
-  all('[data-line]').forEach((line, i) => {
-    const px = parseFloat(getComputedStyle(line).fontSize);
-    // A heading that wraps has one ledge for each row of letters.
-    const text = document.createRange();
-    text.selectNodeContents(line);
-    [...text.getClientRects()].forEach((r, n) => {
-      const y0 = r.top + scrollY + px * ABOVE_CAPITALS;
-      ledges.push({ id: 100 + i * 10 + n, name: 'words', x0: r.left + scrollX, x1: r.right + scrollX, y0, y1: y0 + px * .73 });
+  // The numbers stay the same when one goes away, so that it knows what it stands on.
+  lines.forEach((l, i) => {
+    if (l.gone) return;
+    const px = parseFloat(getComputedStyle(l.el).fontSize), text = l.el.firstChild, range = document.createRange();
+    range.selectNodeContents(text);
+    const r = range.getBoundingClientRect(), y0 = r.top + scrollY + px * ABOVE_CAPITALS;
+    const words = [...text.data.matchAll(/\S+/g)].map(m => {
+      range.setStart(text, m.index);
+      range.setEnd(text, m.index + m[0].length);
+      return { word: m[0], x1: range.getBoundingClientRect().right + scrollX };
     });
+    ledges.push({ id: 100 + i, name: 'words', words, x0: r.left + scrollX, x1: r.right + scrollX, y0, y1: y0 + px * .73 });
   });
   blot.clear_windows();
   for (const l of ledges) blot.add_window(l.id, l.x0 / Z, l.y0 / Z, l.x1 / Z, l.y1 / Z, tell(l.name));
@@ -109,7 +157,7 @@ function dropAt(x, y = scrollY - 50) {
 // The pointer
 
 const pointer = { x: innerWidth * .6, y: innerHeight * .4, down: false };
-let stirred = performance.now(), typed = false, holding = false, finger = null, swallow = false, awake = true;
+let stirred = performance.now(), typed = false, holding = false, finger = null, swallow = false;
 const at = e => Object.assign(pointer, { x: e.clientX, y: e.clientY });
 const world = (x, y) => [(x + scrollX) / Z, (y + scrollY) / Z];
 const onBlot = (x, y) => me.on !== 'behind' && !!blot.touches(...world(x, y));
@@ -191,11 +239,11 @@ function layFiles() {
     f.el.innerHTML = `<svg viewBox="0 0 40 48"><path d="M5 5a3 3 0 013-3h17l10 10v31a3 3 0 01-3 3H8a3 3 0 01-3-3z" fill="#fffdfc"/><path d="M25 2l10 10h-8a2 2 0 01-2-2z" fill="${c}"/><path d="M11 20h18M11 26h18M11 32h11" stroke="${c}" stroke-width="2.8" stroke-linecap="round"/></svg><span></span>`;
     $('span', f.el).textContent = f.name;
     $('#files').append(f.el);
-    put(f, ...f.home);
+    place(f, ...f.home);
     f.el.addEventListener('pointerdown', e => carry(f, e));
   });
 }
-const put = (f, x, y) => { f.el.style.transform = `translate(${x}px, ${y}px)`; };
+const place = (f, x, y) => { f.el.style.transform = `translate(${x}px, ${y}px)`; };
 
 function carry(f, e) {
   if (e.button) return;
@@ -206,7 +254,7 @@ function carry(f, e) {
   const from = [e.pageX - f.home[0], e.pageY - f.home[1]];
   let near = false;
   const move = m => {
-    put(f, m.pageX - from[0], m.pageY - from[1]);
+    place(f, m.pageX - from[0], m.pageY - from[1]);
     near = !!blot.food_near(...world(m.clientX, m.clientY), f.kind);
   };
   const end = m => {
@@ -214,12 +262,12 @@ function carry(f, e) {
     f.el.classList.remove('up');
     blot.food_gone();
     f.el.classList.add('home');
-    put(f, ...f.home);
+    place(f, ...f.home);
     if (!near || m.type === 'pointercancel') return;
     f.el.classList.add('eaten');
     eaten.push(f);
     blot.eat(f.kind, f.bytes, ...world(m.clientX, m.clientY));
-    $('#hint').textContent = 'Press its belly to get that back';
+    $('#hint').textContent = 'Poke its belly to get it back';
     say('It ate ' + f.name);
     // On this page nothing stays gone for long.
     setTimeout(() => { if (eaten.includes(f)) returned(f); }, 14000);
@@ -238,7 +286,7 @@ function returned(f) {
     const k = n / 12;
     return { transform: `translate(${x + (a - x) * k}px, ${y + (b - y) * k - Math.sin(k * Math.PI) * 130}px) scale(${.3 + .7 * Math.min(1, k * 2)})` };
   }), { duration: 720, delay: 340, fill: 'backwards', easing: 'ease-out' });
-  if (!eaten.length) $('#hint').textContent = 'Drag one onto it';
+  if (!eaten.length) $('#hint').textContent = 'Feed it one';
 }
 
 // Everyone it can be
@@ -255,6 +303,9 @@ function portrait(canvas, i, trick) {
   return side;
 }
 function hang() {
+  const any = document.createElement('button');
+  Object.assign(any, { type: 'button', className: 'any', textContent: 'Anyone' });
+  any.onclick = () => become(Math.random() * shapes.length | 0);
   const seen = new IntersectionObserver(list => {
     for (const e of list) if (e.isIntersecting) { seen.unobserve(e.target); waiting.push(e.target); }
   }, { rootMargin: '300px' });
@@ -273,6 +324,7 @@ function hang() {
     $('#wall').append(b);
     seen.observe(b);
   });
+  $('#wall').prepend(any);
 }
 function drawWall(dt) {
   if (model) {
@@ -284,7 +336,7 @@ function drawWall(dt) {
   }
 }
 function mark(i) {
-  for (const b of $('#wall').children) b.setAttribute('aria-pressed', +b.dataset.shape === i);
+  for (const b of all('[data-shape]')) b.setAttribute('aria-pressed', +b.dataset.shape === i);
 }
 function become(i) {
   if (still) wake();
@@ -304,43 +356,80 @@ function wake() {
 }
 $('#wake').onclick = wake;
 
-// Three things to try
+// What it is up to, in as few words as possible
 
-const card = name => $(`[data-card="${name}"]`);
-$('#surprise').onclick = () => become(Math.random() * shapes.length | 0);
-$('#show').onclick = () => { if (still) wake(); blot.trick(Math.random() * tricks.length | 0); };
-$('#bed').onclick = () => above('terminal', () => blot.nap());
-$('#lift').onclick = () => above('notes');
-$('.shut').onclick = () => {
-  card('notes').classList.add('gone');
-  stale = true;
-  setTimeout(() => { card('notes').classList.remove('gone'); stale = true; }, 4500);
+const SAYS = {
+  Hatch: ['Something is dripping.'],
+  Rest: ['Sitting on “{word}”.', 'Guarding the word “{word}”.', 'Thinking. Probably.', 'Doing nothing, and doing it well.'],
+  Walk: ['Off for a walk.', 'It has somewhere to be.', 'Pacing.'],
+  Look: ['It heard something.'],
+  Leap: ['Hup.'],
+  Mount: ['Climbing.'],
+  Hang: ['Uh oh.'],
+  Fall: ['Falling.'],
+  Land: ['Ouch.'],
+  Splat: ['Ouch.'],
+  Glare: ['You did that.', 'It saw that.', 'It will remember this.'],
+  Flinch: ['Careful.'],
+  Held: ['Up we go.', 'Now throw it.'],
+  Pet: ['It likes that.', 'More of that.'],
+  Poke: ['Hey.'],
+  Yawn: ['Somebody is tired.'],
+  Sleep: ['Asleep on “{word}”.', 'Asleep. Whisper.'],
+  Wake: ['Oh. You again.'],
+  Greet: ['Oh. You again.'],
+  Plot: ['It is planning something.'],
+  Stare: ['It is staring at you.'],
+  Tap: ['It wants something.'],
+  Cross: ['Leaving footprints.'],
+  Caught: ['Caught.'],
+  Innocent: ['It was like that when it got here.'],
+  Peek: ['You found it.'],
+  Smell: ['It smells food.'],
+  Eat: ['Eating {file}.'],
+  Spit: ['Not that.'],
+  Burp: ['Excuse it.'],
+  Turn: ['One moment.'],
+  Aha: ['It learned something.'],
+  Hop: ['Hop.'],
+  Spin: ['Nobody asked for a spin.'],
+  Flip: ['A backflip.'],
+  Puddle: ['It is a puddle now.'],
+  Tall: ['Being tall.'],
+  Wave: ['It waved.'],
+  Shake: ['Shaking it off.'],
+  Juggle: ['Juggling ink.'],
+  Split: ['Now there are two of it.'],
+  Bow: ['Thank you, thank you.'],
+  Stomp: ['Stomping.'],
 };
-let then = null;
-function above(name, next) {
-  if (still) wake();
-  const l = ledges.find(l => l.name === name);
-  if (!l) return;
-  then = next && { win: l.id, next, by: performance.now() + 4000 };
-  if (me.on !== 'edge' || me.win !== l.id) dropAt((l.x0 + l.x1) / 2, l.y0 - 100);
-}
-function report() {
-  const known = tricks.filter((_, i) => me.lessons[i] >= 3), started = tricks.filter((_, i) => me.lessons[i] >= 1 && me.lessons[i] < 3);
-  const line = known.length ? `It has learned ${known.join(', ').toLowerCase()}.`
-    : started.length ? `It is getting the idea of ${started.join(', ').toLowerCase()}.` : 'So far it has learned nothing.';
-  if ($('#learned').textContent !== line) $('#learned').textContent = line;
+const HINTS = ['You can throw these words around.', 'Try closing the line it stands on.', 'Files are food.', 'It can be picked up.', 'Stroke it.'];
+let told = '', toldAt = 0, quiet = 0;
+function tellAll(now) {
+  const what = me.trick || me.act;
+  const l = ledges.find(l => l.id === me.win), x = me.x * Z;
+  const word = l?.words?.find(w => x <= w.x1 + 4)?.word;
+  const fits = (SAYS[what] ?? []).filter(s => word || !s.includes('{word}'));
+  if (what !== told && fits.length && now - toldAt > (what === 'Rest' ? 2600 : 700)) {
+    told = what;
+    put(fits[Math.random() * fits.length | 0]);
+    if (l?.name === 'button' && what === 'Rest') put('Sitting on the download button. Subtle.');
+  } else if (now - toldAt > 9000 && now - quiet > 24000) {
+    quiet = now;
+    put(HINTS[Math.random() * HINTS.length | 0]);
+  }
+  function put(s) {
+    toldAt = now;
+    $('#now').textContent = s.replace('{word}', word).replace('{file}', eaten.at(-1)?.name ?? 'something');
+    $('#now').hidden = false;
+  }
 }
 
 // Which computer to talk about
 
-function choose(which) {
-  document.documentElement.dataset.on = which;
-  for (const b of all('[data-pick]')) b.setAttribute('aria-pressed', b.dataset.pick === which);
-  stale = awake = true;
-}
-for (const b of all('[data-pick]')) b.onclick = () => choose(b.dataset.pick);
-$('#switch').hidden = false;
-choose(/Mac/.test(navigator.userAgent) ? 'mac' : 'windows');
+const choose = which => { document.documentElement.dataset.on = which; stale = awake = true; };
+for (const a of all('.get')) a.addEventListener('click', () => choose(a.dataset.for));
+choose('windows');
 
 // Living
 
@@ -351,18 +440,19 @@ function step(now) {
   const dt = Math.min((now - last) / 1000, .4);
   last = now;
   if (finger && now - finger.at > 280 && finger.far < 9) lift();
+  swing(dt);
   if (stale) measure();
   view();
   const d = new Date();
   blot.sense(...world(pointer.x, pointer.y), pointer.down, typed, (now - stirred) / 1000, Date.now() / 1000, d.getHours() + d.getMinutes() / 60, 0);
   typed = false;
-  const fps = blot.tick(dt);
+  // Nobody visits a page to watch a drop dry.
+  const fps = blot.tick(me.act === 'Hatch' ? dt * 1.6 : dt);
   // Falling off because someone scrolled is no reason to be cross with them.
   if (now - scrolled < 1500) blot.forgive();
   ask();
   if (!holding) fetchBack(dt);
   for (let e; (e = blot.next_event());) if (e === 1) returned(eaten[eaten.length - 1]);
-  if (then && (me.on === 'edge' && me.win === then.win && me.act !== 'Land' || now > then.by)) { then.next(); then = null; }
 
   const scale = Z * Math.min(devicePixelRatio, 2);
   blot.draw(scale);
@@ -375,7 +465,7 @@ function step(now) {
   }
   $('#prints').hidden = !(me.prints && blot.draw_marks(scale));
   if (!$('#prints').hidden) paint($('#prints'), 1, scale);
-  report();
+  tellAll(now);
   if (now - saved > 60000) remember();
   return fps;
 }

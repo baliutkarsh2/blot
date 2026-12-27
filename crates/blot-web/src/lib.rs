@@ -341,6 +341,7 @@ pub extern "C" fn state() -> usize {
         let Some(b) = p.blot.as_ref() else { return 0 };
         let act = format!("{:?}", b.act);
         let act = act.split([' ', '{', '(']).next().unwrap_or("").to_string();
+        let trick = if let Act::Do { trick, .. } = b.act { format!("{trick:?}") } else { String::new() };
         let (on, win) = match b.on {
             On::Air => ("air", 0),
             On::Floor => ("floor", 0),
@@ -355,7 +356,7 @@ pub extern "C" fn state() -> usize {
         let shape = shapes::all().iter().position(|s| std::ptr::eq(s, b.shape())).unwrap_or(0);
         let lessons: Vec<String> = m.lessons.iter().map(|l| format!("{l:.1}")).collect();
         let line = format!(
-            "{act}\t{on}\t{win}\t{:.1}\t{:.1}\t{:.3}\t{:.3}\t{}\t{}\t{shape}\t{}\t{}",
+            "{act}\t{on}\t{win}\t{:.1}\t{:.1}\t{:.3}\t{:.3}\t{}\t{}\t{shape}\t{}\t{}\t{trick}",
             at.x,
             at.y,
             m.joy,
