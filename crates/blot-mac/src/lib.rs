@@ -1,9 +1,11 @@
-//! Blot on the Mac. The first four files are plain decisions that can be tested
+//! Blot on the Mac. The first six files are plain decisions that can be tested
 //! on any computer. The rest talks to macOS.
 
 pub mod menu;
 pub mod place;
 pub mod rules;
+pub mod sheet;
+pub mod sticker;
 pub mod store;
 
 #[cfg(target_os = "macos")]
@@ -12,6 +14,8 @@ pub mod app;
 pub mod book;
 #[cfg(target_os = "macos")]
 pub mod bubble;
+#[cfg(target_os = "macos")]
+pub mod chooser;
 #[cfg(target_os = "macos")]
 pub mod eyes;
 #[cfg(target_os = "macos")]

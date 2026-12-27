@@ -64,6 +64,7 @@ Make a folder on the desktop with a few copies in it and use only those at first
 5. Plug in a second screen, above and beside the first, with a different sharpness.
 6. Look at the area under the menu bar and the notch. Blot should treat it as the ceiling.
 7. Compare its colours with the pictures drawn by `blot-lab`.
+8. Open Turn into something else, scroll, type a name and make a mix, once in light and once in dark mode. Then turn on VoiceOver and let it read a few creatures.
 
 ## Check the rest
 
@@ -78,8 +79,6 @@ Make a folder on the desktop with a few copies in it and use only those at first
 ## What is not on the Mac yet
 
 Blot does not dance to music here. Hearing what a Mac plays needs the permission for recording sound, and Blot asks for no permissions.
-
-The table where you mix creatures yourself is missing. The menu has a surprise mix instead, and a creature somebody else mixed can be worn by writing its recipe into `settings.txt`.
 
 The diary opens in a plain window without the drawings, and a page cannot be saved as a picture.
 

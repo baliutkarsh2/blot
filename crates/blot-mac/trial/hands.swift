@@ -107,6 +107,11 @@ case "click":
 case "right":
     glide(.mouseMoved, to: point(1), over: 0.3); usleep(150_000)
     mouse(.rightMouseDown, point(1), .right); usleep(70_000); mouse(.rightMouseUp, point(1), .right)
+case "wheel":
+    for _ in 0..<abs(Int(num(1))) {
+        CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: num(1) < 0 ? -3 : 3, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
+        usleep(40_000)
+    }
 case "button":
     print(CGEventSource.buttonState(.combinedSessionState, button: .left) ? "the button is down" : "the button is up")
 case "session":

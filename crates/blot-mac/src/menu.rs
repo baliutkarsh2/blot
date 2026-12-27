@@ -1,7 +1,7 @@
 //! What the menu says. The same menu opens from the menu bar and from a right
 //! click on Blot.
 
-use blot_core::{shapes, On, Shape, PACKS, PRANKS, TRICKS};
+use blot_core::{On, PRANKS, TRICKS};
 
 use crate::store::Meal;
 
@@ -27,6 +27,8 @@ pub enum Pick {
     Dance,
     Climb,
     Peek,
+    /// Opens the window with everyone in it.
+    Shapes,
     Prank(usize),
     Trick(usize),
     /// One from the list that was shown.
@@ -65,6 +67,7 @@ impl Pick {
             Pick::Dance => 17,
             Pick::Climb => 18,
             Pick::Peek => 19,
+            Pick::Shapes => 40,
             Pick::Prank(n) => PRANK + n as isize,
             Pick::Trick(n) => TRICK + n as isize,
             Pick::Meal(n) => MEAL + n as isize,
@@ -92,6 +95,7 @@ impl Pick {
             17 => Pick::Dance,
             18 => Pick::Climb,
             19 => Pick::Peek,
+            40 => Pick::Shapes,
             SHAPE.. => Pick::Shape((t - SHAPE) as usize),
             MEAL.. => Pick::Meal((t - MEAL) as usize),
             TRICK.. => Pick::Trick((t - TRICK) as usize),
@@ -134,7 +138,6 @@ pub struct State<'a> {
     pub knows: [bool; TRICKS.len()],
     pub login: Login,
     pub away: bool,
-    pub shape: &'static Shape,
     /// What it is called, and whether somebody chose that.
     pub who: &'a str,
     pub named: bool,
@@ -175,7 +178,7 @@ pub fn items(s: &State) -> Vec<Item> {
     out.extend([
         Item::Line,
         tricks(s),
-        Item::More("Turn into".into(), wardrobe(s.shape)),
+        Item::Do(Pick::Shapes, "Turn into something else".into()),
         Item::Line,
         Item::Do(Pick::Diary, format!("Read {}'s diary", s.who)),
         Item::Do(Pick::Name, if s.named { "Change his name" } else { "Give him a name" }.into()),
@@ -226,25 +229,6 @@ fn still(left: f32) -> String {
     }
 }
 
-/// Every shape, grouped by pack. A pack with a single shape needs no group.
-fn wardrobe(now: &'static Shape) -> Vec<Item> {
-    let mut out = vec![Item::Do(Pick::Surprise, "A surprise mix".into()), Item::Line];
-    for pack in PACKS {
-        let mut group: Vec<Item> = shapes::all()
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.pack == pack)
-            .map(|(n, s)| Item::Check(Pick::Shape(n), s.name.into(), s.name == now.name))
-            .collect();
-        match group.len() {
-            0 => {}
-            1 => out.append(&mut group),
-            _ => out.push(Item::More(pack.name().into(), group)),
-        }
-    }
-    out
-}
-
 fn short(s: &str) -> String {
     let s = s.replace(['\n', '\t'], " ");
     if s.chars().count() <= 44 {
@@ -284,7 +268,6 @@ mod tests {
             knows: [false; TRICKS.len()],
             login: Login::Off,
             away: false,
-            shape: shapes::blot(),
             who: "Blot",
             named: false,
             occasion: None,
@@ -296,7 +279,7 @@ mod tests {
     #[test]
     fn every_choice_survives_being_a_number() {
         use Pick::*;
-        for p in [Clip, Clips, Calm, Sound, Login, Break, Quit, Talk, Nap, Dance, Climb, Peek, Prank(0), Prank(3), Trick(0), Trick(10), Meal(0), Meal(59), Shape(0), Shape(400)] {
+        for p in [Clip, Clips, Calm, Sound, Login, Break, Quit, Talk, Nap, Dance, Climb, Peek, Shapes, Prank(0), Prank(3), Trick(0), Trick(10), Meal(0), Meal(59), Shape(0), Shape(400)] {
             assert_eq!(Pick::from_tag(p.tag()), Some(p));
         }
         assert_eq!(Pick::from_tag(0), None);
@@ -304,20 +287,10 @@ mod tests {
     }
 
     #[test]
-    fn every_shape_is_in_the_menu_once() {
-        fn count(items: &[Item], out: &mut Vec<usize>) {
-            for i in items {
-                match i {
-                    Item::More(_, inner) => count(inner, out),
-                    Item::Check(Pick::Shape(n), ..) => out.push(*n),
-                    _ => {}
-                }
-            }
-        }
-        let mut found = Vec::new();
-        count(&items(&state(&[])), &mut found);
-        found.sort();
-        assert_eq!(found, (0..shapes::all().len()).collect::<Vec<_>>());
+    fn one_entry_leads_to_everyone() {
+        let all = items(&state(&[]));
+        assert!(all.contains(&Item::Do(Pick::Shapes, "Turn into something else".into())));
+        assert!(!all.iter().any(|i| matches!(i, Item::More(s, _) if s == "Turn into")));
     }
 
     #[test]
