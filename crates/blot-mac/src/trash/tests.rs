@@ -66,8 +66,16 @@ impl Drop for Desk {
 }
 
 fn run(what: &str, with: &[&str]) {
-    let r = Command::new(what).args(with).output().unwrap();
-    assert!(r.status.success(), "{what} {}", String::from_utf8_lossy(&r.stderr));
+    let mut r = Command::new(what).args(with).output().unwrap();
+    // A disk image can be busy for a moment.
+    for _ in 0..if what == "hdiutil" { 8 } else { 0 } {
+        if r.status.success() {
+            break;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+        r = Command::new(what).args(with).output().unwrap();
+    }
+    assert!(r.status.success(), "{what} {with:?} {}", String::from_utf8_lossy(&r.stderr));
 }
 
 #[test]
