@@ -1,3 +1,4 @@
+pub mod beat;
 pub mod blot;
 pub mod body;
 pub mod clip;
@@ -8,14 +9,18 @@ pub mod math;
 pub mod mind;
 pub mod paint;
 pub mod pose;
+pub mod pot;
 pub mod sail;
 pub mod shape;
 pub mod shapes;
 pub mod sound;
+pub mod vigil;
 pub mod world;
 
+pub use beat::{Ear, Music};
 pub use blot::{Act, Blot, Event, On, Prank, Shot, Sound};
 pub use math::{v, Rect, V2};
 pub use mind::{Food, Mind, Trick, FOODS, TRICKS};
 pub use shape::{Gait, Pack, Shape, PACKS};
+pub use vigil::Vigil;
 pub use world::{Screen, Senses, Win, WinId};

@@ -392,6 +392,11 @@ pub fn bounds(s: &Shot) -> Rect {
         sail_bounds(s, &limbs).into_iter().for_each(&mut add);
         s.shape.ruff.iter().for_each(|x| add(ruff_bounds(s, x)));
     }
+    if let Some(pot) = &s.pot {
+        let b = pot.bounds(s);
+        r.include(v(b.x0, b.y0), 0.0);
+        r.include(v(b.x1, b.y1), 0.0);
+    }
     r
 }
 
@@ -724,6 +729,9 @@ impl Painter {
             let front: Vec<&Limb> = limbs.iter().filter(|l| l.front && !l.joined).collect();
             paint_limbs(&front, line, scale, s.shape.gloss, Field { d: &self.field, w }, true, out);
             paint_sails(s, &limbs, |f| f.front && !f.is_hat(), line, scale, &|_| false, out);
+        }
+        if let Some(pot) = &s.pot {
+            crate::pot::paint(pot, s, scale, out);
         }
     }
 

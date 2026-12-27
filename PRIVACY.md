@@ -10,6 +10,7 @@ Blot needs to know a little about your screen to live on it.
 * Where the mouse is and whether a button is held down.
 * That you are typing. It works this out from the time of the last input and cannot tell which key it was.
 * Whether some program is using the microphone, so it can keep quiet. It asks the system and never listens.
+* How loud the sound of your computer is, but only while Blot is in the mood to dance. It reads the same meter that moves the volume bars, looks for a beat in it, and never hears or records the sound itself.
 * Whether something fills the whole screen, whether your computer is saving power, and what time it is.
 
 It never takes a picture of your screen.
@@ -18,7 +19,7 @@ It never takes a picture of your screen.
 
 Blot keeps three small text files. On Windows they are in `%LOCALAPPDATA%\Blot`, and on a Mac they are in `Library/Application Support/Blot` inside your home folder.
 
-* `blot.txt` holds its mood, its tricks, what it likes to eat, the hours of the day you are usually around, where it sleeps, and the names of up to twelve programs it likes to sit on.
+* `blot.txt` holds its mood, its tricks, what it likes to eat, the hours of the day you are usually around, where it sleeps, when a focus time you started will end, and the names of up to twelve programs it likes to sit on.
 * `meals.txt` lists up to sixty of the last meals, with the name of each file, the folder it came from, its size, when it was eaten and where it is in the bin. This is how Blot can give a file back.
 * `settings.txt` holds the shape you chose and whether calm mode and sound are on.
 

@@ -1,4 +1,5 @@
 use crate::math::*;
+use crate::vigil::Vigil;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,6 +144,8 @@ pub struct Mind {
     pub pets: u32,
     pub bed: Option<Bed>,
     pub last_seen: f64,
+    /// Keeping someone company while they concentrate.
+    pub vigil: Option<Vigil>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +173,7 @@ impl Mind {
             pets: 0,
             bed: None,
             last_seen: unix,
+            vigil: None,
         }
     }
 
@@ -356,6 +360,9 @@ impl Mind {
         if let Some(b) = &self.bed {
             let _ = writeln!(s, "bed {:.4} {:.1} {}", b.along, b.x, b.app);
         }
+        if let Some(f) = &self.vigil {
+            let _ = writeln!(s, "focus {}", f.save());
+        }
         s
     }
 
@@ -406,6 +413,7 @@ impl Mind {
                         m.places.push((rest[1..].join(" "), k.max(0.0)));
                     }
                 }
+                "focus" => m.vigil = Vigil::load(rest),
                 "bed" => {
                     if let (Some(along), Some(x)) = (num(first), rest.get(1).and_then(|x| num(x))) {
                         m.bed = Some(Bed { app: rest[2..].join(" "), along: clamp01(along), x });

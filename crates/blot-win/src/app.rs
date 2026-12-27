@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::awake::{self, Awake};
 use crate::chooser;
+use crate::ears::Ears;
 use crate::eyes::{self, Eyes};
 use crate::login::Login;
 use crate::menu::{self, Item, Tray};
@@ -45,6 +46,9 @@ const LOGIN: u32 = 5;
 const BREAK: u32 = 6;
 const QUIT: u32 = 7;
 pub(crate) const SHAPES: u32 = 8;
+const FOCUS: u32 = 9;
+const FOCUS_LONG: u32 = 10;
+const UNFOCUS: u32 = 11;
 const MEAL: u32 = 100;
 
 #[derive(Debug)]
@@ -58,6 +62,8 @@ pub enum Msg {
     Call,
     Clip,
     Saved,
+    /// The notice was clicked.
+    Notice,
     Pick(u32),
     Wear(&'static Shape),
     ScreenOff(bool),
@@ -97,6 +103,7 @@ pub struct App {
     pub(crate) blot: Blot,
     pub(crate) senses: Senses,
     pub(crate) eyes: Eyes,
+    ears: Ears,
     pub(crate) store: Store,
     #[cfg_attr(not(feature = "puppet"), allow(dead_code))]
     pub(crate) mouth: IDropTarget,
@@ -121,9 +128,11 @@ pub struct App {
     /// Waiting to be dropped a second time.
     asked: Option<(Vec<PathBuf>, Instant)>,
     note: Option<String>,
+    /// A clip was just saved, and clicking the notice shows it.
+    clip_told: bool,
     recorder: Recorder,
     behind: Option<u64>,
-    last: Instant,
+    pub(crate) last: Instant,
     pub(crate) frames: u64,
     saved: Instant,
     want_save: bool,
@@ -181,7 +190,7 @@ unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> L
         menu::TRAY => match b.0 as u32 & 0xffff {
             WM_CONTEXTMENU => post(Msg::Menu),
             NIN_SELECT => post(Msg::Call),
-            NIN_BALLOONUSERCLICK => post(Msg::Pick(CLIPS)),
+            NIN_BALLOONUSERCLICK => post(Msg::Notice),
             _ => {}
         },
         HELLO => post(Msg::Call),
@@ -395,6 +404,7 @@ impl App {
             blot,
             senses,
             eyes,
+            ears: Ears::default(),
             meals: store.meals(),
             store,
             mouth,
@@ -417,6 +427,7 @@ impl App {
             plate: VecDeque::new(),
             asked: None,
             note: None,
+            clip_told: false,
             recorder: Recorder::default(),
             behind: None,
             last: now,
@@ -469,6 +480,8 @@ impl App {
             self.quit = true;
         }
         if self.awake.nobody_there() || self.away_until.is_some() {
+            eyes::clocks(&mut self.senses);
+            self.ring();
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -479,9 +492,16 @@ impl App {
         lap(Some(0));
         #[cfg(feature = "puppet")]
         crate::puppet::senses(self);
+        self.ring();
         if self.eyes.busy {
             return self.vanish(700);
         }
+
+        let wanted = self.blot.listening() && !self.senses.mic && !self.eyes.saving_power;
+        self.ears.listen(wanted);
+        self.senses.music = self.ears.music();
+        #[cfg(feature = "puppet")]
+        crate::puppet::music(self);
 
         let mut left = self.last.elapsed().as_secs_f32().min(0.4);
         self.last = Instant::now();
@@ -516,8 +536,17 @@ impl App {
     fn vanish(&mut self, ms: u64) -> Duration {
         self.sprite.hide();
         self.prints.hide();
+        self.ears.listen(false);
         self.last = Instant::now();
         Duration::from_millis(ms)
+    }
+
+    /// Says once that the time to focus is over, also when it cannot be seen.
+    fn ring(&mut self) {
+        if self.blot.rings(&self.senses) {
+            self.clip_told = false;
+            self.tray.tell("Time is up. That went well, so stretch a little.");
+        }
     }
 
     /// Keeps it in front of everything, or tucked just behind one window.
@@ -622,7 +651,12 @@ impl App {
                 self.blot.perform(Trick::Wave);
             }
             Msg::Clip => self.save_clip(),
-            Msg::Saved => self.tray.tell("The clip is saved. Click here to see it."),
+            Msg::Saved => {
+                self.clip_told = true;
+                self.tray.tell("The clip is saved. Click here to see it.");
+            }
+            Msg::Notice if self.clip_told => self.pick(CLIPS),
+            Msg::Notice => {}
             Msg::Pick(id) => self.pick(id),
             Msg::Wear(shape) => self.wear(shape),
             Msg::ScreenOff(b) => self.awake.screen_off = b,
@@ -775,6 +809,7 @@ impl App {
         items.extend([
             Item::Line,
             Item::Do(SHAPES, "Turn into something else".into()),
+            self.company(),
             Item::Line,
             Item::Do(CLIP, clip),
             Item::Do(CLIPS, "Show saved clips".into()),
@@ -789,8 +824,23 @@ impl App {
         items
     }
 
+    fn company(&self) -> Item {
+        match self.blot.focus_left(self.senses.unix) {
+            Some(left) => Item::Do(UNFOCUS, format!("Stop focusing\t{}", still(left))),
+            None => Item::More(
+                "Focus together".into(),
+                vec![Item::Do(FOCUS, "25 minutes".into()), Item::Do(FOCUS_LONG, "50 minutes".into())],
+            ),
+        }
+    }
+
     fn pick(&mut self, id: u32) {
         match id {
+            FOCUS | FOCUS_LONG => {
+                self.away_until = None;
+                self.blot.focus(if id == FOCUS { 1500.0 } else { 3000.0 }, &self.senses);
+            }
+            UNFOCUS => self.blot.stop_focus(),
             SHAPES => {
                 let p = self.blot.position() * self.eyes.scale;
                 chooser::open(POINT { x: p.x as i32, y: p.y as i32 }, self.settings.shape);
@@ -876,6 +926,13 @@ fn short(s: &str) -> String {
     let head: String = s.chars().take(30).collect();
     let tail: Vec<char> = s.chars().rev().take(11).collect();
     format!("{head}...{}", tail.iter().rev().collect::<String>())
+}
+
+fn still(left: f32) -> String {
+    match (left / 60.0).ceil() as u32 {
+        0 | 1 => "1 minute left".into(),
+        n => format!("{n} minutes left"),
+    }
 }
 
 fn ago(secs: u64) -> String {
