@@ -115,6 +115,15 @@ impl Sprite {
     const KEEP: SET_WINDOW_POS_FLAGS =
         SET_WINDOW_POS_FLAGS(SWP_NOMOVE.0 | SWP_NOSIZE.0 | SWP_NOACTIVATE.0 | SWP_NOOWNERZORDER.0 | SWP_NOSENDCHANGING.0);
 
+    /// Lets the mouse go to whatever is underneath, or stops it here again.
+    pub fn let_through(&self, on: bool) {
+        unsafe {
+            let style = GetWindowLongW(self.hwnd, GWL_EXSTYLE);
+            let bit = WS_EX_TRANSPARENT.0 as i32;
+            SetWindowLongW(self.hwnd, GWL_EXSTYLE, if on { style | bit } else { style & !bit });
+        }
+    }
+
     pub fn to_front(&self) {
         unsafe {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, Self::KEEP);

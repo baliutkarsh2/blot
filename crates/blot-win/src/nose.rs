@@ -10,9 +10,10 @@ use blot_core::Food;
 /// How far away it notices something being carried.
 pub const HALO: f32 = 74.0;
 /// How far around its middle it keeps catching files, since a tail is thin.
-pub const CLOSE: f32 = 40.0;
+pub const CLOSE: f32 = 58.0;
 /// How far from its outline a file may be let go and still be meant for it.
-pub const REACH: f32 = 8.0;
+/// The picture of the file covers him, so nobody can see exactly where he is.
+pub const REACH: f32 = 22.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Load {
@@ -65,6 +66,11 @@ impl Nose {
             _ if before && !self.inside => Smell::Gone,
             _ => Smell::Same,
         }
+    }
+
+    /// Carrying something that is no file.
+    pub fn puzzled(&self) -> bool {
+        self.load == Load::Other && self.inside
     }
 
     pub fn button_is_up(&mut self) {

@@ -6,7 +6,7 @@
 
 A small creature that lives on your screen, on top of whatever you are doing. It walks along the edges of your windows, falls when you close one, and naps on your terminal.
 
-Drag a file onto it and it eats the file. That only moves the file to the Recycle Bin, where it stays until you empty the bin. Click its belly within ten seconds and it hands the file straight back. Anything that would not fit in the bin, or could not come back from it, Blot refuses to eat.
+Drag a file onto it and it eats the file. That only moves the file to the Recycle Bin, where it stays until you empty the bin. Click its belly within twenty seconds and it hands the file straight back. Anything that would not fit in the bin, or could not come back from it, Blot refuses to eat.
 
 Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and dozens of others. You can also mix your own, with the body of one, the head of another and the coat of a third. It stays the same pet with the same memories whichever shape it wears.
 

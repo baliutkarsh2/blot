@@ -12,6 +12,10 @@ use crate::belly::Meals;
 pub struct Settings {
     pub calm: bool,
     pub sound: bool,
+    /// Whether he chats, apart from what he says about files.
+    pub talk: bool,
+    /// Whether he has said hello.
+    pub met: bool,
     pub shape: &'static Shape,
 }
 
@@ -20,14 +24,17 @@ impl Settings {
         let find = |key: &str| text.lines().filter_map(|l| l.split_once(' ')).find(|(k, _)| *k == key).map(|(_, v)| v.trim());
         Settings {
             calm: find("calm") == Some("on"),
-            sound: find("sound") == Some("on"),
+            sound: find("sound") != Some("off"),
+            talk: find("talk") != Some("off"),
+            met: find("met") == Some("on"),
             shape: find("shape").and_then(shapes::named).unwrap_or(shapes::blot()),
         }
     }
 
     pub fn write(&self) -> String {
         let on = |b| if b { "on" } else { "off" };
-        format!("calm {}\nsound {}\nshape {}\n", on(self.calm), on(self.sound), self.shape.name)
+        let (calm, sound, talk, met) = (on(self.calm), on(self.sound), on(self.talk), on(self.met));
+        format!("calm {calm}\nsound {sound}\ntalk {talk}\nmet {met}\nshape {}\n", self.shape.name)
     }
 }
 
@@ -133,7 +140,7 @@ mod tests {
     #[test]
     fn settings_come_back_for_every_shape() {
         for shape in shapes::all() {
-            let s = Settings { calm: true, sound: false, shape };
+            let s = Settings { calm: true, sound: false, talk: false, met: true, shape };
             assert_eq!(Settings::read(&s.write()), s);
         }
     }

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use blot_core::blot::UNDO_SECONDS;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
-use blot_core::{v, Act, Blot, Event, Food, Senses, Shape, Trick, V2};
+use blot_core::{talk, v, Act, Blot, Event, Food, On, Rect, Senses, Shape, Sound, Talk, Trick, TRICKS, V2};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -26,6 +26,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use crate::awake::{self, Awake};
 use crate::belly::{about_eating, about_returning, brief, Meals, Reply, Stomach};
 use crate::book;
+use crate::bubble::Bubble;
 use crate::chooser;
 use crate::ears::Ears;
 use crate::eyes::{self, Eyes};
@@ -52,6 +53,12 @@ pub(crate) const SHAPES: u32 = 8;
 const DIARY: u32 = 9;
 const NAME: u32 = 10;
 pub(crate) const BALL: u32 = 40;
+const TALK: u32 = 14;
+const NAP: u32 = 15;
+const DANCE: u32 = 16;
+const CLIMB: u32 = 17;
+const PEEK: u32 = 18;
+const TRICK: u32 = 50;
 const FOCUS: u32 = 11;
 const FOCUS_LONG: u32 = 12;
 const UNFOCUS: u32 = 13;
@@ -69,6 +76,8 @@ pub enum Msg {
     FoodGone,
     Dropped(i32, i32, Vec<PathBuf>),
     Press(i32, i32),
+    /// The bubble was clicked.
+    Read,
     Release,
     GrabBall(i32, i32),
     DropBall,
@@ -132,6 +141,10 @@ pub struct App {
     /// Made when the ball is taken out for the first time.
     toy: Option<Toy>,
     printed: Instant,
+    talk: Talk,
+    bubble: Option<Bubble>,
+    /// He has already said that he does not eat what is being dragged.
+    puzzled: bool,
     tray: Tray,
     tried: Instant,
     awake: Awake,
@@ -139,6 +152,8 @@ pub struct App {
     login: Login,
     voice: Voice,
     settings: Settings,
+    /// They knew each other before he could talk.
+    old_friend: bool,
     meals: Meals,
     stomach: Stomach,
     /// The meals in the menu that was opened last.
@@ -423,12 +438,17 @@ impl App {
         let mut senses = Senses::default();
         eyes.look(&mut senses, None, false);
         let settings = store.settings();
+        let old_friend = store.mind().is_some();
         let mut blot = match store.mind() {
             Some(m) => Blot::wake(m, &senses),
             None => Blot::hatch((senses.unix * 1000.0) as u64, &senses),
         };
         blot.calm = settings.calm;
         blot.wear(settings.shape);
+        let mut talk = Talk::default();
+        talk.chatty = settings.talk;
+        let bubble = Bubble::new().ok();
+        eyes.own.extend(bubble.iter().map(|b| b.window()));
         let meals = store.meals();
         store.read_diary(&mut blot.mind.diary);
         let mut tray = Tray::new(control);
@@ -455,6 +475,9 @@ impl App {
             prints,
             toy: None,
             printed: now,
+            talk,
+            bubble,
+            puzzled: false,
             tray,
             tried: now,
             awake: Awake::new(control),
@@ -462,6 +485,7 @@ impl App {
             login,
             voice: Voice::default(),
             settings,
+            old_friend,
             bowl: None,
             plate: VecDeque::new(),
             asked: None,
@@ -551,9 +575,11 @@ impl App {
             let dt = left.min(0.034);
             self.blot.tick(dt, &self.senses);
             self.recorder.watch(&self.blot, dt);
+            self.talk.tick(dt, &self.blot, &self.senses);
             left -= dt;
         }
         lap(Some(1));
+        self.meet();
         self.sniff();
         self.serve();
         for e in self.blot.events() {
@@ -575,6 +601,7 @@ impl App {
     fn vanish(&mut self, ms: u64) -> Duration {
         self.sprite.hide();
         self.prints.hide();
+        self.bubble.iter_mut().for_each(|b| b.hide());
         self.blot.drop_ball(&self.senses);
         if let Some(t) = &mut self.toy {
             t.hide();
@@ -589,6 +616,7 @@ impl App {
         if self.blot.rings(&self.senses) {
             self.told = None;
             self.tray.tell("Time’s up. Nice. Go stretch for a bit.");
+            self.talk.tell(talk::TIME_IS_UP);
         }
     }
 
@@ -606,6 +634,7 @@ impl App {
                 None => self.sprite.to_front(),
             }
             toy.inspect(|t| t.raise_ball());
+            self.bubble.iter().for_each(|b| b.raise());
         }
     }
 
@@ -614,6 +643,7 @@ impl App {
         let shot = self.blot.shot();
         self.painter.draw(&shot, k, &mut self.canvas);
         lap(Some(3));
+        let him = self.outline();
         if let Some(r) = self.net() {
             self.halo(k, r * k);
         }
@@ -623,6 +653,7 @@ impl App {
             t.draw(&self.blot, &self.senses, k);
             lap(Some(5));
         }
+        self.speak(him, k);
         #[cfg(feature = "puppet")]
         crate::puppet::report(self);
 
@@ -658,8 +689,50 @@ impl App {
         self.nose.net().filter(|_| carrying)
     }
 
+    /// Where the solid part of him is, in pixels.
+    fn outline(&self) -> Option<Rect> {
+        self.talk.shown()?;
+        let c = &self.canvas;
+        let mut r: Option<Rect> = None;
+        for (i, _) in c.px.iter().enumerate().filter(|(_, p)| **p >> 24 > 150) {
+            let (x, y) = ((c.x + (i % c.w) as i32) as f32, (c.y + (i / c.w) as i32) as f32);
+            r = Some(r.map_or(Rect::new(x, y, x + 1.0, y + 1.0), |r| Rect::new(r.x0.min(x), r.y0, r.x1.max(x + 1.0), y + 1.0)));
+        }
+        r
+    }
+
+    fn speak(&mut self, him: Option<Rect>, k: f32) {
+        let Some(b) = &mut self.bubble else { return };
+        let Some(him) = him else { return b.hide() };
+        let c = him.center() * (1.0 / k);
+        let near = |s: &&blot_core::Screen| v(c.x.clamp(s.full.x0, s.full.x1), c.y.clamp(s.full.y0, s.full.y1)).dist(c);
+        let Some(s) = self.senses.screens.iter().min_by(|a, b| near(a).total_cmp(&near(b))) else { return b.hide() };
+        let room = Rect::new(s.full.x0 * k, s.full.y0 * k, s.full.x1 * k, s.full.y1 * k);
+        b.draw(self.talk.shown(), him, room, k, self.senses.button);
+    }
+
+    /// Says hello once, when he has settled and someone is there to see it.
+    fn meet(&mut self) {
+        let settled = self.blot.act.is_calm() && self.blot.on != On::Air;
+        if self.settings.met || !settled || self.senses.idle > 30.0 {
+            return;
+        }
+        if self.old_friend {
+            self.talk.news();
+        } else {
+            self.talk.hello();
+        }
+        self.settings.met = true;
+        self.store.save_settings(self.settings);
+    }
+
     fn sniff(&mut self) {
         let at = self.senses.cursor;
+        self.puzzled &= self.senses.button;
+        if self.nose.puzzled() && !self.puzzled && self.blot.touches(at) {
+            self.puzzled = true;
+            self.talk.tell(talk::NOT_A_FILE);
+        }
         match self.nose.follow(self.senses.button, at.dist(self.blot.position())) {
             Smell::Near(food) => self.blot.food_near(Some((at, food))),
             Smell::Gone => self.blot.food_near(None),
@@ -718,9 +791,11 @@ impl App {
             Msg::Dropped(x, y, paths) => self.taste(self.world(x, y), paths),
             Msg::Press(x, y) => {
                 let p = self.world(x, y);
-                self.blot.button_down(p);
+                self.blot.press_on(p);
             }
             Msg::Release => self.blot.button_up(),
+            Msg::Read if self.blot.can_undo() => self.blot.tapped(),
+            Msg::Read => self.talk.skip(),
             Msg::GrabBall(x, y) => {
                 let p = self.world(x, y);
                 self.blot.grab_ball(p);
@@ -791,6 +866,7 @@ impl App {
         self.tray.keep();
         self.sprite.look_again();
         self.prints.look_again();
+        self.bubble.iter_mut().for_each(|b| b.look_again());
         if let Some(t) = &mut self.toy {
             t.look_again();
         }
@@ -836,10 +912,6 @@ impl App {
 
     fn taste(&mut self, at: V2, paths: Vec<PathBuf>) {
         self.nose.dropped();
-        if !self.within_reach(at) {
-            self.blot.food_near(None);
-            return;
-        }
         let sure = self.asked.take().is_some_and(|(p, t)| p == paths && t.elapsed() < Duration::from_secs(30));
         let food = paths.first().map_or(Food::Other, |p| Food::from_name(&p.to_string_lossy()));
         let when = self.meals.moment((self.senses.unix * 1000.0) as u64);
@@ -873,12 +945,14 @@ impl App {
             Reply::Refused { when, why } => {
                 self.empty_bowl(when);
                 self.note = Some(format!("He left that alone, {why}"));
+                self.talk.tell(format!("nope, {why}"));
                 self.drop_undo();
                 self.blot.refuse();
             }
             Reply::Ask { when, paths } => {
                 self.empty_bowl(when);
                 self.note = Some("Drop it once more if you are sure".into());
+                self.talk.tell(talk::TWICE);
                 self.asked = Some((paths, Instant::now()));
                 self.drop_undo();
                 self.blot.hesitate();
@@ -903,6 +977,9 @@ impl App {
             }
             Reply::Returned { when, food, back, stuck } => {
                 self.note = None;
+                if !back.is_empty() {
+                    self.talk.tell(talk::BACK);
+                }
                 if self.undoable == Some(when) {
                     self.undoable = None;
                     self.blot.allow_undo(0.0);
@@ -973,10 +1050,12 @@ impl App {
                 Item::Do(MEAL + i as u32, format!("{}\t{}", brief(&m.name(), 44), ago(now.saturating_sub(m.when) / 1000)))
             })
             .collect();
-        if meals.is_empty() {
-            items.push(Item::Note("Nothing eaten yet".into()));
-        } else {
-            items.push(Item::More("Give back".into(), fold(meals)));
+        match ready.last() {
+            None => items.push(Item::Note("Nothing eaten yet".into())),
+            Some(m) => items.push(Item::Do(MEAL + ready.len() as u32 - 1, format!("Give back {}", brief(&m.name(), 34)))),
+        }
+        if meals.len() > 1 {
+            items.push(Item::More("Give back something else".into(), fold(meals.into_iter().skip(1).collect())));
         }
         let mut clip = String::from("Save the last 15 seconds");
         if self.awake.has_key {
@@ -984,6 +1063,7 @@ impl App {
         }
         items.extend([
             Item::Line,
+            self.tricks(),
             Item::Do(SHAPES, "Turn into something else".into()),
             Item::Do(DIARY, format!("Read {}'s diary", diary.who())),
             Item::Do(NAME, if diary.name.is_empty() { "Give him a name" } else { "Change his name" }.into()),
@@ -994,13 +1074,26 @@ impl App {
             Item::Do(CLIPS, "Show saved clips".into()),
             Item::Line,
             Item::Check(CALM, "Calm mode".into(), self.settings.calm),
-            Item::Check(SOUND, "Sound".into(), self.settings.sound),
+            Item::Check(TALK, "Chatting".into(), self.settings.talk),
+            Item::Check(SOUND, if self.senses.mic { "Sound (off while your mic is on)" } else { "Sound" }.into(), self.settings.sound),
             Item::Check(LOGIN, "Start with Windows".into(), self.login.is_on()),
             Item::Line,
             Item::Do(BREAK, if self.away_until.is_some() { "Come back" } else { "Go away for an hour" }.into()),
             Item::Do(QUIT, "Quit".into()),
         ]);
         items
+    }
+
+    fn tricks(&self) -> Item {
+        let mut all: Vec<Item> = (0..).zip(TRICKS).map(|(i, t)| Item::Do(TRICK + i, format!("{t:?}"))).collect();
+        all.extend([Item::Line, Item::Do(DANCE, "Dance".into()), Item::Do(NAP, "Take a nap".into())]);
+        if self.blot.on == On::Floor {
+            all.push(Item::Do(CLIMB, "Climb something".into()));
+        }
+        if matches!(self.blot.on, On::Edge(_)) {
+            all.push(Item::Do(PEEK, "Hide behind the window".into()));
+        }
+        Item::More("Tricks".into(), all)
     }
 
     fn company(&self) -> Item {
@@ -1029,6 +1122,24 @@ impl App {
                 book::open(POINT { x: p.x as i32, y: p.y as i32 }, &self.blot.mind.diary, clips_folder(), id == NAME);
             }
             BALL => self.fetch_ball(),
+            NAP | DANCE | CLIMB | PEEK => {
+                self.away_until = None;
+                match id {
+                    NAP => self.blot.nap(),
+                    DANCE => self.blot.boogie(),
+                    CLIMB => self.blot.climb(&self.senses),
+                    _ => _ = self.blot.try_peek(),
+                }
+            }
+            TRICK.. if id < TRICK + TRICKS.len() as u32 => {
+                self.away_until = None;
+                self.blot.perform(TRICKS[(id - TRICK) as usize]);
+            }
+            TALK => {
+                self.settings.talk = !self.settings.talk;
+                self.talk.chatty = self.settings.talk;
+                self.store.save_settings(self.settings);
+            }
             CLIP => self.save_clip(),
             CLIPS => {
                 let dir = clips_folder();
@@ -1043,6 +1154,10 @@ impl App {
             SOUND => {
                 self.settings.sound = !self.settings.sound;
                 self.store.save_settings(self.settings);
+                if self.settings.sound {
+                    self.talk.tell(if self.senses.mic { talk::MIC } else { talk::LOUD });
+                    self.voice.say(Sound::Aha, self.blot.shape().pitch);
+                }
             }
             LOGIN => self.login.set(!self.login.is_on()),
             BREAK => {
@@ -1107,9 +1222,10 @@ pub(crate) fn with_app<T>(f: impl FnOnce(&App) -> T) -> Option<T> {
     APP.with(|a| a.try_borrow().ok()?.as_ref().map(f))
 }
 
-/// Whether letting go here would feed Blot.
-pub fn within_reach(x: i32, y: i32) -> bool {
-    APP.with(|a| a.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.within_reach(a.world(x, y)))))
+/// Whether letting go here would feed Blot. Nothing is said while he is in the
+/// middle of something else.
+pub fn within_reach(x: i32, y: i32) -> Option<bool> {
+    APP.with(|a| a.try_borrow().ok()?.as_ref().map(|a| a.within_reach(a.world(x, y))))
 }
 
 fn open_folder(p: &Path) {

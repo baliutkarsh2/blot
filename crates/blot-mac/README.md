@@ -38,7 +38,7 @@ bash crates/blot-mac/bundle.sh release
 Make a folder on the desktop with a few copies in it and use only those at first.
 
 1. Drag a file onto Blot. It should open its mouth, eat the file, and the file should be in the Trash.
-2. Click its belly within ten seconds. The file should be back where it was. This is the test that matters most, because macOS guards the Trash. It worked on GitHub's Macs, but their settings are looser than those of a normal Mac.
+2. Click its belly within twenty seconds. The file should be back where it was. This is the test that matters most, because macOS guards the Trash. It worked on GitHub's Macs, but their settings are looser than those of a normal Mac.
 3. If it refuses, the file is still safe in the Trash. The menu will say so. Write down what the menu said.
 4. Eat a file from Downloads, one from Documents and one from iCloud Drive. macOS may ask for permission the first time. Then try one that iCloud Drive shows with a little cloud. Blot should refuse it, because it is not on the Mac.
 5. Drop a folder. It should ask, and eat it only the second time.

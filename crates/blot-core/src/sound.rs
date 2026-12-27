@@ -21,6 +21,32 @@ impl Tone {
     }
 }
 
+/// How loud a sound comes out of a small speaker, which plays little below 250 Hz.
+pub fn heard(x: &[f32]) -> f32 {
+    let k = 1.0 / (1.0 + TAU * 250.0 / RATE);
+    let mut y = x.to_vec();
+    for _ in 0..2 {
+        let (mut last, mut out) = (0.0, 0.0);
+        for v in &mut y {
+            out = k * (out + *v - last);
+            last = std::mem::replace(v, out);
+        }
+    }
+    let part = (0.05 * RATE) as usize;
+    let power = |w: &[f32]| (w.iter().map(|v| v * v).sum::<f32>() / part as f32).sqrt();
+    y.windows(part).step_by(part / 10).map(power).fold(0.0, f32::max)
+}
+
+/// Everything he does is about equally loud, apart from the small noises.
+fn loudness(s: Sound) -> f32 {
+    match s {
+        Sound::Tap => 0.09,
+        Sound::Purr => 0.07,
+        Sound::Pop | Sound::Slurp | Sound::Crunch => 0.13,
+        _ => 0.16,
+    }
+}
+
 /// A short soft sound, made from nothing, as 16 bit mono samples.
 pub fn samples(s: Sound, seed: u64) -> Vec<i16> {
     samples_at(s, seed, 1.0)
@@ -80,9 +106,9 @@ pub fn samples_at(s: Sound, seed: u64, pitch: f32) -> Vec<i16> {
                 a.at(hz) * env(t, 0.01, long) * 0.8
             }
             Sound::Burp => {
-                let hz = bend * (96.0 - 26.0 * t + (t * 63.0).sin() * 9.0);
-                let raw = a.at(hz) + 0.6 * b.at(hz * 2.02) + white * 0.12;
-                through(620.0, 0.6, raw) * env(t, 0.03, long) * 0.5
+                let hz = bend * (128.0 - 34.0 * t + (t * 63.0).sin() * 12.0);
+                let raw = (a.at(hz) * 3.0).tanh() + 0.6 * (b.at(hz * 2.02) * 2.0).tanh() + white * 0.15;
+                through(760.0, 0.5, raw) * env(t, 0.03, long) * 0.9
             }
             Sound::Tap => {
                 let click = a.at(bend * 1150.0) * env(t, 0.001, 0.05) + b.at(bend * 2450.0) * env(t, 0.001, 0.025) * 0.5;
@@ -90,7 +116,9 @@ pub fn samples_at(s: Sound, seed: u64, pitch: f32) -> Vec<i16> {
             }
             Sound::Purr => {
                 let beat = 0.55 + 0.45 * (t * TAU * 23.0).sin();
-                a.at(bend * 92.0) * beat * smooth(0.0, 0.2, t) * (1.0 - smooth(0.8, 1.2, t)) * 0.35
+                // Small speakers play nothing this low, so most of it is overtones.
+                let hum = a.at(bend * 92.0) * 0.4 + through(480.0, 0.7, (b.at(bend * 92.0) * 6.0).tanh()) * 0.8;
+                hum * beat * smooth(0.0, 0.2, t) * (1.0 - smooth(0.8, 1.2, t)) * 0.5
             }
             Sound::Aha => {
                 let one = a.at(bend * 740.0) * env(t, 0.004, 0.26);
@@ -99,9 +127,10 @@ pub fn samples_at(s: Sound, seed: u64, pitch: f32) -> Vec<i16> {
             }
             Sound::Pop => a.at(bend * (420.0 + 900.0 * clamp01(t / 0.05))) * env(t, 0.003, long) * 0.6,
         };
-        out.push((x.clamp(-1.0, 1.0) * 9_500.0) as i16);
+        out.push(x);
     }
-    out
+    let up = loudness(s) / heard(&out).max(1e-4);
+    out.iter().map(|x| ((x * up).tanh() * 26_000.0) as i16).collect()
 }
 
 /// The same sound as a complete WAV file.

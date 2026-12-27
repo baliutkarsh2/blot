@@ -24,25 +24,32 @@ def read(name):
     try: return open(f'{DATA}/{name}', encoding='utf-8').read()
     except OSError: return ''
 
-def carry(item, secs=1.0, hold=.4, tag=None):
+def carry(item, secs=1.0, hold=.4, off=(0, 0), tag=None):
     """Drags something from Explorer onto him like a person would."""
     r = item.BoundingRectangle; x, y = r.left + 24, (r.top + r.bottom) / 2
     move(x, y); time.sleep(.3); button(True); time.sleep(.15)
     n = int(secs * 60)
     for i in range(1, n + 1):
-        bx, by, *_ = where(); k = i / n; k = k * k * (3 - 2 * k)
+        bx, by, *_ = where(); bx += off[0]; by += off[1]; k = i / n; k = k * k * (3 - 2 * k)
         move(x + (bx - x) * k, y + (by - y) * k); time.sleep(1 / 60)
     t = time.time()
     while time.time() - t < hold:
-        bx, by, *_ = where(); move(bx, by); time.sleep(.05)
+        bx, by, *_ = where(); bx += off[0]; by += off[1]; move(bx, by); time.sleep(.05)
     if tag: shot(tag + '-over')
     print('      letting go over', under(bx, by), [round(v) for v in where()], flush=True)
     button(False)
 
-def belly(tag=None):
+def belly(hold=.12, shake=0, tag=None):
     bx, by, *_ = where(); move(bx - 60, by - 60); time.sleep(.2); bx, by, *_ = where(); move(bx, by); time.sleep(.25)
-    print('      clicking on', under(bx, by), flush=True); button(True); time.sleep(.12); button(False); time.sleep(.2)
+    print('      clicking on', under(bx, by), 'for', hold, 's, moving', shake, flush=True)
+    button(True); time.sleep(hold / 2); move(bx + shake, by); time.sleep(hold / 2); button(False); time.sleep(.2)
     if tag: time.sleep(.5); shot(tag)
+
+def words():
+    h = u.FindWindowW('BlotWords', None); r = w.RECT(); u.GetWindowRect(h, ctypes.byref(r))
+    return ((r.left + r.right) / 2, (r.top + r.bottom) / 2) if h and u.IsWindowVisible(h) else None
+
+def key(k): u.keybd_event(k, 0, 0, 0); u.keybd_event(k, 0, 2, 0); time.sleep(.25)
 
 shot('00-before')
 os.makedirs(FOOD, exist_ok=True); made = {}
@@ -52,13 +59,34 @@ subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
 win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus()
 u.MoveWindow(win.NativeWindowHandle, 60, 40, 760, 420, True); time.sleep(1.5); shot('01-explorer')
 print('screen', u.GetSystemMetrics(0), u.GetSystemMetrics(1), 'he is at', where(), flush=True)
+def find(name):
+    item = win.ListItemControl(Name=name)
+    if not item.Exists(2): item = win.ListItemControl(Name=os.path.splitext(name)[0])
+    return item if item.Exists(3) else None
+
+HOLD, SHAKE, OFF = [.1, .6, 1.0, 1.8, .3, .1], [0, 3, 6, 10, 4, 0], [(0, 0), (22, 0), (-24, -6), (0, -30), (12, 18), (0, 0)]
 for i in range(6):
-    p = f'{FOOD}\\letter {i}.txt'; item = win.ListItemControl(Name=os.path.basename(p))
-    if not item.Exists(3): item = win.ListItemControl(Name=f'letter {i}')
-    if not item.Exists(3): check('found the file in Explorer', False); shot('no-item'); break
-    carry(item, secs=[1.0, .5, 1.6, .8, .35, 1.0][i], hold=[.4, .1, 1.0, .0, .0, .6][i], tag=f'1{i}')
-    time.sleep(.5); shot(f'1{i}-just-dropped'); time.sleep([2.4, 3, 6, .2, 1, 4][i])
-    check(f'letter {i} was eaten', not os.path.exists(p)); belly(f'1{i}-clicked'); time.sleep(2.6)
-    back = os.path.exists(p) and hashlib.sha256(open(p, 'rb').read()).hexdigest() == made[p]
-    check(f'letter {i} came back the same', back); shot(f'1{i}-after')
-time.sleep(1); print(read('blot.txt')); print('meals:', read('meals.txt')); print(len(fails), 'failed'); sys.exit(bool(fails))
+    p = f'{FOOD}\\letter {i}.txt'; item = find(os.path.basename(p))
+    if not item: check('found the file in Explorer', False); shot('no-item'); break
+    carry(item, secs=[.8, .5, 1.2, .8, .35, .8][i], hold=[.4, .1, .6, .0, .0, .4][i], off=OFF[i])
+    time.sleep([4, 1.5, 6, .2, 1, 4][i]); shot(f'1{i}-fed')
+    check(f'letter {i} was eaten', not os.path.exists(p))
+    if i == 5:
+        at = words(); check('he says how to get it back', at is not None)
+        if at: move(*at); time.sleep(.2); button(True); time.sleep(.1); button(False)
+    else: belly(HOLD[i], SHAKE[i])
+    time.sleep(2.6); back = os.path.exists(p) and hashlib.sha256(open(p, 'rb').read()).hexdigest() == made[p]
+    check(f'letter {i} came back the same', back)
+
+d = FOOD + r'\album'; os.makedirs(d); open(d + r'\one.txt', 'w').write('one'); time.sleep(1.5)
+for turn in (1, 2):
+    item = find('album')
+    if not item: check('found the folder', False); break
+    carry(item, .7, .2); time.sleep(1.2); shot(f'2{turn}-folder'); check(f'folder, drop {turn}', os.path.exists(d) == (turn == 1)); time.sleep(2)
+belly(); time.sleep(3); check('the folder is back', os.path.exists(d + r'\one.txt'))
+
+bx, by, *_ = where(); move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0); time.sleep(1); shot('30-menu')
+for _ in range(20): key(0x28)
+key(0x1B); time.sleep(.5)
+move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0); time.sleep(.8); key(0x54); time.sleep(.6); shot('31-tricks'); key(0x27); time.sleep(.4); shot('32-tricks'); key(0x28); key(0x0D); time.sleep(.45); shot('33-trick'); time.sleep(2)
+print(read('blot.txt')); print(read('settings.txt')); print('meals:', read('meals.txt')); print(len(fails), 'failed', fails); sys.exit(bool(fails))

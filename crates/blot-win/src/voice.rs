@@ -1,4 +1,4 @@
-//! A few soft sounds, off unless asked for.
+//! His sounds.
 
 use std::collections::HashMap;
 
@@ -23,9 +23,11 @@ impl Voice {
         }
         self.turn = (self.turn + 1) % 4;
         let turn = self.turn;
+        // What happens now matters more than the end of the last noise, except for a tap.
+        let wait = if s == Sound::Tap { SND_NOSTOP } else { SND_FLAGS(0) };
         let wav = self.made.entry((s, turn)).or_insert_with(|| sound::wav_at(s, turn * 7919 + 1, pitch));
         unsafe {
-            let _ = PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | SND_NOSTOP);
+            let _ = PlaySoundW(PCWSTR(wav.as_ptr().cast()), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT | wait);
         }
     }
 

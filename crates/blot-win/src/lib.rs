@@ -4,6 +4,7 @@ pub mod awake;
 pub mod belly;
 pub mod bin;
 pub mod book;
+pub mod bubble;
 pub mod chooser;
 pub mod ears;
 pub mod eyes;

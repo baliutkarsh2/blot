@@ -2,6 +2,6 @@ Blot
 
 Open Blot.exe and it hatches. Keep the file somewhere you will not delete it, because Windows opens it from there each time it starts. Right click Blot to turn that off.
 
-Drag a file onto Blot and it eats the file, which only moves it to the Recycle Bin. Click its belly within ten seconds to get the file back, or right click for older ones.
+Drag a file onto Blot and it eats the file, which only moves it to the Recycle Bin. Click its belly within twenty seconds to get the file back, or right click for older ones.
 
 To remove it, right click Blot, turn off Start with Windows, choose Quit and delete Blot.exe. Its memories are in the Blot folder inside AppData\Local.

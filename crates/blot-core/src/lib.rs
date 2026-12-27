@@ -18,6 +18,7 @@ pub mod sail;
 pub mod shape;
 pub mod shapes;
 pub mod sound;
+pub mod talk;
 pub mod vigil;
 pub mod world;
 
@@ -27,5 +28,6 @@ pub use diary::{Diary, Note, Page, Scene};
 pub use math::{v, Rect, V2};
 pub use mind::{Food, Game, Mind, Trick, FOODS, TRICKS};
 pub use shape::{Gait, Pack, Shape, PACKS};
+pub use talk::Talk;
 pub use vigil::Vigil;
 pub use world::{Screen, Senses, Win, WinId};

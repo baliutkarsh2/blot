@@ -6,6 +6,8 @@ use crate::beat::Music;
 
 /// Beats in one phrase.
 const PHRASE: f32 = 8.0;
+/// What he dances to when nothing is playing.
+const HUM: Music = Music { beats: 0.0, period: 0.52, power: 0.7 };
 /// How long a body takes to get where a pose wants it, and to reach the screen.
 const SOFT: f32 = 0.105;
 const SCREEN: f32 = 0.03;
@@ -41,6 +43,8 @@ enum Part {
 
 #[derive(Clone, Debug)]
 pub(super) struct Groove {
+    /// The tune is in his own head.
+    hum: bool,
     /// The beat it dances to, following the one it hears.
     beat: f64,
     was: f64,
@@ -74,6 +78,7 @@ pub(super) struct Groove {
 impl Default for Groove {
     fn default() -> Groove {
         Groove {
+            hum: false,
             beat: 0.0,
             was: 0.0,
             period: 0.5,
@@ -163,6 +168,17 @@ impl Blot {
         }
     }
 
+    /// Dances to a tune in his own head, music or not.
+    pub fn boogie(&mut self) {
+        if !matches!(self.on, On::Floor | On::Edge(_)) || !self.steady() || self.act.is_firm() {
+            self.perform(Trick::Spin);
+            return;
+        }
+        self.begin_dance(HUM);
+        self.groove.hum = true;
+        self.groove.left = self.groove.left.clamp(3, 4);
+    }
+
     /// Dances with one move only, or with all of them again.
     pub fn rehearse(&mut self, step: Option<usize>) {
         self.groove.only = step.map(|i| i % MOVES);
@@ -175,12 +191,14 @@ impl Blot {
         g.ready = (g.ready - dt).max(0.0);
         g.worn = (g.worn - dt / 3600.0).max(0.0);
         if self.act == Act::Dance {
-            g.keep_time(dt, s.music);
-            if s.mic || self.calm {
+            let hum = g.hum;
+            g.keep_time(dt, s.music.or(hum.then(|| Music { beats: g.beat as f32, ..HUM })));
+            if (s.mic || self.calm) && !hum {
                 self.set(Act::Rest { dur: 6.0 });
             }
             return;
         }
+        g.hum = false;
         let Some(m) = s.music.filter(|_| self.groove.ready <= 0.0 && matches!(self.act, Act::Rest { .. })) else { return };
         let here = matches!(self.on, On::Floor | On::Edge(_)) && self.steady() && self.ledge.is_some_and(|l| l.len() > 80.0);
         let free = !s.mic && !self.calm && !self.focusing() && self.undo <= 0.0 && self.since_typed > 2.5 && s.idle < 300.0;

@@ -73,11 +73,7 @@ impl Toy {
             return;
         }
         self.through = on;
-        unsafe {
-            let style = GetWindowLongW(self.ball.hwnd, GWL_EXSTYLE);
-            let bit = WS_EX_TRANSPARENT.0 as i32;
-            SetWindowLongW(self.ball.hwnd, GWL_EXSTYLE, if on { style | bit } else { style & !bit });
-        }
+        self.ball.let_through(on);
     }
 
     pub fn hide(&mut self) {

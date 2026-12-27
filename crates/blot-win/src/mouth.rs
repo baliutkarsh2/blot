@@ -13,6 +13,7 @@ use windows::Win32::System::Memory::*;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
+use windows::Win32::UI::WindowsAndMessaging::GetCursorPos;
 
 use crate::app::{post, within_reach, Msg};
 
@@ -38,7 +39,10 @@ impl Mouth {
 
     /// Only over Blot itself will letting go feed it, and the label says so.
     fn answer(&self, pt: &POINTL) -> DROPEFFECT {
-        let yes = self.food.lock().unwrap().is_some() && within_reach(pt.x, pt.y);
+        // He may be too busy to answer this very moment, and then it is what it was.
+        let near = within_reach(pt.x, pt.y);
+        let before = self.carried.lock().unwrap().as_ref().is_some_and(|c| c.1);
+        let yes = self.food.lock().unwrap().is_some() && near.unwrap_or(before);
         if let Some((data, said)) = self.carried.lock().unwrap().as_mut().filter(|c| c.1 != yes) {
             if let Ok(d) = data.resolve() {
                 label(&d, yes);
@@ -54,6 +58,15 @@ impl Mouth {
     fn helper(&self) -> Option<IDropTargetHelper> {
         self.helper.as_ref()?.resolve().ok()
     }
+}
+
+/// Where the pointer is. A program that does not know about scaled screens says it wrong.
+fn here(said: &POINTL) -> POINTL {
+    let mut p = POINT::default();
+    if cfg!(feature = "puppet") || unsafe { GetCursorPos(&mut p) }.is_err() {
+        return *said;
+    }
+    POINTL { x: p.x, y: p.y }
 }
 
 fn hdrop() -> FORMATETC {
@@ -117,6 +130,7 @@ fn label(data: &IDataObject, on: bool) {
 #[allow(non_snake_case)]
 impl IDropTarget_Impl for Mouth_Impl {
     fn DragEnter(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let pt = &here(pt);
         let Some(data) = data.as_ref() else { return Ok(()) };
         let found = paths(data);
         let food = found.first().map(|p| if p.is_dir() { Food::Folder } else { Food::from_name(&p.to_string_lossy()) });
@@ -134,6 +148,7 @@ impl IDropTarget_Impl for Mouth_Impl {
     }
 
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
+        let pt = &here(pt);
         let food = *self.food.lock().unwrap();
         let e = self.answer(pt);
         unsafe { *effect = e };
@@ -164,7 +179,10 @@ impl IDropTarget_Impl for Mouth_Impl {
     fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         // Copy tells the sender to leave the original alone. Blot moves it to the
         // bin itself, where it can be found again.
-        let e = self.answer(pt);
+        let pt = &here(pt);
+        // The label said it would be eaten, and he may have moved in the meantime.
+        let said = self.carried.lock().unwrap().as_ref().is_some_and(|c| c.1);
+        let e = if said { DROPEFFECT_COPY } else { self.answer(pt) };
         unsafe { *effect = e };
         *self.carried.lock().unwrap() = None;
         let food = self.food.lock().unwrap().take();

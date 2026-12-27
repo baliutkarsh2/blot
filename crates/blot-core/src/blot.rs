@@ -27,7 +27,9 @@ const MAX_MARKS: usize = 80;
 /// How long the person must have left the keyboard and windows alone before
 /// it dares to misbehave.
 const UNDISTURBED: f32 = 25.0;
-pub const UNDO_SECONDS: f32 = 10.0;
+pub const UNDO_SECONDS: f32 = 20.0;
+/// A press this short is a click. While a file can come back any press is one.
+const CLICK: f32 = 0.7;
 /// How long a meal takes to be drawn in, and to go down once it is chewed.
 const SLURP: f32 = 0.95;
 const GULP: f32 = 0.24;
@@ -513,7 +515,15 @@ impl Blot {
     }
 
     pub fn button_down(&mut self, p: V2) {
-        if self.touches(p) && self.act != Act::Hatch {
+        if self.touches(p) {
+            self.press_on(p);
+        }
+    }
+
+    /// For when the window has already said that he was hit. He may have moved on
+    /// a little since then, and it still counts.
+    pub fn press_on(&mut self, p: V2) {
+        if self.act != Act::Hatch {
             self.press = Some((p, self.time));
         }
     }
@@ -530,12 +540,13 @@ impl Blot {
             self.plan.clear();
             self.set(Act::Fall { spin: (throw.x * 0.0042).clamp(-11.0, 11.0), blame: false });
             self.attend();
-        } else if self.time - since < 0.45 {
+        } else if self.undo > 0.0 || self.time - since < CLICK {
             self.tapped();
         }
     }
 
-    fn tapped(&mut self) {
+    /// A click on him.
+    pub fn tapped(&mut self) {
         self.attend();
         if self.undo > 0.0 {
             self.undo = 0.0;
@@ -1002,7 +1013,9 @@ impl Blot {
         }
 
         if let (Some((p, _)), true) = (self.press, self.act != Act::Held) {
-            if s.button && p.dist(self.cursor) > 5.0 {
+            // A hand is never quite still, least of all on a touchpad.
+            let slack = if self.undo > 0.0 { 16.0 } else { 7.0 };
+            if s.button && p.dist(self.cursor) > slack {
                 self.interrupt(Act::Held);
                 self.held_v = 0.0;
                 self.on = On::Air;
