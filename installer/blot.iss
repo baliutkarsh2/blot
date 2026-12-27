@@ -28,6 +28,7 @@ UninstallDisplayIcon={app}\Blot.exe
 UninstallDisplayName=Blot
 SetupIconFile=..\assets\blot.ico
 WizardStyle=modern
+WizardImageFile=side.png
 WizardSmallImageFile=..\assets\blot.png
 OutputDir=..\out\release
 OutputBaseFilename=Blot-Setup

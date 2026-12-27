@@ -361,7 +361,7 @@ impl App {
         let mouth: IDropTarget = Mouth::new(sprite.hwnd).into();
         let control = unsafe {
             RegisterDragDrop(sprite.hwnd, &mouth)?;
-            let c = CreateWindowExW(
+            CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 w!("BlotControl"),
                 &title(),
@@ -374,8 +374,7 @@ impl App {
                 None,
                 None,
                 None,
-            )?;
-            c
+            )?
         };
         let login = Login::new();
         login.settle(&store.home);
