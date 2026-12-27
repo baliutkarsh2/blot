@@ -12,6 +12,8 @@ Drag a file onto it and it eats the file. That only moves the file to the Recycl
 
 Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and dozens of others. You can also mix your own, with the body of one, the head of another and the coat of a third. It stays the same pet with the same memories whichever shape it wears.
 
+![All ninety shapes on one page, from cats and tigers to a robot, a lantern and a small comet](assets/everyone.jpg)
+
 ## Getting it
 
 Download [Blot-Setup.exe](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe) and open it. It is made for Windows 11 and does not need an administrator. If you would rather not install anything, the [latest release](https://github.com/baliutkarsh2/blot/releases/latest) also has a zip that you can unpack and run.
