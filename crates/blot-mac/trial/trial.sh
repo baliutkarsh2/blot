@@ -56,7 +56,7 @@ open /Applications/Blot.app
 for n in 1 2 3 4; do sleep 1.5; shot "02-hatch-$n"; done
 sleep 3; pgrep -lx Blot; where
 shot 03-awake
-for n in 1 2 3 4; do sleep 3; shot "03-hello-$n"; done
+for n in 1 2 3 4; do "$hands" move $((300 + n * 20)) 300; sleep 3; shot "03-hello-$n"; done
 cat "$home/settings.txt"
 sudo perl -e 'alarm 10; exec @ARGV' sfltool dumpbtm 2>/dev/null | grep -B2 -A12 -i 'blot' | head -40
 
@@ -102,36 +102,20 @@ fi
 kill $src
 
 t "Out of Finder, with a slow and shaky hand"
-open "$scrap"; sleep 3
+one="$HOME/One file"; mkdir -p "$one"; echo "letter 1" > "$one/finder 1.txt"
+open "$one"; sleep 3
 ask -e 'tell application "Finder" to set bounds of front window to {60, 60, 620, 420}' >/dev/null
-item() { # Where a file is in the front Finder window.
-    perl -e 'alarm 25; exec @ARGV' osascript - "$1" <<'END'
-on run {wanted}
-    tell application "System Events" to tell process "Finder"
-        repeat with e in (entire contents of window 1)
-            try
-                if (name of e is wanted) or (value of e is wanted) then
-                    set {x, y} to position of e
-                    set {w, h} to size of e
-                    return ((x + w div 2) as text) & " " & ((y + h div 2) as text)
-                end if
-            end try
-        end repeat
-    end tell
-end run
-END
-}
-n=0
+# A folder with one file in it always shows it in the same place.
+fx=280 fy=157 n=0
 for hold in .1 .7 1.6 bubble; do
-    n=$((n + 1)); echo "letter $n" > "$scrap/finder $n.txt"; sleep 1.5
-    read -r fx fy <<< "$(item "finder $n.txt")"; [ "${fx:-no}" -gt 0 ] 2>/dev/null || { echo "finder $n.txt is nowhere"; shot "08-no-file-$n"; continue; }
-    "$hands" move "$fx" "$fy"; sleep .2; "$hands" down "$fx" "$fy"; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
-    at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; at; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; [ $n = 1 ] && shot 08-from-finder; "$hands" up $((x + (n % 2) * 18)) "$y"
-    sleep 4.5; [ -e "$scrap/finder $n.txt" ] && { echo "FAIL finder $n.txt was not eaten"; shot "08-not-eaten-$n"; continue; }
+    n=$((n + 1)); rm -f "$one"/*; echo "letter $n" > "$one/finder $n.txt"; sleep 2
+    "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
+    at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; at; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; shot "08-from-finder-$n"; "$hands" up $((x + (n % 2) * 18)) "$y"
+    sleep 4.5; [ -e "$one/finder $n.txt" ] && { echo "FAIL finder $n.txt was not eaten"; shot "08-not-eaten-$n"; continue; }
     shot "08-fed-$n"; at
     if [ "$hold" = bubble ]; then "$hands" click "$x" $((y - 75))
     else "$hands" move "$x" $((y + 6)); "$hands" down "$x" $((y + 6)); sleep "$hold"; "$hands" drag $((x + 3 * n)) $((y + 6)) .1; "$hands" up $((x + 3 * n)) $((y + 6)); fi
-    sleep 2.5; [ "$(cat "$scrap/finder $n.txt" 2>/dev/null)" = "letter $n" ] && echo "ok, eaten and back after a press of $hold" || { echo "FAIL finder $n.txt did not come back after $hold"; shot "08-not-back-$n"; }
+    sleep 2.5; [ "$(cat "$one/finder $n.txt" 2>/dev/null)" = "letter $n" ] && echo "ok, eaten and back after a press of $hold" || { echo "FAIL finder $n.txt did not come back after $hold"; shot "08-not-back-$n"; }
 done
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 
@@ -178,7 +162,7 @@ say menu .5; grep '^menu' "$play/log.txt" | tail -14
 say "pick 100" 3; ls -R "$scrap"; last
 say "drop 0 0 $scrap/b.txt" 5; echo new > "$scrap/b.txt"; say menu; say "pick 100" 3; head "$scrap"/b*.txt; last; shot 15-came-back-renamed
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
-for n in $(seq 50 60); do say "pick $n" .5; last | sed -nE 's/.*(act [A-Z][^u]*) undo.*/trick '$n' \1/p'; [ $n = 55 ] && shot 18-wave; sleep 1.6; done
+for n in $(seq 50 60); do say "pick $n" .5; last | sed -E 's/.*act (.*) undo.*/trick '$n' \1/'; [ $n = 55 ] && shot 18-wave; sleep 1.6; done
 say "pick 17" 3; last | sed -E 's/ undo.*//'; shot 18-dance; sleep 18; say "pick 18" 1; last | sed -E 's/ undo.*//'; sleep 9; last | sed -E 's/ undo.*//'
 say "pick 21" 2.5; last | sed -E 's/ undo.*//'; say "pick 23" 4; last | sed -E 's/ undo.*//'; shot 18-sits-on-it; say "pick 50" 3
 say "pick 16" 4; last | sed -E 's/ undo.*//'; say "pick 50" 2
