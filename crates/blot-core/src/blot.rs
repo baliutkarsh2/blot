@@ -611,12 +611,15 @@ impl Blot {
     }
 
     fn start_turning(&mut self) {
+        if self.to_be.is_none() {
+            return;
+        }
         if let (Act::Peek { .. }, On::Behind(_)) = (self.act, self.on) {
             // Comes out from behind the window to be seen.
             self.t = self.t.max(6.5);
         }
         let busy = self.act.is_firm() || self.on == On::Air || self.food_at.is_some() || self.alt > 0.0;
-        if self.to_be.is_some() && !busy {
+        if !busy {
             self.interrupt(Act::Turn);
         }
     }

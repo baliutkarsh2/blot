@@ -428,3 +428,22 @@ fn clicks_reach_ears_tails_and_wings() {
         }
     });
 }
+
+#[test]
+fn a_peek_is_not_cut_short() {
+    for name in ["Blot", "Cat"] {
+        let mut p = Pet::new(shapes::named(name).unwrap());
+        // Nobody is near enough to scare it.
+        p.s.cursor = v(80.0, 100.0);
+        p.until(20.0, |b| matches!(b.on, On::Edge(_)) && b.act.is_calm());
+        assert!(p.b.try_peek());
+        p.until(1.0, |b| b.behind().is_some());
+        let mut hidden = 0.0;
+        while p.b.behind().is_some() {
+            p.step(DT);
+            hidden += DT;
+            assert!(hidden < 10.0, "{name} never came back");
+        }
+        assert!(hidden > 6.0, "{name} hid for only {hidden:.1} s");
+    }
+}
