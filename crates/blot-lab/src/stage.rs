@@ -23,8 +23,9 @@ fn senses(w: f32, h: f32, floor: f32) -> Senses {
     }
 }
 
-fn food(name: &str) -> Food {
-    Food::from_name(name)
+/// Names of more than one word are written with a `_` between them.
+fn shape(name: &str) -> &'static Shape {
+    shapes::named(&name.replace('_', " ")).unwrap_or_else(|| panic!("nobody is called {name}"))
 }
 
 /// Reads orders until there are no more. Every actor has a name and `as NAME`
@@ -44,13 +45,20 @@ pub fn run() {
                 cast.clear();
                 continue;
             }
+            "names" => {
+                let all: Vec<&str> = shapes::all().iter().map(|s| s.name).collect();
+                writeln!(out, "{}", all.join(",")).unwrap();
+                out.flush().unwrap();
+                continue;
+            }
             // A name, a shape, a seed and where he stands.
             "enter" => {
                 let mut mind = Mind::new(n(3) as u64, set.unix);
                 mind.joy = 0.9;
                 let mut b = Blot::wake(mind, &set);
-                b.wear(shapes::named(w[2]).unwrap_or_else(|| panic!("nobody is called {}", w[2])));
+                b.wear(shape(w[2]));
                 b.drop_in(v(n(4), n(5)));
+                b.marks.clear();
                 now = w[1].into();
                 cast.insert(now.clone(), Actor { b, s: set.clone(), heard: Vec::new() });
                 continue;
@@ -83,6 +91,8 @@ pub fn run() {
                     .collect();
                 a.s.focus = a.s.windows.first().map(|w| w.id);
             }
+            // A floor of his own, from one side to the other.
+            "floor" => a.s.screens = vec![Screen { full: Rect::new(n(1), n(3) - 900.0, n(2), n(3) + 40.0), work: Rect::new(n(1), n(3) - 900.0, n(2), n(3)) }],
             "cursor" => a.s.cursor = v(n(1), n(2)),
             "press" => {
                 a.s.button = true;
@@ -97,11 +107,11 @@ pub fn run() {
             "typed" => a.s.typed = true,
             "music" => a.s.music = (w.len() > 2).then(|| Music { beats: n(1), period: n(2), power: n(3) }),
             "do" => a.b.perform(TRICKS.into_iter().find(|t| format!("{t:?}").eq_ignore_ascii_case(w[1])).unwrap()),
-            "wear" => a.b.wear(shapes::named(w[1]).unwrap()),
-            "turn" => a.b.turn_into(shapes::named(&w[1..].join(" ")).unwrap()),
-            "near" => a.b.food_near(Some((v(n(2), n(3)), food(w[1])))),
+            "wear" => a.b.wear(shape(w[1])),
+            "turn" => a.b.turn_into(shape(w[1])),
+            "near" => a.b.food_near(Some((v(n(2), n(3)), Food::from_name(w[1])))),
             "gone" => a.b.food_near(None),
-            "eat" => a.b.eat(food(w[1]), n(2) as u64, v(n(3), n(4))),
+            "eat" => a.b.eat(Food::from_name(w[1]), n(2) as u64, v(n(3), n(4))),
             "tap" => a.b.tapped(),
             "walk" => a.b.walk_to(n(1)),
             "rest" => a.b.strike(Act::Rest { dur: n(1) }),
@@ -109,11 +119,13 @@ pub fn run() {
             "yawn" => a.b.strike(Act::Yawn),
             "stare" => a.b.strike(Act::Stare),
             "nap" => a.b.nap(),
-            "dance" => a.b.dance(),
+            "dance" if a.b.act != Act::Dance => a.b.dance(),
+            "dance" => {}
             "focus" => a.b.focus(n(1), &a.s.clone()),
             "climb" => a.b.climb(&a.s.clone()),
             "ball" => a.b.take_out_ball(&a.s.clone()),
             "throw" => a.b.throw_ball(v(n(1), n(2)), &a.s.clone()),
+            "clean" => a.b.marks.clear(),
             "at" => a.b.drop_in(v(n(1), n(2))),
             "tick" => {
                 let dt = n(1);
