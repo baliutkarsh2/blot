@@ -23,8 +23,15 @@ impl Tone {
 
 /// A short soft sound, made from nothing, as 16 bit mono samples.
 pub fn samples(s: Sound, seed: u64) -> Vec<i16> {
+    samples_at(s, seed, 1.0)
+}
+
+/// The same sound from a bigger or smaller throat. Higher is squeakier.
+pub fn samples_at(s: Sound, seed: u64, pitch: f32) -> Vec<i16> {
     let mut rng = Rng::new(seed);
-    let bend = rng.range(0.93, 1.07);
+    // Pitches run from an elephant to a bee, so they are squeezed a little.
+    let pitch = pitch.clamp(0.3, 2.5).powf(0.8);
+    let bend = rng.range(0.93, 1.07) * pitch;
     let long = match s {
         Sound::Plop => 0.22,
         Sound::Boing => 0.24,
@@ -45,7 +52,7 @@ pub fn samples(s: Sound, seed: u64) -> Vec<i16> {
         let t = i as f32 / RATE;
         let white = rng.f() * 2.0 - 1.0;
         let mut through = |hz: f32, q: f32, x: f32| {
-            let k = 2.0 * (PI * hz / RATE).sin();
+            let k = 2.0 * (PI * hz * pitch.sqrt() / RATE).sin();
             low += k * band;
             let high = x - low - q * band;
             band += k * high;
@@ -66,7 +73,7 @@ pub fn samples(s: Sound, seed: u64) -> Vec<i16> {
             }
             Sound::Crunch => {
                 let gate = if (t * 46.0).fract() < 0.45 { 1.0 } else { 0.15 };
-                through(1500.0 * bend, 0.7, white) * env(t, 0.002, long) * gate * 0.6
+                through(1500.0 * bend / pitch, 0.7, white) * env(t, 0.002, long) * gate * 0.6
             }
             Sound::Gulp => {
                 let hz = bend * (230.0 - 130.0 * smooth(0.0, 0.1, t) + 170.0 * smooth(0.12, 0.2, t));
@@ -99,7 +106,11 @@ pub fn samples(s: Sound, seed: u64) -> Vec<i16> {
 
 /// The same sound as a complete WAV file.
 pub fn wav(s: Sound, seed: u64) -> Vec<u8> {
-    let pcm = samples(s, seed);
+    wav_at(s, seed, 1.0)
+}
+
+pub fn wav_at(s: Sound, seed: u64, pitch: f32) -> Vec<u8> {
+    let pcm = samples_at(s, seed, pitch);
     let bytes = pcm.len() as u32 * 2;
     let mut f = Vec::with_capacity(44 + bytes as usize);
     f.extend(b"RIFF");

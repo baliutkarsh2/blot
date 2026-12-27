@@ -14,6 +14,7 @@ struct Life {
     next_window: f64,
     next_glance: f64,
     typing_until: f64,
+    typing_since: f64,
     glancing_until: f64,
     start: f64,
     /// Seconds spent in each act while the person is there.
@@ -41,6 +42,7 @@ impl Life {
             next_window: start,
             next_glance: start + 60.0,
             typing_until: start,
+            typing_since: start,
             glancing_until: start,
             start,
             spent: BTreeMap::new(),
@@ -68,6 +70,7 @@ impl Life {
             s.idle = if now < self.typing_until { 0.0 } else { s.idle + dt };
             if now > self.next_window {
                 self.next_window = now + self.rng.range(90.0, 1500.0) as f64;
+                self.typing_since = now;
                 self.typing_until = now + self.rng.range(20.0, 400.0) as f64;
                 s.idle = 0.0;
                 if s.windows.len() > 4 || (s.windows.len() > 1 && self.rng.chance(0.4)) {
@@ -99,14 +102,21 @@ impl Life {
                 s.idle = 0.0;
             }
         } else {
+            // Gone to lunch or to bed, so the typing stops too.
+            self.typing_until = self.typing_until.min(now);
             s.idle += dt;
             s.mic = false;
         }
         let (was_prank, typing, mic) = (self.b.act.is_prank(), now < self.typing_until, self.s.mic);
         self.b.tick(dt, &self.s);
         self.b.events();
-        if self.b.act.is_prank() && !was_prank && (typing || mic) {
-            self.rude.push(format!("{:?} while typing {typing} mic {mic}", self.b.act));
+        let rude = self.b.act.is_prank();
+        if rude && !was_prank && (typing || mic) {
+            let into = now - self.typing_since;
+            self.rude.push(format!("{:?} began {into:.2} s into typing {typing} mic {mic}", self.b.act));
+        }
+        if rude && (self.s.typed || mic) {
+            self.rude.push(format!("{:?} went on, typed {} mic {mic}", self.b.act, self.s.typed));
         }
         if here && now - self.start > 60.0 {
             let name = format!("{:?}", self.b.act);
@@ -144,24 +154,93 @@ impl Life {
     }
 }
 
+/// Several people live a month each, side by side.
+fn months(name: &str, seeds: &[u64], pets_per_hour: f64) -> Vec<Life> {
+    let lives: Vec<Life> = std::thread::scope(|t| {
+        let all: Vec<_> = seeds
+            .iter()
+            .map(|seed| {
+                t.spawn(move || {
+                    let mut l = Life::new(*seed, pets_per_hour);
+                    l.live(DAYS);
+                    l
+                })
+            })
+            .collect();
+        all.into_iter().map(|l| l.join().unwrap()).collect()
+    });
+    for (seed, l) in seeds.iter().zip(&lives) {
+        l.report(&format!("{name}, seed {seed}"));
+        println!("  rude {} {:?}", l.rude.len(), &l.rude[..l.rude.len().min(3)]);
+    }
+    for (seed, l) in seeds.iter().zip(&lives) {
+        assert!(l.rude.is_empty(), "seed {seed}: {:?}", &l.rude[..l.rude.len().min(5)]);
+        assert!(l.calm / l.present > 0.9, "seed {seed} is too busy");
+    }
+    lives
+}
+
+fn check_kind(seeds: &[u64]) {
+    for l in months("kind", seeds, 1.5) {
+        assert!(l.b.mind.joy > 0.5);
+        assert!(l.pranks_per_hour() < 0.6);
+    }
+}
+
+fn check_ignored(seeds: &[u64]) {
+    for l in months("ignored", seeds, 0.0) {
+        let p = l.pranks_per_hour();
+        assert!(p > 0.3 && p < 4.0, "{p} pranks an hour");
+    }
+}
+
 #[test]
 fn a_month_with_someone_kind() {
-    let mut l = Life::new(3, 1.5);
-    l.live(DAYS);
-    l.report("kind");
-    assert!(l.rude.is_empty(), "{:?}", &l.rude[..l.rude.len().min(5)]);
-    assert!(l.calm / l.present > 0.9);
-    assert!(l.b.mind.joy > 0.5);
-    assert!(l.pranks_per_hour() < 0.6);
+    check_kind(&[3, 11]);
 }
 
 #[test]
 fn a_month_of_being_ignored() {
+    check_ignored(&[4, 12]);
+}
+
+/// A queued prank must not outlive the moment the person opens something new.
+#[test]
+fn a_new_window_calls_off_a_prank() {
     let mut l = Life::new(4, 0.0);
-    l.live(DAYS);
-    l.report("ignored");
-    assert!(l.rude.is_empty(), "{:?}", &l.rude[..l.rude.len().min(5)]);
-    assert!(l.calm / l.present > 0.9);
-    let p = l.pranks_per_hour();
-    assert!(p > 0.3 && p < 4.0, "{p} pranks an hour");
+    (l.next_window, l.next_glance) = (f64::MAX, f64::MAX);
+    let win = |id, x: f32| Win { id, rect: Rect::new(x, 300.0, x + 600.0, 760.0), app: "notes".into(), terminal: false };
+    l.s.windows = vec![win(1, 200.0)];
+    l.s.focus = Some(1);
+    for _ in 0..400 {
+        l.step(0.05);
+    }
+    for wait in 0..60 {
+        let s = l.s.clone();
+        l.b.prank(Prank::Sit, &s);
+        for _ in 0..wait {
+            l.step(0.05);
+        }
+        let id = 100 + wait;
+        l.s.windows.insert(0, win(id, 700.0));
+        l.s.focus = Some(id);
+        for _ in 0..100 {
+            l.step(0.05);
+            assert!(!l.b.act.is_prank(), "{:?} after a new window, {wait} steps into a prank", l.b.act);
+        }
+        l.s.windows.remove(0);
+        l.s.focus = Some(1);
+        for _ in 0..200 {
+            l.step(0.05);
+        }
+    }
+}
+
+/// Slow. Run with `cargo test --release -p blot-core --test life -- --ignored`.
+#[test]
+#[ignore]
+fn many_months() {
+    // Neighbouring seeds can live the same life, so these are two apart.
+    check_kind(&[20, 22, 24, 26, 28, 30]);
+    check_ignored(&[30, 32, 34, 36, 38, 40, 42, 44, 46, 48, 50, 52]);
 }
