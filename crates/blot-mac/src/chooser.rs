@@ -295,6 +295,8 @@ impl Board {
         if ready.is_some() {
             return ready;
         }
+        // These are counted up from the bottom, even though the page goes down from the top.
+        let tall = self.bounds().size.height as f32;
         let made: Vec<Retained<AnyObject>> = with(|o| o.sheet.knobs())?
             .into_iter()
             .map(|(spot, r, name, chosen)| {
@@ -303,7 +305,7 @@ impl Board {
                 k.setAccessibilityLabel(Some(&NSString::from_str(&name)));
                 k.setAccessibilitySelected(chosen);
                 unsafe { k.setAccessibilityParent(Some(self)) };
-                k.setAccessibilityFrameInParentSpace(ns(r));
+                k.setAccessibilityFrameInParentSpace(ns(Rect::new(r.x0, tall - r.y1, r.x1, tall - r.y0)));
                 k.into()
             })
             .collect();

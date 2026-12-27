@@ -79,6 +79,8 @@ ok "VoiceOver finds all of them" '[[ $found -gt 0 && $(now) == *"shown $found "*
 say "chooser show Fox" 1; fox="(first button of $everyone whose description is \"Fox\")"
 seen=$(where Fox) heard=$(middle "$fox"); echo "the fox is at $seen and VoiceOver looks at $heard"
 ok "VoiceOver looks in the right place" 'near "$seen" "$heard"'
+say "chooser type fox" 1; seen=$(where Fox) heard=$(middle "$fox"); echo "alone on the page it is at $seen and VoiceOver looks at $heard"
+ok "also on a short page" 'near "$seen" "$heard"'; say "chooser type " 1
 ax "get name of actions of $fox"; ax "perform action \"AXPress\" of $fox"; sleep 1.5
 ok "VoiceOver can press a creature" '[ "$(shape)" = Fox ]'
 
@@ -99,7 +101,10 @@ ok "a link can be pasted" '[ "$(shape)" = tiger+bunny+dragon+bee ]'
 printf 'fox+owl+cat+panda' | pbcopy; event 'keystroke "v" using command down'; sleep 1.5; ok "Command V pastes too" '[ "$(shape)" = fox+owl+cat+panda ]'
 echo hello | pbcopy; click paste .7; shot 47-no-recipe; ok "it leaves him alone if there is no recipe" '[ "$(shape)" = fox+owl+cat+panda ]'
 echo "on the table $(ax "get description of buttons of $table")"
-ax "perform action \"AXPress\" of (first button of $table whose description is \"Tail after\")"; sleep 1.5
+after="(first button of $table whose description is \"Tail after\")"
+seen=$(where "more 2") heard=$(middle "$after"); echo "the arrow is at $seen and VoiceOver looks at $heard"
+ok "and in the mixer" 'near "$seen" "$heard"'
+ax "perform action \"AXPress\" of $after"; sleep 1.5
 ok "VoiceOver can change a part" '[[ $(shape) == fox+owl+*+panda && $(shape) != fox+owl+cat+panda ]]'; shape
 event 'key code 48'; event 'key code 48'; sleep .4; shot 48-tabbed; busy "The mixer" 4
 
