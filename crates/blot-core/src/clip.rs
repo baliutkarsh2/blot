@@ -1,3 +1,4 @@
+use crate::ball::Look;
 use crate::blot::{Blot, Shot};
 use crate::ink::Mark;
 use crate::math::*;
@@ -16,6 +17,7 @@ const SHELF: [f32; 3] = [205.0, 204.0, 198.0];
 struct Moment {
     shot: Shot,
     marks: Vec<Mark>,
+    ball: Option<Look>,
 }
 
 /// Remembers how Blot moved, never what was on the screen.
@@ -30,7 +32,7 @@ impl Recorder {
         self.wait -= dt;
         while self.wait <= 0.0 {
             self.wait += 1.0 / FPS;
-            self.past.push_back(Moment { shot: b.shot(), marks: b.marks.clone() });
+            self.past.push_back(Moment { shot: b.shot(), marks: b.marks.clone(), ball: b.ball_look() });
             if self.past.len() > (SECONDS * FPS) as usize {
                 self.past.pop_front();
             }
@@ -82,7 +84,13 @@ impl Recorder {
             let mut canvas = Canvas::default();
             canvas.reset((c.x * ZOOM) as i32 - SIDE as i32 / 2, (c.y * ZOOM) as i32 - SIDE as i32 / 2, SIDE, SIDE);
             painter.draw_marks(&m.marks, ZOOM, &mut canvas);
+            if let Some(b) = &m.ball {
+                b.paint_ground(ZOOM, &mut canvas);
+            }
             painter.draw_into(&m.shot, ZOOM, &mut canvas);
+            if let Some(b) = &m.ball {
+                b.paint(ZOOM, &mut canvas);
+            }
             for (i, p) in canvas.px.iter_mut().enumerate() {
                 let at = v(
                     (canvas.x + (i % SIDE) as i32) as f32 / ZOOM,

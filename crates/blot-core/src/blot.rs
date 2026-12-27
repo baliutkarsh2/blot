@@ -1,14 +1,22 @@
 use crate::body::*;
+use crate::diary::{Note, Party};
 use crate::ink::*;
 use crate::limb::limbs;
 use crate::math::*;
 use crate::mind::*;
 use crate::pose::*;
+use crate::pot::Pot;
 use crate::sail::touches_sail;
 use crate::shape::{Gait, Shape};
 use crate::shapes;
 use crate::world::*;
 use std::collections::VecDeque;
+
+mod play;
+pub use play::Play;
+pub mod dance;
+mod focus;
+mod keys;
 
 const GRAVITY: f32 = 1900.0;
 const MID: f32 = 24.0;
@@ -20,6 +28,9 @@ const MAX_MARKS: usize = 80;
 /// it dares to misbehave.
 const UNDISTURBED: f32 = 25.0;
 pub const UNDO_SECONDS: f32 = 10.0;
+/// How long a meal takes to be drawn in, and to go down once it is chewed.
+const SLURP: f32 = 0.95;
+const GULP: f32 = 0.24;
 /// When it is flattest, and when it starts to rise as the new shape.
 const TURN_FLAT: f32 = 0.62;
 const TURN_RISE: f32 = 0.7;
@@ -109,6 +120,12 @@ pub enum Act {
     Burp,
     Greet,
     Turn,
+    Play(Play),
+    Dance,
+    /// Drinking its ink while someone concentrates.
+    Focus,
+    /// The ink is finished and so is the time.
+    Cheer,
 }
 
 impl Act {
@@ -116,7 +133,15 @@ impl Act {
         matches!(self, Act::Stare | Act::Tap | Act::Cross { .. } | Act::Sit { .. } | Act::Plot)
     }
     pub fn is_calm(self) -> bool {
-        matches!(self, Act::Rest { .. } | Act::Sleep | Act::Sit { .. } | Act::Yawn | Act::Wake)
+        matches!(self, Act::Rest { .. } | Act::Sleep | Act::Sit { .. } | Act::Yawn | Act::Wake | Act::Focus)
+    }
+    /// It has finished what it was asked to do and found something else.
+    pub fn is_idle(self) -> bool {
+        matches!(self, Act::Look { .. } | Act::Lean { .. } | Act::Walk { .. } | Act::Leap { .. } | Act::Smell | Act::Turn | Act::Rest { .. })
+    }
+    /// Going somewhere on its feet.
+    fn on_foot(self) -> bool {
+        matches!(self, Act::Walk { .. } | Act::Cross { .. }) || matches!(self, Act::Play(p) if p.on_foot())
     }
     /// Nothing may cut these short.
     fn is_firm(self) -> bool {
@@ -186,6 +211,7 @@ pub struct Shot {
     pub beat: f32,
     /// 1 while it is nothing but ink, on its way from one shape to another.
     pub melt: f32,
+    pub pot: Option<Pot>,
 }
 
 pub struct Blot {
@@ -277,6 +303,11 @@ pub struct Blot {
     to_be: Option<&'static Shape>,
     since_change: f32,
     focus: Option<WinId>,
+    ball: Option<crate::ball::Ball>,
+    fun: play::Fun,
+    groove: dance::Groove,
+    keys: keys::Keys,
+    table: focus::Table,
 }
 
 impl Blot {
@@ -395,6 +426,11 @@ impl Blot {
             to_be: None,
             since_change: 99.0,
             focus: None,
+            ball: None,
+            fun: play::Fun::default(),
+            groove: Default::default(),
+            keys: Default::default(),
+            table: Default::default(),
         }
     }
 
@@ -421,17 +457,21 @@ impl Blot {
 
     /// How often it needs drawing right now.
     pub fn fps(&self) -> f32 {
+        if self.ball.as_ref().is_some_and(|b| b.busy()) {
+            return 60.0;
+        }
         if self.act == Act::Sleep {
             return if self.t < 3.0 || self.body_speed() > 30.0 { 30.0 } else { 8.0 };
         }
-        let busy = !matches!(self.act, Act::Rest { .. } | Act::Sit { .. })
+        let busy = !matches!(self.act, Act::Rest { .. } | Act::Sit { .. } | Act::Focus)
+            || self.act == Act::Focus && (self.sipping() || self.t < 2.5)
             || self.blink_t > 0.0
             || self.cursor_still < 0.4
             || !self.drops.is_empty()
             || self.body_speed() > 22.0;
         if busy {
             60.0
-        } else if self.float > 2.0 {
+        } else if self.float > 2.0 || self.keys.tapping() {
             30.0
         } else {
             20.0
@@ -482,6 +522,9 @@ impl Blot {
         let Some((_, since)) = self.press.take() else { return };
         if self.act == Act::Held {
             let throw = self.cursor_v.clamp_len(2600.0);
+            if throw.len() > 500.0 {
+                self.mind.diary.note(Note::Thrown);
+            }
             self.vel = throw;
             self.on = On::Air;
             self.plan.clear();
@@ -494,10 +537,11 @@ impl Blot {
 
     fn tapped(&mut self) {
         self.attend();
-        if self.undo > 0.0 && !matches!(self.act, Act::Eat { .. }) {
+        if self.undo > 0.0 {
             self.undo = 0.0;
             // Asked for at once, so nothing that cuts the burp short can lose it.
             self.events.push(Event::Restore);
+            self.mind.diary.note(Note::GaveBack);
             self.interrupt(Act::Burp);
             return;
         }
@@ -544,6 +588,8 @@ impl Blot {
         let mb = bytes as f32 / 1.0e6;
         self.full = (self.full + 0.16 + (mb + 1.0).log10() * 0.22).min(1.0);
         let chew = (0.7 + (mb + 1.0).log10() * 0.7).min(3.4);
+        // Counted from here, so nothing that cuts the meal short can cost it.
+        self.undo = SLURP + chew + GULP + UNDO_SECONDS;
         self.attend();
         if self.on == On::Air {
             self.vel = V2::ZERO;
@@ -555,11 +601,13 @@ impl Blot {
     /// The file could not be taken after all.
     pub fn spit(&mut self) {
         self.undo = 0.0;
+        self.mind.diary.note(Note::Spat(self.last_food));
         self.interrupt(Act::Spit);
     }
 
     pub fn refuse(&mut self) {
         self.food_at = None;
+        self.mind.diary.note(Note::Refused);
         self.interrupt(Act::Refuse);
     }
 
@@ -574,6 +622,7 @@ impl Blot {
     pub fn burp(&mut self, food: Food) {
         self.last_food = food;
         self.undo = 0.0;
+        self.mind.diary.note(Note::GaveBack);
         self.interrupt(Act::Burp);
     }
 
@@ -581,8 +630,25 @@ impl Blot {
         self.undo > 0.0
     }
 
+    /// How many seconds are left in which a click on the belly brings a file back.
+    pub fn undo_left(&self) -> f32 {
+        self.undo
+    }
+
+    /// For a meal that has been dropped but not shown yet, and for one that
+    /// something else must not cut short.
+    pub fn allow_undo(&mut self, secs: f32) {
+        self.undo = secs;
+    }
+
     pub fn perform(&mut self, trick: Trick) {
         self.interrupt(Act::Do { trick, mini: false });
+    }
+
+    /// For a drawing of it, which does as it is told.
+    pub fn strike(&mut self, act: Act) {
+        self.interrupt(act);
+        self.petting = if act == Act::Pet { 2.4 } else { 0.0 };
     }
 
     pub fn prank(&mut self, p: Prank, s: &Senses) {
@@ -699,7 +765,7 @@ impl Blot {
         self.t = 0.0;
         self.turn_extra = 0.0;
         self.yaw_extra = 0.0;
-        self.pace = if matches!(act, Act::Walk { .. } | Act::Cross { .. }) { self.pace } else { 0.0 };
+        self.pace = if act.on_foot() { self.pace } else { 0.0 };
         if !matches!(act, Act::Do { trick: Trick::Split, .. }) {
             self.twin = None;
         }
@@ -791,8 +857,10 @@ impl Blot {
                 | Act::Cross { .. }
                 | Act::Peek { .. }
                 | Act::Splat { .. }
+                | Act::Focus
+                | Act::Cheer
                 | Act::Do { trick: Trick::Puddle | Trick::Split | Trick::Stomp, .. }
-        );
+        ) || matches!(self.act, Act::Play(p) if p.is_low());
         let puddle = self.act == Act::Turn && self.t < TURN_RISE;
         if down || puddle || matches!(self.on, On::Behind(_)) {
             return 0.0;
@@ -841,8 +909,11 @@ impl Blot {
         self.dt = dt;
         self.t += dt;
         self.time += dt;
+        self.keep_vigil(s);
         self.feel(dt, s);
+        self.feel_music(dt, s);
         self.keep_footing(dt, s);
+        self.tend_pot(dt);
         self.start_turning();
         self.fly_on(dt);
 
@@ -851,16 +922,19 @@ impl Blot {
         if self.run(s, &mut pose) {
             self.next(s);
         }
+        self.mind_ball(dt, s);
         self.settle(dt, s);
         self.watch(dt, s, &mut pose);
         self.age_ink(dt, s);
         if self.ghost {
             self.body.vel = self.vel;
             self.body.follow();
+            self.move_ball(dt, s);
             return;
         }
         self.body.curl_side = lerp(self.body.curl_side, -self.dir, clamp01(dt * 7.0));
         self.body.step(&pose, dt);
+        self.move_ball(dt, s);
     }
 
     fn feel(&mut self, dt: f32, s: &Senses) {
@@ -890,6 +964,10 @@ impl Blot {
         let present = s.idle < 120.0;
         let asleep = self.asleep();
         self.mind.live(dt, present, asleep, s.hour, s.unix);
+        self.mind.diary.looks_like(self.body.shape.name);
+        if s.idle < 20.0 && self.time > 12.0 && self.since_typed > 4.0 && !s.mic && self.hatched && self.act.is_calm() && self.steady() {
+            self.celebrate();
+        }
         self.attention = (self.attention - dt).max(0.0);
         self.undo = (self.undo - dt).max(0.0);
         self.full = (self.full - dt / 150.0).max(0.0);
@@ -908,18 +986,14 @@ impl Blot {
             self.credit = (self.credit - dt).max(-20.0);
         }
 
-        if s.typed && !asleep && self.steady() {
-            self.body.kick(v(0.0, 34.0));
-            self.body.flick(self.rng.sign() * 26.0);
-        }
-
+        self.feel_keys(dt, s);
         let back = self.was_away && s.idle < 3.0;
         if s.idle > 300.0 {
             self.was_away = true;
         }
         if back {
             self.was_away = false;
-            if !self.act.is_firm() {
+            if !self.act.is_firm() && !self.focusing() {
                 self.interrupt(if asleep { Act::Wake } else { Act::Greet });
                 if asleep {
                     self.plan.push_back(Act::Greet);
@@ -944,9 +1018,26 @@ impl Blot {
             let near = self.cursor.dist(self.position()) < 92.0;
             let sudden = self.cursor_still < 0.1;
             if near && sudden && self.t > 0.5 && self.petting <= 0.0 && self.alt <= 0.0 {
+                self.mind.diary.note(Note::Caught);
                 self.interrupt(Act::Caught);
             }
         }
+    }
+
+    /// On days that matter it throws itself a small party, once.
+    fn celebrate(&mut self) {
+        let Some(party) = self.mind.diary.party() else { return };
+        let acts: &[Trick] = match party {
+            Party::Small => &[Trick::Hop, Trick::Wave],
+            Party::NewYear => &[Trick::Hop, Trick::Spin, Trick::Wave],
+            Party::Birthday => &[Trick::Hop, Trick::Juggle, Trick::Flip, Trick::Bow],
+            _ => &[Trick::Hop, Trick::Juggle, Trick::Bow],
+        };
+        self.interrupt(Act::Aha { learned: true });
+        self.plan.extend(acts.iter().map(|t| Act::Do { trick: *t, mini: false }));
+        self.splash(if party == Party::Small { 6 } else { 16 }, 1.1);
+        self.attend();
+        self.events.push(Event::Save);
     }
 
     fn feel_stroke(&mut self, d: V2, dt: f32, s: &Senses) {
@@ -1084,6 +1175,7 @@ impl Blot {
                 self.fling = if self.support_v.len() > 1500.0 { self.fling + dt } else { 0.0 };
                 if self.fling > 0.09 && !matches!(self.on, On::Glass(_)) {
                     let throw = self.support_v * 0.55 + v(0.0, -220.0);
+                    self.mind.diary.note(Note::Flung);
                     self.plan.clear();
                     self.leave_hiding();
                     self.on = On::Air;
@@ -1129,6 +1221,7 @@ impl Blot {
         self.alt_v = 0.0;
         self.vel = V2::ZERO;
         self.ledge = None;
+        self.mind.diary.note(Note::Fell);
         self.set(Act::Hang { blame: true });
     }
 
@@ -1159,9 +1252,9 @@ impl Blot {
         let fixed = base_rot + wrap_angle(goal - base_rot) * clamp01(dt * 11.0);
         self.body.rot = fixed + self.turn_extra;
         self.place();
-        if self.body.grounded && self.alt <= 0.0 {
+        if self.body.grounded && self.alt <= 0.0 && !(self.act == Act::Dance && self.groove.treading()) {
             let hops = self.body.shape.gait == Gait::Hop;
-            let walking = !hops && matches!(self.act, Act::Walk { .. } | Act::Cross { .. });
+            let walking = !hops && self.act.on_foot();
             let speed = if walking { self.pace } else { 0.0 };
             if let Some(j) = self.body.walk_feet(speed) {
                 if let (Act::Cross { .. }, On::Glass(win)) = (self.act, self.on) {
@@ -1182,7 +1275,7 @@ impl Blot {
         if hard > 0.3 && self.float < 4.0 {
             self.splash((hard * 7.0) as usize, 0.5 + hard * 0.6);
         }
-        let hopping = matches!(self.act, Act::Walk { .. } | Act::Cross { .. });
+        let hopping = self.act.on_foot() || matches!(self.act, Act::Dance | Act::Focus);
         if hard > 0.12 && !hopping {
             self.say(Sound::Plop);
         }
@@ -1299,7 +1392,7 @@ impl Blot {
         }
         let walking = self.pace.abs() > 6.0;
         p.turn += if walking { self.dir * 0.62 } else { p.look_x * 0.5 };
-        if !walking && p.look_x.abs() > 0.45 && self.steady() {
+        if !walking && p.look_x.abs() > 0.45 && self.steady() && !matches!(self.act, Act::Focus | Act::Cheer) {
             self.dir = p.look_x.signum();
         }
         self.yaw = self.yaw_extra;
@@ -1348,13 +1441,21 @@ impl Blot {
     }
 
     fn think(&mut self, s: &Senses) {
+        if self.focusing() {
+            self.sit_down(s);
+            return;
+        }
         let e = self.mind.energy;
         let away = s.idle > 600.0;
         let quiet = s.idle > 75.0;
         let late = !self.mind.usual_hour(s.hour) && self.attention <= 0.0;
         let drowsy = e < 0.12 || (e < 0.5 + self.quirks.lazy * 0.3 && quiet) || (late && s.idle > 30.0);
-        if away || drowsy {
+        if away || drowsy || self.worn_out() {
             self.go_to_bed(s);
+            return;
+        }
+        if self.wants_ball(s) {
+            self.plan_play(s);
             return;
         }
         if self.attention > 0.0 && !s.mic {
@@ -1457,6 +1558,7 @@ impl Blot {
         };
         self.next_prank = self.time + self.rng.range(9.0, 17.0) * 60.0;
         self.pranks += 1;
+        self.mind.diary.note(Note::Prank);
         self.set(Act::Plot);
         self.plan_prank(p, s);
         true
@@ -1584,6 +1686,9 @@ impl Blot {
     }
 
     fn go_to_bed(&mut self, s: &Senses) {
+        if self.bed_by_ball() {
+            return;
+        }
         let here = self.ledge.and_then(|l| l.win);
         let reachable = |l: &Ledge| self.anchor.y - l.y < REACH;
         let bed = s
@@ -1626,6 +1731,7 @@ impl Blot {
                     self.body.flick(self.rng.sign() * 90.0);
                 }
                 p.lean += (self.time * 0.23).sin() * 0.025;
+                self.tap_along(p);
                 return t > dur;
             }
             Act::Look { at, dur } => {
@@ -1644,12 +1750,14 @@ impl Blot {
                 return t > 0.24;
             }
             Act::Walk { to, speed } => return self.run_walk(to, speed, s, p),
+            Act::Play(play) => return self.run_play(play, s, p),
             Act::Mount { side } => {
                 self.dir = side;
                 let k = smooth(0.0, 0.34, t);
                 if self.at(0.02) || self.on == On::Floor {
                     self.anchor = v(self.anchor.x + side * 26.0, self.anchor.y - 34.0);
                     self.on = On::Wall(side);
+                    self.mind.diary.note(Note::Wall);
                     self.jump(150.0);
                     self.body.plant_feet();
                 }
@@ -1661,6 +1769,7 @@ impl Blot {
                 if let On::Wall(side) = self.on {
                     let top = s.screen_at(self.anchor).full.y0;
                     self.on = On::Roof;
+                    self.mind.diary.note(Note::Roof);
                     self.anchor = v(self.anchor.x - side * 36.0, top);
                     self.dir = side;
                     self.jump(120.0);
@@ -1821,6 +1930,9 @@ impl Blot {
                 return t > 2.6;
             }
             Act::Turn => return self.run_turn(p),
+            Act::Dance => return self.run_dance(p),
+            Act::Focus => return self.run_focus(s, p),
+            Act::Cheer => return self.run_cheer(p),
             Act::Plot => {
                 p.brow = 0.55;
                 p.open = 0.7;
@@ -2290,6 +2402,7 @@ impl Blot {
                     self.turn_was = 0.0;
                     self.place();
                     self.thud(0.95);
+                    self.mind.diary.note(Note::Splat);
                     self.set(Act::Splat { side });
                     return false;
                 }
@@ -2391,6 +2504,8 @@ impl Blot {
         self.bubble = if t > 4.0 { 0.5 + 0.5 * breath } else { 0.0 };
         if self.at(1.5) {
             self.remember_bed(s);
+            let bed = if let On::Edge(w) = self.on { s.win(w) } else { None };
+            self.mind.diary.note(Note::Nap { terminal: bed.is_some_and(|w| w.terminal), window: bed.is_some() });
             self.events.push(Event::Save);
         }
         let near = self.cursor.dist(self.position()) < 46.0 && self.cursor_still < 0.05;
@@ -2420,6 +2535,7 @@ impl Blot {
             }
             if t < 3.0 {
                 self.on = On::Behind(w);
+                self.mind.diary.note(Note::Hid);
                 self.alt = 0.0;
             } else {
                 return t > 9.0;
@@ -2472,7 +2588,6 @@ impl Blot {
     }
 
     fn run_eat(&mut self, food: Food, chew: f32, p: &mut Pose) -> bool {
-        const SLURP: f32 = 0.95;
         let t = self.t;
         let c = self.position();
         if let Some(n) = &mut self.noodle {
@@ -2516,9 +2631,8 @@ impl Blot {
         p.tall += hump(0.0, 0.3, g) * 0.24 - hump(0.3, 0.55, g) * 0.16;
         p.wide += hump(0.25, 0.55, g) * 0.2;
         p.open = if g < 0.5 { 0.0 } else { 1.0 };
-        if self.at(end + 0.24) {
+        if self.at(end + GULP) {
             self.say(Sound::Gulp);
-            self.undo = UNDO_SECONDS;
             self.glow = 0.7;
         }
         if g > 0.55 {
@@ -2811,7 +2925,7 @@ impl Blot {
         Shot {
             rim: self.body.rim,
             curl: self.body.curl,
-            feet: [self.body.feet[0].pos, self.body.feet[1].pos],
+            feet: self.feet(),
             frame: self.body.frame(),
             pose: self.body.springs.now(),
             yaw: self.yaw,
@@ -2839,6 +2953,7 @@ impl Blot {
             air: self.air,
             beat: self.beat,
             melt: self.melt,
+            pot: self.table.pot,
         }
     }
 }

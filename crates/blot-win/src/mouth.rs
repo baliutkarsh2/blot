@@ -14,13 +14,15 @@ use windows::Win32::System::Ole::*;
 use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
 
-use crate::app::{post, Msg};
+use crate::app::{post, within_reach, Msg};
 
 #[implement(IDropTarget)]
 pub struct Mouth {
     hwnd: isize,
     helper: Option<AgileReference<IDropTargetHelper>>,
     food: Mutex<Option<Food>>,
+    /// What is being dragged, and whether its label says it will be eaten.
+    carried: Mutex<Option<(AgileReference<IDataObject>, bool)>>,
 }
 
 impl Mouth {
@@ -30,6 +32,23 @@ impl Mouth {
             hwnd: hwnd.0 as isize,
             helper: helper.ok().and_then(|h| AgileReference::new(&h).ok()),
             food: Mutex::new(None),
+            carried: Mutex::new(None),
+        }
+    }
+
+    /// Only over Blot itself will letting go feed it, and the label says so.
+    fn answer(&self, pt: &POINTL) -> DROPEFFECT {
+        let yes = self.food.lock().unwrap().is_some() && within_reach(pt.x, pt.y);
+        if let Some((data, said)) = self.carried.lock().unwrap().as_mut().filter(|c| c.1 != yes) {
+            if let Ok(d) = data.resolve() {
+                label(&d, yes);
+            }
+            *said = yes;
+        }
+        if yes {
+            DROPEFFECT_COPY
+        } else {
+            DROPEFFECT_NONE
         }
     }
     fn helper(&self) -> Option<IDropTargetHelper> {
@@ -65,7 +84,7 @@ fn paths(data: &IDataObject) -> Vec<PathBuf> {
 }
 
 /// Replaces the usual "Copy" label, which would be a lie, with what will happen.
-fn label(data: &IDataObject) {
+fn label(data: &IDataObject, on: bool) {
     unsafe {
         let text = |s: &str| {
             let mut t = [0u16; 260];
@@ -75,9 +94,9 @@ fn label(data: &IDataObject) {
             t
         };
         let d = DROPDESCRIPTION {
-            r#type: DROPIMAGE_MOVE,
-            szMessage: text("Feed to %1 (Recycle Bin)"),
-            szInsert: text("Blot"),
+            r#type: if on { DROPIMAGE_MOVE } else { DROPIMAGE_INVALID },
+            szMessage: text(if on { "Feed to %1 (Recycle Bin)" } else { "" }),
+            szInsert: text(if on { "Blot" } else { "" }),
         };
         let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, size_of::<DROPDESCRIPTION>()) else { return };
         let p = GlobalLock(mem) as *mut DROPDESCRIPTION;
@@ -102,12 +121,10 @@ impl IDropTarget_Impl for Mouth_Impl {
         let found = paths(data);
         let food = found.first().map(|p| if p.is_dir() { Food::Folder } else { Food::from_name(&p.to_string_lossy()) });
         *self.food.lock().unwrap() = food;
-        let e = if food.is_some() { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+        *self.carried.lock().unwrap() = AgileReference::new(data).ok().map(|d| (d, false));
+        let e = self.answer(pt);
         unsafe { *effect = e };
-        if let Some(f) = food {
-            label(data);
-            post(Msg::FoodNear(pt.x, pt.y, f));
-        }
+        post(food.map_or(Msg::NotFood, |f| Msg::FoodNear(pt.x, pt.y, f)));
         if let Some(h) = self.helper() {
             unsafe {
                 let _ = h.DragEnter(HWND(self.hwnd as *mut _), data, &POINT { x: pt.x, y: pt.y }, e);
@@ -118,7 +135,7 @@ impl IDropTarget_Impl for Mouth_Impl {
 
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let food = *self.food.lock().unwrap();
-        let e = if food.is_some() { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+        let e = self.answer(pt);
         unsafe { *effect = e };
         if let Some(f) = food {
             post(Msg::FoodNear(pt.x, pt.y, f));
@@ -132,6 +149,7 @@ impl IDropTarget_Impl for Mouth_Impl {
     }
 
     fn DragLeave(&self) -> Result<()> {
+        *self.carried.lock().unwrap() = None;
         if self.food.lock().unwrap().take().is_some() {
             post(Msg::FoodGone);
         }
@@ -144,11 +162,12 @@ impl IDropTarget_Impl for Mouth_Impl {
     }
 
     fn Drop(&self, data: Ref<IDataObject>, _: MODIFIERKEYS_FLAGS, pt: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        let food = self.food.lock().unwrap().take();
         // Copy tells the sender to leave the original alone. Blot moves it to the
         // bin itself, where it can be found again.
-        let e = if food.is_some() { DROPEFFECT_COPY } else { DROPEFFECT_NONE };
+        let e = self.answer(pt);
         unsafe { *effect = e };
+        *self.carried.lock().unwrap() = None;
+        let food = self.food.lock().unwrap().take();
         let Some(data) = data.as_ref() else { return Ok(()) };
         if let Some(h) = self.helper() {
             unsafe {

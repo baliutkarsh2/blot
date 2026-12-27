@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::sheet::{Film, Grid, DARK, LIGHT};
 
-fn film(shape: &'static Shape) -> Film {
+pub fn film(shape: &'static Shape) -> Film {
     let mut f = Film::new();
     f.b.wear(shape);
     f.run(1.2);

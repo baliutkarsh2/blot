@@ -5,7 +5,11 @@ fn main() {
     }
     let mut r = winresource::WindowsResource::new();
     r.set_icon_with_id("../../assets/blot.ico", "1");
+    let author = std::env::var("CARGO_PKG_AUTHORS").unwrap_or_default();
     r.set("ProductName", "Blot");
+    r.set("OriginalFilename", "Blot.exe");
+    r.set("CompanyName", &author);
+    r.set("LegalCopyright", &format!("Copyright 2026 {author}. MIT License."));
     r.set("FileDescription", "Blot");
     r.set_manifest(
         r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

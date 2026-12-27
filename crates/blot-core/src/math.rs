@@ -126,6 +126,10 @@ impl Rect {
 pub fn clamp01(t: f32) -> f32 {
     t.clamp(0.0, 1.0)
 }
+/// How far past the last whole number this is.
+pub fn past_whole(t: f32) -> f32 {
+    t - t.floor()
+}
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -183,6 +187,12 @@ pub struct Rng(u64);
 impl Rng {
     pub fn new(seed: u64) -> Rng {
         Rng(seed ^ 0x9E37_79B9_7F4A_7C15 | 1)
+    }
+    /// Seeds that lie close together only drift apart after a few steps.
+    pub fn warm_up(&mut self) {
+        for _ in 0..4 {
+            self.next();
+        }
     }
     pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;

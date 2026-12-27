@@ -1,3 +1,4 @@
-# Every processor that can run Windows 11 has these instructions.
+# Every processor that can run Windows 11 has these instructions. The C runtime
+# is built in, because many computers do not have Microsoft's copy of it.
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-cpu=x86-64-v2"]
+rustflags = ["-C", "target-cpu=x86-64-v2", "-C", "target-feature=+crt-static"]

@@ -28,7 +28,7 @@ body:
     id: version
     attributes:
       label: Version of Blot and of your system
-      placeholder: Blot 1.0.0 on Windows 11
+      placeholder: Blot 1.1.0 on Windows 11
   - type: textarea
     id: picture
     attributes:

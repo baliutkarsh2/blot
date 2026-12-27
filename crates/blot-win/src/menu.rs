@@ -91,6 +91,10 @@ pub fn theme(mode: i32) {
 pub struct Tray {
     owner: HWND,
     icon: HICON,
+    /// False until the taskbar has taken the icon. At login it may not be up yet.
+    pub there: bool,
+    /// What the person calls it.
+    pub name: String,
 }
 
 impl Tray {
@@ -99,8 +103,8 @@ impl Tray {
             let me = GetModuleHandleW(None).unwrap_or_default();
             small_icon(me.into())
         };
-        let t = Tray { owner, icon };
-        t.add();
+        let mut t = Tray { owner, icon, there: false, name: "Blot".into() };
+        t.keep();
         t
     }
 
@@ -112,16 +116,20 @@ impl Tray {
         NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.owner, uID: 1, ..Default::default() }
     }
 
-    pub fn add(&self) {
+    /// Makes sure the icon is there, whether or not it was before.
+    pub fn keep(&mut self) {
         let mut d = self.data();
         d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         d.uCallbackMessage = TRAY;
         d.hIcon = self.icon;
-        put(&mut d.szTip, "Blot");
+        put(&mut d.szTip, &self.name);
         unsafe {
-            let _ = Shell_NotifyIconW(NIM_ADD, &d);
-            d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-            let _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
+            self.there = Shell_NotifyIconW(NIM_MODIFY, &d).as_bool();
+            if !self.there {
+                self.there = Shell_NotifyIconW(NIM_ADD, &d).as_bool();
+                d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                let _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
+            }
         }
     }
 
@@ -131,7 +139,7 @@ impl Tray {
         d.uFlags = NIF_INFO;
         d.dwInfoFlags = NIIF_USER | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
         d.hBalloonIcon = self.icon;
-        put(&mut d.szInfoTitle, "Blot");
+        put(&mut d.szInfoTitle, &self.name);
         put(&mut d.szInfo, text);
         unsafe {
             let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
@@ -154,7 +162,7 @@ fn put(to: &mut [u16], s: &str) {
     }
 }
 
-unsafe fn small_icon(me: HINSTANCE) -> HICON {
+pub(crate) unsafe fn small_icon(me: HINSTANCE) -> HICON {
     unsafe {
         let size = GetSystemMetrics(SM_CXSMICON);
         LoadImageW(Some(me), PCWSTR(1 as *const u16), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)

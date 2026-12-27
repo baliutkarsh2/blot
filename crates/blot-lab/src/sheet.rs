@@ -52,7 +52,14 @@ impl Film {
         let marks = self.b.marks.clone();
         self.painter.draw_marks(&marks, scale, &mut c);
         let shot = self.b.shot();
+        let ball = self.b.ball_look();
+        if let Some(ball) = &ball {
+            ball.paint_ground(scale, &mut c);
+        }
         self.painter.draw_into(&shot, scale, &mut c);
+        if let Some(ball) = &ball {
+            ball.paint(scale, &mut c);
+        }
         c.px.iter()
             .enumerate()
             .map(|(i, p)| {

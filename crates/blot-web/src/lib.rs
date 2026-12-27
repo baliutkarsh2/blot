@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+use blot_core::mix::{gives, Recipe, ROLES};
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::*;
 
@@ -19,10 +20,15 @@ struct Page {
     body: Canvas,
     marks: Canvas,
     picture: Canvas,
+    ball: Canvas,
+    ball_ground: Canvas,
     /// The one that shows off in the shape picker.
     model: Option<Blot>,
     plate: VecDeque<(Food, u64, V2)>,
     events: VecDeque<Event>,
+    ear: Ear,
+    /// Pretend music, for a page that plays none.
+    beat: Option<Music>,
     text: Vec<u8>,
     samples: Vec<i16>,
 }
@@ -166,16 +172,24 @@ pub extern "C" fn tick(mut left: f32) -> f32 {
     page(|p| {
         let Some(b) = p.blot.as_mut() else { return 1.0 };
         while left > 0.0 {
-            b.tick(left.min(0.034), &p.senses);
+            let dt = left.min(0.034);
+            p.beat = p.beat.map(|m| m.later(dt));
+            p.senses.music = p.beat.or(p.senses.music.map(|m| m.later(dt)));
+            b.tick(dt, &p.senses);
             left -= 0.034;
             p.senses.typed = false;
         }
+        let news: Vec<Event> = b.events().into_iter().collect();
+        if news.iter().any(|e| matches!(e, Event::Restore)) {
+            // The one that goes back may still be waiting for its turn.
+            p.plate.pop_back();
+        }
+        p.events.extend(news);
         if !matches!(b.act, Act::Eat { .. } | Act::Burp) {
             if let Some((f, bytes, at)) = p.plate.pop_front() {
                 b.eat(f, bytes, at);
             }
         }
-        p.events.extend(b.events());
         b.fps()
     })
 }
@@ -317,6 +331,63 @@ pub extern "C" fn wear(i: usize) {
     with(|b, _| b.wear(&shapes::all()[i % shapes::all().len()]));
 }
 
+// Mixing. A recipe is text such as tiger+bunny+dragon+bee, or a link that ends
+// in # and a recipe. Those that take a length read it from the shared text.
+
+fn recipe(len: usize) -> Option<Recipe> {
+    Recipe::find(&page(|p| p.read(len)))
+}
+
+/// Leaves the tidy recipe and its line of plain words in the shared text, with a
+/// tab between them.
+fn told(r: Recipe) -> usize {
+    page(|p| p.write(format!("{r}\t{}", r.describe())))
+}
+
+/// Returns 0 when it is not a recipe.
+#[no_mangle]
+pub extern "C" fn mix_read(len: usize) -> usize {
+    recipe(len).map_or(0, told)
+}
+
+/// A recipe of numbers from the catalogue.
+#[no_mangle]
+pub extern "C" fn mix_of(body: usize, head: usize, tail: usize, coat: usize) -> usize {
+    told(Recipe([body, head, tail, coat].map(|i| i % shapes::all().len())))
+}
+
+/// A random one that tends to look good.
+#[no_mangle]
+pub extern "C" fn mix_roll(seed: u32) -> usize {
+    told(Recipe::random(seed))
+}
+
+/// Whether a creature has anything to give. Roles are 0 body, 1 head, 2 tail and
+/// 3 coat.
+#[no_mangle]
+pub extern "C" fn mix_gives(role: usize, i: usize) -> bool {
+    gives(ROLES[role % 4], i % shapes::all().len())
+}
+
+/// Melts and rises as the mixed one.
+#[no_mangle]
+pub extern "C" fn mix_turn_into(len: usize) -> bool {
+    let r = recipe(len);
+    r.is_some_and(|r| with(|b, _| (b.turn_into(r.shape()), true).1))
+}
+
+#[no_mangle]
+pub extern "C" fn mix_wear(len: usize) -> bool {
+    let r = recipe(len);
+    r.is_some_and(|r| with(|b, _| (b.wear(r.shape()), true).1))
+}
+
+/// Makes it the model for `draw_pose`.
+#[no_mangle]
+pub extern "C" fn mix_pose(len: usize) -> bool {
+    recipe(len).map(|r| model(r.shape())).is_some()
+}
+
 #[no_mangle]
 pub extern "C" fn set_calm(on: bool) {
     with(|b, _| b.calm = on);
@@ -325,6 +396,148 @@ pub extern "C" fn set_calm(on: bool) {
 #[no_mangle]
 pub extern "C" fn set_mood(joy: f32, energy: f32) {
     with(|b, _| (b.mind.joy, b.mind.energy) = (joy, energy));
+}
+
+// The ball. While it is held it follows the pointer from `sense`.
+
+#[no_mangle]
+pub extern "C" fn take_out_ball() {
+    with(|b, s| b.take_out_ball(s));
+}
+
+#[no_mangle]
+pub extern "C" fn put_away_ball() {
+    with(|b, _| b.put_away_ball());
+}
+
+#[no_mangle]
+pub extern "C" fn ball_out() -> bool {
+    with(|b, _| b.ball_out())
+}
+
+#[no_mangle]
+pub extern "C" fn touches_ball(x: f32, y: f32) -> bool {
+    with(|b, _| b.touches_ball(v(x, y)))
+}
+
+/// Returns false when the point is not on the ball.
+#[no_mangle]
+pub extern "C" fn grab_ball(x: f32, y: f32) -> bool {
+    with(|b, _| b.grab_ball(v(x, y)))
+}
+
+/// Lets go of it, as fast as the pointer was going.
+#[no_mangle]
+pub extern "C" fn drop_ball() {
+    with(|b, s| b.drop_ball(s));
+}
+
+/// Throws it without a pointer, in units a second. Up is negative.
+#[no_mangle]
+pub extern "C" fn throw_ball(x: f32, y: f32) {
+    with(|b, s| b.throw_ball(v(x, y), s));
+}
+
+/// Place, speed, who has it (nobody, hand or pet) and whether it lies still.
+#[no_mangle]
+pub extern "C" fn ball_state() -> usize {
+    page(|p| {
+        let Some(k) = p.blot.as_ref().and_then(|b| b.ball()) else { return 0 };
+        let at = k.shown();
+        let who = format!("{:?}", k.keeper).to_lowercase();
+        let line = format!("{:.1}\t{:.1}\t{:.0}\t{:.0}\t{who}\t{}", at.x, at.y, k.vel.x, k.vel.y, k.asleep);
+        p.write(line)
+    })
+}
+
+/// The ball alone, on canvas 3. Goes in front of the pet.
+#[no_mangle]
+pub extern "C" fn draw_ball(scale: f32) -> bool {
+    page(|p| {
+        let Some(look) = p.blot.as_ref().and_then(|b| b.ball_look()) else { return false };
+        look.draw(scale, &mut p.ball);
+        for_page(&mut p.ball);
+        true
+    })
+}
+
+/// Its shadow and splashes, on canvas 4. Goes behind the pet.
+#[no_mangle]
+pub extern "C" fn draw_ball_ground(scale: f32) -> bool {
+    page(|p| {
+        let Some(look) = p.blot.as_ref().and_then(|b| b.ball_look()) else { return false };
+        let any = look.draw_ground(scale, &mut p.ball_ground);
+        if any {
+            for_page(&mut p.ball_ground);
+        }
+        any
+    })
+}
+
+// Keeping someone company.
+
+/// How loud the page's own music is right now, from 0 to 1, and the seconds
+/// since the last time. Returns true once it has found a beat.
+#[no_mangle]
+pub extern "C" fn hear(dt: f32, level: f32) -> bool {
+    page(|p| {
+        p.ear.hear(dt, level);
+        p.senses.music = p.ear.music();
+        p.senses.music.is_some()
+    })
+}
+
+/// Makes it dance right away to a beat nobody hears. 0 ends the music.
+#[no_mangle]
+pub extern "C" fn play_beat(a_minute: f32, power: f32) {
+    page(|p| {
+        let on = a_minute.is_finite() && a_minute > 0.0;
+        p.beat = on.then(|| Music { beats: 0.0, period: 60.0 / a_minute.clamp(50.0, 200.0), power: power.clamp(0.0, 1.0) });
+        p.senses.music = p.beat;
+    });
+    if a_minute > 0.0 {
+        dance();
+    }
+}
+
+/// Dances as soon as there is music, without waiting until it feels like it.
+#[no_mangle]
+pub extern "C" fn dance() {
+    with(|b, _| b.dance());
+}
+
+/// Dances with one of its moves only. Anything past the last one means all.
+#[no_mangle]
+pub extern "C" fn dance_move(i: usize) {
+    with(|b, _| b.rehearse((i < blot::dance::MOVES).then_some(i)));
+}
+
+/// Some key was pressed. Which one is none of its business.
+#[no_mangle]
+pub extern "C" fn tap_key() {
+    page(|p| p.senses.typed = true);
+}
+
+#[no_mangle]
+pub extern "C" fn focus(secs: f32) {
+    with(|b, s| b.focus(secs, s));
+}
+
+#[no_mangle]
+pub extern "C" fn end_focus() {
+    with(|b, _| b.stop_focus());
+}
+
+/// Seconds left, or -1 when it is not keeping anyone company.
+#[no_mangle]
+pub extern "C" fn focus_left() -> f32 {
+    page(|p| p.blot.as_ref().and_then(|b| b.focus_left(p.senses.unix)).unwrap_or(-1.0))
+}
+
+/// True once, when the time is up.
+#[no_mangle]
+pub extern "C" fn focus_rings() -> bool {
+    with(|b, s| b.rings(s))
 }
 
 // Looking at it.
@@ -336,6 +549,7 @@ pub extern "C" fn state() -> usize {
         let Some(b) = p.blot.as_ref() else { return 0 };
         let act = format!("{:?}", b.act);
         let act = act.split([' ', '{', '(']).next().unwrap_or("").to_string();
+        let trick = if let Act::Do { trick, .. } = b.act { format!("{trick:?}") } else { String::new() };
         let (on, win) = match b.on {
             On::Air => ("air", 0),
             On::Floor => ("floor", 0),
@@ -347,10 +561,12 @@ pub extern "C" fn state() -> usize {
         };
         let at = b.position();
         let m = &b.mind;
-        let shape = shapes::all().iter().position(|s| std::ptr::eq(s, b.shape())).unwrap_or(0);
+        // A mixed one counts as its body here, and its recipe comes last.
+        let mixed = Recipe::parse(b.shape().name);
+        let shape = mixed.map_or_else(|| shapes::all().iter().position(|s| std::ptr::eq(s, b.shape())), |r| Some(r.0[0])).unwrap_or(0);
         let lessons: Vec<String> = m.lessons.iter().map(|l| format!("{l:.1}")).collect();
         let line = format!(
-            "{act}\t{on}\t{win}\t{:.1}\t{:.1}\t{:.3}\t{:.3}\t{}\t{}\t{shape}\t{}\t{}",
+            "{act}\t{on}\t{win}\t{:.1}\t{:.1}\t{:.3}\t{:.3}\t{}\t{}\t{shape}\t{}\t{}\t{trick}\t{}",
             at.x,
             at.y,
             m.joy,
@@ -359,8 +575,30 @@ pub extern "C" fn state() -> usize {
             m.meals,
             lessons.join(","),
             b.marks.len(),
+            mixed.map(|r| r.to_string()).unwrap_or_default(),
         );
         p.write(line)
+    })
+}
+
+fn entry(p: &blot_core::Page) -> String {
+    let (day, date) = diary::date_words(p.date);
+    format!("{day}\t{date}\t{}\t{}", p.shape, p.text)
+}
+
+/// A page from a diary that nobody kept, a different one for every number. The
+/// day, the date, the shape and the entry, with tabs between them.
+#[no_mangle]
+pub extern "C" fn diary_sample(n: u32) -> usize {
+    page(|p| p.write(entry(&Diary::sample(n as u64))))
+}
+
+/// What this one would write about today so far, in the same form.
+#[no_mangle]
+pub extern "C" fn diary_today() -> usize {
+    page(|p| {
+        let line = p.blot.as_ref().map(|b| entry(&b.mind.diary.today_page()));
+        p.write(line.unwrap_or_default())
     })
 }
 
@@ -413,9 +651,13 @@ fn studio() -> Senses {
 /// A new model for one square of the picker, already standing still.
 #[no_mangle]
 pub extern "C" fn pose(shape: usize) {
+    model(&shapes::all()[shape % shapes::all().len()]);
+}
+
+fn model(shape: &'static Shape) {
     let s = studio();
     let mut b = Blot::wake(Mind::new(7, s.unix), &s);
-    b.wear(&shapes::all()[shape % shapes::all().len()]);
+    b.wear(shape);
     b.mind.joy = 0.8;
     b.act = Act::Rest { dur: 60.0 };
     for _ in 0..40 {
@@ -435,7 +677,7 @@ pub extern "C" fn pose_trick(i: usize) {
 
 /// Draws the model in the middle of a square with this many pixels to a side.
 #[no_mangle]
-pub extern "C" fn draw_pose(dt: f32, scale: f32, side: usize) {
+pub extern "C" fn draw_pose(dt: f32, scale: f32, side: usize, floor: bool) {
     page(|p| {
         let Some(b) = p.model.as_mut() else { return };
         if dt > 0.0 {
@@ -443,13 +685,17 @@ pub extern "C" fn draw_pose(dt: f32, scale: f32, side: usize) {
         }
         let c = v(400.0, 400.0 - 36.0) * scale;
         p.picture.reset(c.x as i32 - side as i32 / 2, c.y as i32 - side as i32 / 2, side, side);
-        p.painter.draw_into(&b.shot(), scale, &mut p.picture);
+        let mut shot = b.shot();
+        if !floor {
+            shot.shadow = 0.0;
+        }
+        p.painter.draw_into(&shot, scale, &mut p.picture);
         for_page(&mut p.picture);
     });
 }
 
 fn canvas<T>(which: u32, f: impl FnOnce(&Canvas) -> T) -> T {
-    page(|p| f([&p.body, &p.marks, &p.picture][which as usize % 3]))
+    page(|p| f([&p.body, &p.marks, &p.picture, &p.ball, &p.ball_ground][which as usize % 5]))
 }
 
 #[no_mangle]

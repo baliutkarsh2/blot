@@ -31,11 +31,11 @@ dependencies = [
 
 [[package]]
 name = "blot-core"
-version = "0.1.0"
+version = "1.1.0"
 
 [[package]]
 name = "blot-lab"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "blot-core",
  "png",
@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "blot-mac"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "block2",
  "blot-core",
@@ -59,14 +59,14 @@ dependencies = [
 
 [[package]]
 name = "blot-web"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "blot-core",
 ]
 
 [[package]]
 name = "blot-win"
-version = "0.1.0"
+version = "1.1.0"
 dependencies = [
  "blot-core",
  "windows",

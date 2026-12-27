@@ -376,6 +376,75 @@ fn a_belly_click_asks_for_one_file() {
 }
 
 #[test]
+fn a_file_can_be_had_back_from_the_moment_it_is_dropped() {
+    everyone(|shape| {
+        for wait in [0.0, 0.3, 1.2, 2.0] {
+            let mut p = Pet::new(shape);
+            let at = p.b.position() + v(40.0, -30.0);
+            p.b.eat(Food::Pdf, 3_000_000, at);
+            p.run(wait);
+            p.click_belly();
+            assert_eq!(p.b.act, Act::Burp, "{} after {wait} s", p.what);
+            assert_eq!(p.asks(1.0), 1, "{} after {wait} s", p.what);
+            assert!(!p.b.can_undo());
+        }
+    });
+}
+
+#[test]
+fn nothing_that_interrupts_a_meal_costs_the_ten_seconds() {
+    let (_, tiger) = cat_to_tiger();
+    let interruptions: [(&str, fn(&mut Pet, &'static Shape)); 7] = [
+        ("nothing", |_, _| {}),
+        ("a refused drop", |p, _| p.b.refuse()),
+        ("a drop that asks twice", |p, _| p.b.hesitate()),
+        ("a trick", |p, _| p.b.perform(Trick::Bow)),
+        ("being carried", |p, _| {
+            p.grab();
+            p.s.button = false;
+            p.b.button_up();
+        }),
+        ("a new shape", |p, tiger| p.b.turn_into(tiger)),
+        ("a vanished window", |p, _| p.s.windows.clear()),
+    ];
+    // Drawn in, chewed and swallowed.
+    let gulp = 0.95 + (0.7 + 4f32.log10() * 0.7) + 0.24;
+    for (what, interrupt) in interruptions {
+        for when in [0.2, 1.3] {
+            let (mut p, _) = cat_to_tiger();
+            p.run(3.0);
+            let at = p.b.position() + v(40.0, -30.0);
+            p.b.eat(Food::Pdf, 3_000_000, at);
+            let start = p.s.unix;
+            p.run(when);
+            interrupt(&mut p, tiger);
+            let mut last = 0.0;
+            while p.b.can_undo() {
+                p.step(DT);
+                last = (p.s.unix - start) as f32;
+                assert!(last < 30.0, "{what}: it never ends");
+            }
+            let end = gulp + blot::UNDO_SECONDS;
+            assert!((last - end).abs() < 0.1, "{what} at {when} s: ended after {last:.2} s and not {end:.2} s");
+        }
+    }
+}
+
+#[test]
+fn whoever_moves_the_files_can_hold_the_undo_open() {
+    let (mut p, _) = cat_to_tiger();
+    p.b.allow_undo(5.0);
+    p.run(4.0);
+    assert!(p.b.can_undo() && (p.b.undo_left() - 1.0).abs() < 0.1);
+    p.click_belly();
+    assert_eq!(p.asks(2.0), 1);
+    p.b.allow_undo(5.0);
+    p.b.allow_undo(0.0);
+    p.click_belly();
+    assert_eq!(p.asks(2.0), 0);
+}
+
+#[test]
 fn a_meal_from_the_menu_is_only_acted_out() {
     let (mut p, _) = cat_to_tiger();
     p.feed(Food::Pdf);

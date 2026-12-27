@@ -3,7 +3,7 @@
 //! and y up. Writing a point twice makes a sharp corner.
 
 use crate::blot::Shot;
-use crate::limb::{catmull, facing, lit, melted, mix, Limb};
+use crate::limb::{beside, catmull, facing, lit, melted, mix, Limb};
 use crate::math::*;
 use crate::paint::{Canvas, Px};
 use crate::shape::{rgb, C3};
@@ -277,18 +277,21 @@ pub fn touches_sail(s: &Shot, limbs: &[Limb], p: V2, grip: f32) -> bool {
     })
 }
 
-/// `hidden` says which pixels something solid will cover later.
-pub fn paint_sails(s: &Shot, limbs: &[Limb], pick: fn(&Sail) -> bool, line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
+/// `hidden` says which pixels something solid will cover later, by their place
+/// among the distances to the body.
+pub fn paint_sails(s: &Shot, limbs: &[Limb], pick: fn(&Sail) -> bool, line: C3, scale: f32, hidden: impl Fn(usize) -> bool, out: &mut Canvas) {
     for f in s.shape.sails.iter().filter(|f| pick(f) && !(f.shy && s.pose.gape > 0.12)) {
         for side in f.sides() {
             if let Some(stand) = f.stand(s, tail_of(s, limbs), *side) {
-                paint(s, f, stand, line, scale, hidden, out);
+                paint(s, f, stand, line, scale, &hidden, out);
             }
         }
     }
 }
 
 const FAR: f32 = 1.0e9;
+/// Pixels are measured in blocks this long.
+const BLOCK: usize = 8;
 
 /// Squared distance to the outline for every pixel close to it, which piece of the
 /// outline that is, and which pixels are inside.
@@ -296,13 +299,16 @@ struct Edges {
     x0: usize,
     y0: usize,
     w: usize,
-    near: Vec<f32>,
-    piece: Vec<u32>,
+    h: usize,
+    /// Blocks in a row, which may run a little past its end.
+    blocks: usize,
+    near: Vec<[f32; BLOCK]>,
+    piece: Vec<[u32; BLOCK]>,
     inside: Vec<bool>,
 }
 
 impl Edges {
-    fn new(edge: &[V2], reach: f32, scale: f32, out: &Canvas) -> Edges {
+    fn new(edge: &[V2], reach: f32, scale: f32, hidden: &impl Fn(usize) -> bool, out: &Canvas) -> Edges {
         let mut room = Rect::empty_at(edge[0]);
         edge.iter().for_each(|p| room.include(*p, 2.0));
         let k = 1.0 / scale;
@@ -310,34 +316,44 @@ impl Edges {
         let row = |y: f32| ((y * scale).floor() as i32 - out.y).clamp(0, out.h as i32) as usize;
         let (x0, y0) = (col(room.x0), row(room.y0));
         let (w, h) = (col(room.x1 + k) - x0, row(room.y1 + k) - y0);
-        let mut e = Edges { x0, y0, w, near: vec![FAR; w * h], piece: vec![0; w * h], inside: vec![false; w * h] };
+        let blocks = w.div_ceil(BLOCK);
+        let size = blocks * h;
+        let mut e = Edges { x0, y0, w, h, blocks, near: vec![[FAR; BLOCK]; size], piece: vec![[0; BLOCK]; size], inside: vec![false; w * h] };
         if w * h == 0 {
             return e;
         }
         let left = (x0 as i32 + out.x) as f32 + 0.5;
+        let across: Vec<[f32; BLOCK]> = (0..blocks).map(|b| std::array::from_fn(|n| (left + (b * BLOCK + n) as f32) * k)).collect();
+        let shown = |x: usize, y: usize| !hidden(beside(out.w, x, y));
+        let open: Vec<bool> = (y0..y0 + h).flat_map(|y| (0..blocks).map(move |b| (x0 + b * BLOCK..(x0 + (b + 1) * BLOCK).min(out.w)).any(|x| shown(x, y)))).collect();
+        // The block a place is in, or the nearest one.
+        let block = |x: f32| (((x * scale - left) * (1.0 / BLOCK as f32)).max(0.0) as usize).min(blocks);
         let mut a = edge[edge.len() - 1];
         for (n, &b) in edge.iter().enumerate() {
             let ab = b - a;
             let long = 1.0 / ab.dot(ab).max(1e-4);
+            let steep = if ab.y.abs() < 1e-3 { 0.0 } else { 1.0 / ab.y };
             for y in row(a.y.min(b.y) - reach).max(y0)..row(a.y.max(b.y) + reach + k).min(y0 + h) {
-                let py = ((y as i32 + out.y) as f32 + 0.5) * k;
+                let wy = ((y as i32 + out.y) as f32 + 0.5) * k - a.y;
                 // Only the stretch of this row that the piece can reach.
-                let part = |y: f32| clamp01((y - a.y) / ab.y);
-                let (p, q) = if ab.y.abs() < 1e-3 { (0.0, 1.0) } else { (part(py - reach), part(py + reach)) };
+                let (p, q) = if steep == 0.0 { (0.0, 1.0) } else { (clamp01((wy - reach) * steep), clamp01((wy + reach) * steep)) };
                 let (p, q) = (a.x + ab.x * p, a.x + ab.x * q);
-                let from = col(p.min(q) - reach).max(x0) - x0;
-                let to = (col(p.max(q) + reach + k).min(x0 + w)).max(x0 + from) - x0;
-                let at = (y - y0) * w;
-                let wy = py - a.y;
-                let slots = e.near[at + from..at + to].iter_mut().zip(&mut e.piece[at + from..at + to]);
-                for (i, (near, piece)) in slots.enumerate() {
-                    let wx = (left + (from + i) as f32) * k - a.x;
-                    let u = ((wx * ab.x + wy * ab.y) * long).max(0.0).min(1.0);
-                    let (ox, oy) = (wx - ab.x * u, wy - ab.y * u);
-                    let d = ox * ox + oy * oy;
-                    let closer = d < *near;
-                    *near = if closer { d } else { *near };
-                    *piece = if closer { n as u32 } else { *piece };
+                let (from, to) = (block(p.min(q) - reach - k), (block(p.max(q) + reach + k) + 1).min(blocks));
+                for b in from..to {
+                    let at = (y - y0) * blocks + b;
+                    if !open[at] {
+                        continue;
+                    }
+                    let (near, piece, px) = (&mut e.near[at], &mut e.piece[at], &across[b]);
+                    for i in 0..BLOCK {
+                        let wx = px[i] - a.x;
+                        let u = ((wx * ab.x + wy * ab.y) * long).max(0.0).min(1.0);
+                        let (ox, oy) = (wx - ab.x * u, wy - ab.y * u);
+                        let d = ox * ox + oy * oy;
+                        let closer = d < near[i];
+                        near[i] = if closer { d } else { near[i] };
+                        piece[i] = if closer { n as u32 } else { piece[i] };
+                    }
                 }
             }
             // Everything to the right of a crossing swaps sides.
@@ -352,7 +368,7 @@ impl Edges {
             }
             a = b;
         }
-        for line in e.inside.chunks_mut(w) {
+        for line in e.inside.chunks_mut(w.max(1)) {
             let mut on = false;
             for slot in line {
                 on ^= *slot;
@@ -361,27 +377,34 @@ impl Edges {
         }
         e
     }
+
+    /// Every pixel in it. Its column and row, the squared distance, the nearest
+    /// piece and whether it is inside.
+    fn pixels(&self) -> impl Iterator<Item = (usize, usize, f32, usize, bool)> + '_ {
+        (0..self.h).flat_map(move |y| {
+            let (near, piece) = (self.near[y * self.blocks..].as_flattened(), self.piece[y * self.blocks..].as_flattened());
+            let inside = &self.inside[y * self.w..][..self.w];
+            let row = inside.iter().zip(near).zip(piece).enumerate();
+            row.map(move |(x, ((inside, near), piece))| (self.x0 + x, self.y0 + y, *near, *piece as usize, *inside))
+        })
+    }
 }
 
-fn paint(s: &Shot, f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
+fn paint(s: &Shot, f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, hidden: &impl Fn(usize) -> bool, out: &mut Canvas) {
     let det = x.x * y.y - x.y * y.x;
     if det.abs() < 1e-3 {
         return;
     }
     let edge: Vec<V2> = f.outline.iter().map(|q| o + x * q.x + y * q.y).collect();
     let size = det.abs().sqrt();
-    let reach = (f.puff.max(f.edge.map_or(0.0, |e| e.1 + 1.0)) * size).max(0.5) + 2.0;
-    let edges = Edges::new(&edge, reach, scale, out);
-    for n in 0..edges.near.len() {
-        let (inside, near) = (edges.inside[n], edges.near[n]);
-        if !inside && near > 4.0 {
+    // Further in than this, nothing depends on the distance.
+    let reach = (f.puff.max(f.edge.map_or(0.0, |e| e.1 + 0.6)) * size).max(2.0) + 0.1;
+    let edges = Edges::new(&edge, reach, scale, hidden, out);
+    for (col, row, near, piece, inside) in edges.pixels() {
+        if !inside && near > 4.0 || hidden(beside(out.w, col, row)) {
             continue;
         }
-        let at = (edges.y0 + n / edges.w, edges.x0 + n % edges.w);
-        let i = at.0 * out.w + at.1;
-        if hidden(i) {
-            continue;
-        }
+        let i = row * out.w + col;
         let far = near.min(reach * reach).sqrt();
         let d = if inside { -far } else { far };
         let halo = clamp01(1.55 - d) * clamp01(d * scale + 1.0) * 0.62 * lerp(0.6, 1.0, f.alpha);
@@ -392,13 +415,12 @@ fn paint(s: &Shot, f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, hidden: &
         if cov <= 0.0 {
             continue;
         }
-        let p = v((at.1 as i32 + out.x) as f32 + 0.5, (at.0 as i32 + out.y) as f32 + 0.5) * (1.0 / scale);
+        let p = v((col as i32 + out.x) as f32 + 0.5, (row as i32 + out.y) as f32 + 0.5) * (1.0 / scale);
         let w = p - o;
         let q = v((w.x * y.y - w.y * y.x) / det, (x.x * w.y - x.y * w.x) / det);
         let k = 1.0 - clamp01(-d / (f.puff * size).max(0.5));
         let mut normal = V2::ZERO;
         if k > 0.0 {
-            let piece = edges.piece[n] as usize;
             let (a, b) = (edge[(piece + edge.len() - 1) % edge.len()], edge[piece]);
             let ab = b - a;
             let off = p - a - ab * clamp01((p - a).dot(ab) / ab.dot(ab).max(1e-4));
@@ -442,5 +464,53 @@ impl Sail {
             }
         }
         c
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Held {
+    Pair,
+    Trails,
+    Middle,
+    OnTail,
+}
+
+/// What the mixer needs to put one on another body.
+impl Sail {
+    pub fn held(&self) -> Held {
+        match (self.on_tail, self.pair, self.trails) {
+            (true, ..) => Held::OnTail,
+            (_, true, _) => Held::Pair,
+            (_, _, true) => Held::Trails,
+            _ => Held::Middle,
+        }
+    }
+    pub fn is_wing(&self) -> bool {
+        self.pair && !self.front && (self.flap > 0.6 || self.alpha < 1.0)
+    }
+    /// Part of the face or the clothes, or hanging under it.
+    pub fn is_own(&self) -> bool {
+        self.shy || self.hangs
+    }
+    pub fn height(&self) -> f32 {
+        self.y
+    }
+    /// How far it reaches from its root to either side.
+    pub fn span(&self) -> f32 {
+        self.outline.iter().map(|p| p.x.abs()).fold(0.0, f32::max) * self.size
+    }
+    /// At another height, with its distance from the middle and its size times these.
+    pub fn moved(mut self, y: f32, out: f32, size: f32) -> Sail {
+        (self.y, self.out, self.size) = (y, self.out * out, self.size * size);
+        self
+    }
+    pub fn dyed(mut self, dye: impl Fn(C3) -> C3) -> Sail {
+        self.colour = dye(self.colour);
+        self.spot_colour = dye(self.spot_colour);
+        self.spot_middle = self.spot_middle.map(&dye);
+        self.edge = self.edge.map(|e| (dye(e.0), e.1));
+        self.core = self.core.map(|e| (dye(e.0), e.1));
+        self.band = self.band.map(|e| (dye(e.0), e.1, e.2));
+        self
     }
 }

@@ -1,4 +1,6 @@
+use crate::diary::{Diary, Moment, Note};
 use crate::math::*;
+use crate::vigil::Vigil;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -107,6 +109,19 @@ impl Food {
     }
 }
 
+/// What it can do with a ball.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Game {
+    Kick,
+    Pounce,
+    Fetch,
+    Juggle,
+}
+
+impl Game {
+    pub const ALL: [Game; 4] = [Game::Kick, Game::Pounce, Game::Fetch, Game::Juggle];
+}
+
 pub const HABIT: f32 = 3.0;
 const DAY: f64 = 86_400.0;
 
@@ -143,6 +158,11 @@ pub struct Mind {
     pub pets: u32,
     pub bed: Option<Bed>,
     pub last_seen: f64,
+    pub diary: Diary,
+    /// How often each game with the ball made somebody join in.
+    pub play: [f32; 4],
+    /// Keeping someone company while they concentrate.
+    pub vigil: Option<Vigil>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +190,9 @@ impl Mind {
             pets: 0,
             bed: None,
             last_seen: unix,
+            diary: Diary::default(),
+            play: [0.0; 4],
+            vigil: None,
         }
     }
 
@@ -177,6 +200,22 @@ impl Mind {
         let mut r = Rng::new(self.seed);
         r.next();
         Quirks { bold: r.f(), lazy: r.f(), nosy: r.f(), silly: r.f() }
+    }
+
+    /// How much it likes each game. It starts with its nature and grows with company.
+    pub fn games(&self) -> [f32; 4] {
+        let q = self.quirks();
+        let born = [0.4 + 1.6 * q.bold, 0.4 + 1.6 * q.nosy, 0.4 + 1.2 * (1.0 - q.lazy), 0.4 + 1.6 * q.silly];
+        [0, 1, 2, 3].map(|i| born[i] + self.play[i])
+    }
+
+    /// Somebody took the ball right after this game.
+    pub fn enjoyed(&mut self, game: Game) {
+        for k in &mut self.play {
+            *k *= 0.95;
+        }
+        self.play[game as usize] = (self.play[game as usize] + 0.7).min(6.0);
+        self.diary.note(Note::Played);
     }
 
     pub fn days_old(&self, unix: f64) -> f32 {
@@ -197,6 +236,7 @@ impl Mind {
         } else {
             (self.energy - dt / (3.2 * 3600.0)).max(0.0)
         };
+        self.diary.live(&Moment { dt, present, hour, unix, seed: self.seed, born: self.born, joy: self.joy });
         let gap = (unix - self.last_seen).clamp(0.0, 60.0 * DAY) as f32 / DAY as f32;
         self.last_seen = unix;
         if gap > 0.0 {
@@ -212,6 +252,7 @@ impl Mind {
 
     pub fn petted(&mut self, place: Option<&str>) {
         self.pets += 1;
+        self.diary.note(Note::Stroke);
         self.joy = (self.joy + 0.25).min(1.0);
         self.neglect = 0.0;
         if let Some(p) = place {
@@ -221,6 +262,7 @@ impl Mind {
 
     pub fn fed(&mut self, food: Food, bytes: u64) {
         self.meals += 1;
+        self.diary.note(Note::Meal(food));
         self.joy = (self.joy + 0.35).min(1.0);
         self.neglect = 0.0;
         let bite = 1.0 + ((bytes as f32 / 1.0e6) + 1.0).ln() * 0.25;
@@ -255,11 +297,11 @@ impl Mind {
         }
         let before = self.lessons[t];
         self.lessons[t] = (before + 1.0).min(12.0);
-        Lesson {
-            trick,
-            after: None,
-            learned: before < HABIT - 0.4 && self.lessons[t] >= HABIT - 0.4,
+        let learned = before < HABIT - 0.4 && self.lessons[t] >= HABIT - 0.4;
+        if learned {
+            self.diary.note(Note::Learned(trick));
         }
+        Lesson { trick, after: None, learned }
     }
 
     pub fn knows(&self, t: Trick) -> bool {
@@ -356,6 +398,13 @@ impl Mind {
         if let Some(b) = &self.bed {
             let _ = writeln!(s, "bed {:.4} {:.1} {}", b.along, b.x, b.app);
         }
+        self.diary.save_today(&mut s);
+        if self.play.iter().any(|k| *k > 0.0) {
+            let _ = writeln!(s, "play {}", list(&self.play));
+        }
+        if let Some(f) = &self.vigil {
+            let _ = writeln!(s, "focus {}", f.save());
+        }
         s
     }
 
@@ -401,17 +450,19 @@ impl Mind {
                 }
                 "hours" => fill(&mut m.hours, rest, 1.0e5),
                 "diet" => fill(&mut m.diet, rest, 1.0e5),
+                "play" => fill(&mut m.play, rest, 6.0),
                 "place" => {
                     if let (Some(k), true) = (num(first), rest.len() > 1 && m.places.len() < 12) {
                         m.places.push((rest[1..].join(" "), k.max(0.0)));
                     }
                 }
+                "focus" => m.vigil = Vigil::load(rest),
                 "bed" => {
                     if let (Some(along), Some(x)) = (num(first), rest.get(1).and_then(|x| num(x))) {
                         m.bed = Some(Bed { app: rest[2..].join(" "), along: clamp01(along), x });
                     }
                 }
-                _ => {}
+                _ => m.diary.load_today(key, rest),
             }
         }
         Some(m)
@@ -444,22 +495,46 @@ mod tests {
         assert_eq!(m.neglect, 0.0);
     }
 
+    /// Versions without a diary write everything but these three lines and skip
+    /// them when they read.
+    #[test]
+    fn saves_from_before_the_diary_still_load() {
+        let mut m = Mind::new(5, 1.79e9);
+        m.live(0.1, true, false, 12.0, 1.8e9);
+        m.petted(None);
+        let new = m.save();
+        let old: String = new.lines().filter(|l| !["today ", "ate ", "wore "].iter().any(|k| l.starts_with(k))).map(|l| format!("{l}\n")).collect();
+        assert_eq!(old.lines().count() + 3, new.lines().count());
+        let mut back = Mind::load(&old).unwrap();
+        assert_eq!(back.save(), old);
+        back.live(0.1, true, false, 12.0, 1.8e9);
+        back.petted(None);
+        assert_eq!((back.pets, back.diary.pages.len()), (2, 0));
+        assert!(back.diary.today_page().text.len() > 20);
+    }
+
     #[test]
     fn saves_survive_a_round_trip_and_damage() {
         let mut m = Mind::new(99, 1000.0);
+        m.live(0.1, true, false, 12.0, 1.8e9);
+        m.diary.looks_like("Red panda");
         m.fed(Food::Pdf, 5_000_000);
         m.reward(Trick::Spin, None);
         m.like_place("windowsterminal", 2.0);
         m.bed = Some(Bed { app: "some app".into(), along: 0.4, x: 300.0 });
+        m.enjoyed(Game::Fetch);
         let text = m.save();
         let back = Mind::load(&text).unwrap();
         assert_eq!(back.save(), text);
+        assert_eq!(back.diary.today, m.diary.today);
         assert!(Mind::load("nonsense").is_none());
         for cut in 0..text.len() {
             if text.is_char_boundary(cut) {
                 let _ = Mind::load(&text[..cut]);
             }
         }
+        let broken = text.replace("today", "today x -9 1e9").replace("ate", "ate -1");
+        Mind::load(&broken).unwrap().diary.today_page();
         let broken = text.replace("mood", "mood nan inf").replace("chain", "chain 999");
         assert!(Mind::load(&broken).unwrap().joy.is_finite());
     }

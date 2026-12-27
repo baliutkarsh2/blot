@@ -1,14 +1,14 @@
 # Blot
 
-[![Blot standing on the words of its own web page](site/card.png)](https://baliutkarsh2.github.io/blot/)
+[![Blot standing on the words of its own web page](site/card.png)](https://blot.ubali.dev/)
 
-**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or [meet it on its web page first](https://baliutkarsh2.github.io/blot/).
+**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or [meet it on its web page first](https://blot.ubali.dev/).
 
 A small creature that lives on your screen, on top of whatever you are doing. It walks along the edges of your windows, falls when you close one, and naps on your terminal.
 
-Drag a file onto it and it eats the file. That only moves the file to the Recycle Bin, so you can always get it back. Click its belly within ten seconds and it hands the file straight back.
+Drag a file onto it and it eats the file. That only moves the file to the Recycle Bin, where it stays until you empty the bin. Click its belly within ten seconds and it hands the file straight back. Anything that would not fit in the bin, or could not come back from it, Blot refuses to eat.
 
-Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and dozens of others. It stays the same pet with the same memories whichever shape it wears.
+Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and dozens of others. You can also mix your own, with the body of one, the head of another and the coat of a third. It stays the same pet with the same memories whichever shape it wears.
 
 ## Getting it
 
@@ -24,11 +24,15 @@ There is no download for a Mac yet.
 
 Stroke it with the mouse and it is happy. Do that right after a trick, three times, and it learns the trick. You can also pick it up and throw it.
 
-Right click it to choose another shape, get an older meal back, turn on calm mode or sound, or stop it from starting with Windows. Press Ctrl+Alt+B to save its last fifteen seconds as a clip in your Pictures folder.
+It has a ball, which bounces off your real windows. When music plays it dances, and when you type it taps along. If you need to get something done, ask it to focus with you. It sits down with a pot of ink and drinks it slowly until the time is up.
+
+It keeps a diary, one page a day, mostly about you. You can give it a name and it will use it there.
+
+Right click it for all of that, and to choose another shape, get an older meal back, turn on calm mode or sound, or stop it from starting with Windows. Press Win+Shift+K to save its last fifteen seconds as a clip in your Pictures folder.
 
 ## What it will never do
 
-It touches only the files you drop on it. It never moves your mouse or your windows, never takes the keyboard and never goes online. It knows that you are typing but never what you type. The [privacy page](PRIVACY.md) says exactly what it notices and what it remembers.
+It touches only the files you drop on it. It never moves your mouse or your windows, never takes the keyboard and never goes online. It knows that you are typing but never what you type, and it knows how loud the music is but never records it. The [privacy page](PRIVACY.md) says exactly what it notices and what it remembers.
 
 ## Building it
 

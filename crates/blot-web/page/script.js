@@ -315,7 +315,7 @@ const TILE = 84;
 function portrait(canvas, i, zoom = .74) {
   const side = Math.round(TILE * devicePixelRatio);
   blot.pose(i);
-  blot.draw_pose(0, zoom * devicePixelRatio, side);
+  blot.draw_pose(0, zoom * devicePixelRatio, side, true);
   paint(canvas, 2, side);
 }
 
@@ -332,7 +332,7 @@ function drawPictures(dt) {
   if (!s) { model = null; return; }
   if (model) {
     const side = Math.round(TILE * devicePixelRatio);
-    blot.draw_pose(dt, .74 * devicePixelRatio, side);
+    blot.draw_pose(dt, .74 * devicePixelRatio, side, true);
     paint(model.canvas, 2, side);
     if ((model.left -= dt) < 0) model = null;
   } else {
@@ -899,6 +899,9 @@ async function begin() {
   if (!(mind && blot.wake(tell(mind)))) blot.hatch(Math.random() * 2 ** 31);
   const shape = shapes.findIndex(s => s.name === look.shape);
   if (shape > 0) blot.wear(shape);
+  const mixed = () => blot.mix_turn_into(tell(location.hash)) && marks(-1);
+  mixed();
+  addEventListener('hashchange', mixed);
   blot.set_calm(look.calm);
   ask();
   addEventListener('resize', resized);

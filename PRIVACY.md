@@ -10,19 +10,21 @@ Blot needs to know a little about your screen to live on it.
 * Where the mouse is and whether a button is held down.
 * That you are typing. It works this out from the time of the last input and cannot tell which key it was.
 * Whether some program is using the microphone, so it can keep quiet. It asks the system and never listens.
+* How loud the sound of your computer is, but only while Blot is in the mood to dance. It reads the same meter that moves the volume bars, looks for a beat in it, and never hears or records the sound itself.
 * Whether something fills the whole screen, whether your computer is saving power, and what time it is.
 
 It never takes a picture of your screen.
 
 ## What it remembers
 
-Blot keeps three small text files. On Windows they are in `%LOCALAPPDATA%\Blot`, and on a Mac they are in `Library/Application Support/Blot` inside your home folder.
+Blot keeps four small text files. On Windows they are in `%LOCALAPPDATA%\Blot`, and on a Mac they are in `Library/Application Support/Blot` inside your home folder.
 
-* `blot.txt` holds its mood, its tricks, what it likes to eat, the hours of the day you are usually around, where it sleeps, and the names of up to twelve programs it likes to sit on.
+* `blot.txt` holds its mood, its tricks, what it likes to eat, the hours of the day you are usually around, where it sleeps, when a focus time you started will end, and the names of up to twelve programs it likes to sit on.
 * `meals.txt` lists up to sixty of the last meals, with the name of each file, the folder it came from, its size, when it was eaten and where it is in the bin. This is how Blot can give a file back.
+* `diary.txt` holds the name you gave it and up to four hundred pages of its diary. A page can say that it ate three pictures or fell off a window, but it never holds the name of a file, a folder, a program or a window. If you save a page as a picture, that picture goes to the Blot folder in your Pictures and nowhere else.
 * `settings.txt` holds the shape you chose and whether calm mode and sound are on.
 
-You can open all three and read them.
+You can open all four and read them.
 
 ## Files you feed it
 
