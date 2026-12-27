@@ -452,7 +452,7 @@ impl App {
             self.held = false;
             self.blot.button_up();
         }
-        let coming = self.eyes.dragging && p.dist(self.blot.position()) < HALO;
+        let coming = self.eyes.dragging && !self.held && p.dist(self.blot.position()) < HALO;
         if self.smelling && !coming && self.bowl.is_none() {
             // The drag went elsewhere and nobody said so.
             self.smelling = false;
@@ -463,9 +463,8 @@ impl App {
         }
         // The mouth opens for a file that is still on its way. Only on Blot itself
         // does the panel take the drag from whatever is below.
-        let near = p.dist(self.blot.position()) < HALO;
-        let feeding = self.eyes.dragging && near && !self.held && self.on_body(p);
-        if near && !feeding && !self.held && self.bowl.is_none() && self.eyes.dragging_files() {
+        let feeding = coming && self.on_body(p);
+        if coming && !feeding && self.bowl.is_none() && self.eyes.dragging_files() {
             self.smelling = true;
             self.blot.food_near(Some((p, Food::Other)));
         }

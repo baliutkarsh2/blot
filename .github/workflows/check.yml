@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: cargo test -p blot-mac
       - run: bash crates/blot-mac/bundle.sh release
       - run: bash crates/blot-mac/bundle.sh puppet && ditto -c -k --keepParent target/BlotTest.app out/BlotTest.zip
       - uses: actions/upload-artifact@v7
@@ -36,10 +35,12 @@ jobs:
           path: |
             out/Blot-Mac.dmg
             out/BlotTest.zip
+      - run: cargo test -p blot-mac -- --nocapture --test-threads=2
 
   # Lives with the packaged app for a few minutes and takes pictures.
   mac-trial:
     needs: mac
+    if: ${{ !cancelled() && needs.mac.result != 'skipped' }}
     strategy:
       fail-fast: false
       matrix:

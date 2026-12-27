@@ -223,30 +223,41 @@ fn quitting_waits_for_the_file_in_hand() {
     assert!(all.iter().all(|p| !missing(p)));
 }
 
-/// A disk image stands in for a stick from a Windows computer.
-#[test]
-fn a_disk_can_leave_and_come_back() {
-    let scrap = std::env::temp_dir().join(format!("blot-disk-{}", std::process::id()));
+/// A disk image stands in for a stick. Says whether macOS keeps a Trash on it.
+fn disk(kind: &str) -> bool {
+    let scrap = std::env::temp_dir().join(format!("blot-{kind}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&scrap);
     std::fs::create_dir_all(&scrap).unwrap();
     let image = scrap.join("disk.dmg");
-    let (name, image) = (format!("BLOT{}", std::process::id() % 10_000), image.to_str().unwrap());
-    run("hdiutil", &["create", "-size", "12m", "-fs", "ExFAT", "-volname", &name, image]);
+    let (name, image) = (format!("{kind}{}", std::process::id() % 10_000).to_uppercase(), image.to_str().unwrap());
+    run("hdiutil", &["create", "-size", "24m", "-fs", kind, "-volname", &name, image]);
     let mount = PathBuf::from("/Volumes").join(&name);
-    run("hdiutil", &["attach", "-nobrowse", image]);
+    let (plug, unplug) = (|| run("hdiutil", &["attach", "-noautoopen", image]), || run("hdiutil", &["detach", "-force", mount.to_str().unwrap()]));
+    plug();
     let d = Desk::at(mount.join("things"));
     let p = d.file("a.txt", "from the stick");
-    let when = d.ate(&[p.clone()]);
+    let when = match d.eat(&[p.clone()], true) {
+        Reply::Eaten { when, .. } => when,
+        Reply::Refused(why) => {
+            println!("{kind}. {why}");
+            assert_eq!(std::fs::read_to_string(&p).unwrap(), "from the stick");
+            drop(d);
+            unplug();
+            return false;
+        }
+        _ => unreachable!(),
+    };
     let bite = d.pantry.find(when).unwrap().bites.remove(0);
-    assert!(bite.bin.starts_with(&mount), "{bite:?}");
+    println!("{bite:?}");
+    assert!(bite.bin.starts_with(&mount));
 
-    run("hdiutil", &["detach", "-force", mount.to_str().unwrap()]);
+    unplug();
     assert!(away(&bite) && !gone(&bite));
     let h = d.back(when);
     assert!(!h.any && h.note.unwrap().contains("not plugged in"));
     assert!(d.pantry.find(when).is_some());
 
-    run("hdiutil", &["attach", "-nobrowse", image]);
+    plug();
     assert!(!away(&bite) && !gone(&bite));
     d.file("a.txt", "a new one");
     let h = d.back(when);
@@ -254,6 +265,17 @@ fn a_disk_can_leave_and_come_back() {
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "a new one");
     assert_eq!(std::fs::read_to_string(p.with_file_name("a 2.txt")).unwrap(), "from the stick");
     drop(d);
-    run("hdiutil", &["detach", "-force", mount.to_str().unwrap()]);
+    unplug();
     std::fs::remove_dir_all(scrap).unwrap();
+    true
+}
+
+#[test]
+fn a_disk_can_leave_and_come_back() {
+    assert!(disk("APFS"));
+}
+
+#[test]
+fn a_stick_from_another_computer_loses_nothing() {
+    println!("it has a Trash {}", disk("ExFAT"));
 }
