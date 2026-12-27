@@ -36,6 +36,10 @@ pub fn changed() -> bool {
 pub fn note_change() {
     CHANGED.store(true, Ordering::Relaxed);
 }
+/// Whether Windows is showing the picture of something that is being dragged.
+pub fn drag_picture() -> bool {
+    unsafe { FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool()) }
+}
 pub fn dragging_window() -> bool {
     MOVING.load(Ordering::Relaxed)
 }

@@ -564,7 +564,8 @@ impl App {
         POINTER.set(p);
         // A button already down over something else belongs to that something.
         let free = !self.senses.button;
-        self.skin.catch(self.held || feeding || touching && free);
+        // The drop arrives a moment after the button came up.
+        self.skin.catch(self.held || feeding || self.let_go.is_some() || touching && free);
         if let Some(t) = &mut self.toy {
             t.catch(&self.blot, p, self.senses.button);
         }

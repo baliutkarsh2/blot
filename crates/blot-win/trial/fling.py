@@ -34,7 +34,7 @@ def where():
 def under(x, y):
     h = u.WindowFromPoint(w.POINT(int(x), int(y))); b = ctypes.create_unicode_buffer(99); u.GetClassNameW(h, b, 99); return b.value
 
-if WHO == 'plain': subprocess.Popen([sys.executable, __file__, 'window']); time.sleep(4)
+if WHO == 'plain': subprocess.Popen([sys.executable, __file__, 'window', '']); time.sleep(4)
 os.makedirs('shots', exist_ok=True); os.makedirs(SPARE, exist_ok=True)
 # Made early, so that nothing is still looking at them when they are thrown.
 for i in range(1, 37): open(f'{SPARE}\\n{i}.txt', 'w').write('hi')
@@ -42,16 +42,18 @@ os.makedirs(FOOD, exist_ok=True); open(FOOD + r'\n0.txt', 'w').write('hi')
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
 win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus(); u.MoveWindow(win.NativeWindowHandle, 60, 40, 760, 480, True); time.sleep(1.5)
 def place(name):
-    for n in (name, name[:-4]):
-        item = win.ListItemControl(Name=n)
-        if item.Exists(1.5, .1): r = item.BoundingRectangle; return r.left + 24, (r.top + r.bottom) / 2
+    for n in (name, name[:-4]) * 3:
+        try:
+            item = win.ListItemControl(Name=n)
+            if item.Exists(.8, .1): r = item.BoundingRectangle; return r.left + 24, (r.top + r.bottom) / 2
+        except Exception as e: print('Explorer did not answer', e, flush=True); time.sleep(.5)
 def carrying():
     h = u.FindWindowW('SysDragImage', None); return bool(h and u.IsWindowVisible(h))
 os.remove(FOOD + r'\n0.txt')
 
 ends = collections.defaultdict(collections.Counter); n = 0
 for turn in range(3):
-    for secs in (.12, .25, .4, .8):
+    for secs in {'quick': (.12, .25), 'easy': (.4, .8)}[sys.argv[2]]:
         for hold in (0, .06, .2):
             n += 1; name = f'n{n}.txt'; p = f'{FOOD}\\{name}'; os.rename(f'{SPARE}\\{name}', p); at = place(name)
             if not at: print('the file did not show up', name, flush=True); ImageGrab.grab().save(f'shots/{n:02}-lost.png'); continue

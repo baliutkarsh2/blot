@@ -49,6 +49,7 @@ jobs:
       fail-fast: false
       matrix:
         who: [blot, plain]
+        hand: [quick, easy]
     steps:
       - uses: actions/checkout@v7
       - if: matrix.who == 'blot'
@@ -60,12 +61,12 @@ jobs:
           New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Blot" | Out-Null
           Set-Content "$env:LOCALAPPDATA\Blot\settings.txt" "calm off`nmet on`nshape Blot"
           if ('${{ matrix.who }}' -eq 'blot') { Start-Process target\release\blot.exe; Start-Sleep 9 }
-      - run: python crates/blot-win/trial/fling.py ${{ matrix.who }}
-        timeout-minutes: 8
+      - run: python crates/blot-win/trial/fling.py ${{ matrix.who }} ${{ matrix.hand }}
+        timeout-minutes: 5
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: fling-${{ matrix.who }}
+          name: fling-${{ matrix.who }}-${{ matrix.hand }}
           path: shots
 
   # Whoever has the last release gets this one, and he still knows them.
