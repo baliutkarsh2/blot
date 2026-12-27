@@ -56,7 +56,7 @@ def words():
 def key(k): u.keybd_event(k, 0, 0, 0); u.keybd_event(k, 0, 2, 0); time.sleep(.25)
 
 shot('00-before')
-os.makedirs(FOOD, exist_ok=True); made = {}
+d = FOOD + r'\album'; os.makedirs(d); open(d + r'\one.txt', 'w').write('one'); made = {}
 for i in range(13):
     p = f'{FOOD}\\letter {i}.txt'; open(p, 'wb').write(b'hello %d\r\n' % i * 900); made[p] = hashlib.sha256(open(p, 'rb').read()).hexdigest()
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
@@ -83,7 +83,6 @@ for i in range(13):
     time.sleep(2.6); back = os.path.exists(p) and hashlib.sha256(open(p, 'rb').read()).hexdigest() == made[p]
     check(f'letter {i} came back the same', back)
 
-d = FOOD + r'\album'; os.makedirs(d); open(d + r'\one.txt', 'w').write('one'); time.sleep(1.5)
 for turn in (1, 2):
     item = find('album')
     if not item: check('found the folder', False); break
@@ -100,8 +99,13 @@ def his_menu():
     h = u.FindWindowW('#32768', None); pid = w.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); him = w.DWORD(); u.GetWindowThreadProcessId(u.FindWindowW('Blot', None), ctypes.byref(him))
     return bool(h) and u.IsWindowVisible(h) and pid.value == him.value
 def right(): u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0)
-for n, late in enumerate([.15, .25, .35, .45, .55]):
-    bx, by, *_ = where(); move(bx, by); time.sleep(.4); right(); time.sleep(.8); key(0x54); time.sleep(.4); key(0x27); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
-    time.sleep(late); top = where()[1]; right(); time.sleep(.6); shot(f'4{n}-in-the-air')
-    check(f'his menu opens {late} s into a hop, {round(by - top)} up', his_menu()); key(0x1B); key(0x1B); time.sleep(2.5)
+def still():
+    # Drops that fly off him make his window bigger, so the smallest one counts.
+    seen = []
+    for _ in range(40): seen.append(where()); time.sleep(.05)
+    return min(seen, key=lambda r: r[2] * r[3])[:2]
+for n, late in enumerate([.1, .15, .2, .25, .3, .35, .4, .45, .5, .55]):
+    bx, by = still(); move(bx, by); time.sleep(.4); right(); time.sleep(.8); key(0x54); time.sleep(.4); key(0x27); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
+    time.sleep(late); r = where(); on = under(bx, by); right(); time.sleep(.6); shot(f'4{n}-in-the-air')
+    check(f'his menu opens {late} s into a hop, pointer {bx, by} on {on}, his window {[round(v) for v in r]}', his_menu()); key(0x1B); key(0x1B); time.sleep(1.5)
 print(read('blot.txt')); print(read('settings.txt')); print('meals:', read('meals.txt')); print(len(fails), 'failed', fails); sys.exit(bool(fails))
