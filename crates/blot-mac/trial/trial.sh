@@ -101,10 +101,10 @@ fi
 kill $src
 
 t "The menu"
-at; echo "a click would go to $("$hands" under "$x" "$y")"; "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu-still
+at; "$hands" button; "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu-still
 ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; sleep .5
-"$hands" move $((x - 200)) $((y - 200)); sleep .3; echo "away from it to $("$hands" under $((x - 200)) $((y - 200)))"
-at; "$hands" move "$x" "$y"; sleep .3; echo "and on it again to $("$hands" under "$x" "$y")"; "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu
+"$hands" move $((x - 200)) $((y - 200)); sleep .3
+at; "$hands" move "$x" "$y"; sleep .3; "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu
 ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; "$hands" click 1200 60; sleep .5
 
 t "Only one"
@@ -146,9 +146,9 @@ ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 say "name Pip"; say "pick 14" 4; shot 18-surprise; grep shape "$play/settings.txt"; say "wear Blot" 3
 say "pick 10" 1; shot 19-ball; sleep 4; shot 19-ball-later; last
 ball() { tail -1 "$play/log.txt" | sed -nE 's/.*ball Some\(V2 \{ x: ([0-9.-]+), y: ([0-9.-]+) \}\).*/\1 \2/p' | awk '{ printf "%d %d", $1, $2 }'; }
-read -r x y <<< "$(ball)"; echo "ball at $x $y, a click would go to $("$hands" under "$x" "$y")"
+read -r x y <<< "$(ball)"; echo "ball at $x $y"
 "$hands" move "$x" "$y"; sleep .4; "$hands" down "$x" "$y"; sleep .2; "$hands" drag $((x - 60)) $((y - 250)) .5; sleep .2; shot 19-ball-in-hand; echo "held at $(ball)"
-"$hands" drag $((x + 60)) $((y - 350)) .1; "$hands" up $((x + 60)) $((y - 350)); sleep .3; shot 19-ball-thrown; sleep 2; echo "came down at $(ball)"
+"$hands" drag $((x + 60)) $((y - 350)) .1; "$hands" up $((x + 60)) $((y - 350)); "$hands" button; sleep .2; shot 19-ball-thrown; sleep 2; echo "came down at $(ball)"
 say "pick 10" 2; say "pick 11" 4; shot 20-focus; say menu; grep '^menu' "$play/log.txt" | tail -18; say "pick 13" 1
 say "pick 8" 2; shot 21-diary; say "pick 9" 2; shot 22-name; ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; sleep .5
 last; head -c 600 "$play/diary.txt"; echo

@@ -25,7 +25,7 @@ fi
 built=()
 for t in "${targets[@]}"; do
     # Older versions of bash trip over an empty list, hence the odd spelling.
-    cargo build --release -p blot-mac --target "$t" ${extra[@]+"${extra[@]}"}
+    cargo build --release --locked -p blot-mac --target "$t" ${extra[@]+"${extra[@]}"}
     built+=("target/$t/release/blot-mac")
 done
 
@@ -41,6 +41,7 @@ for n in 16 32 128 256; do
     sips -z $((n * 2)) $((n * 2)) crates/blot-mac/pack/icon.png --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
 done
 sips -z 512 512 crates/blot-mac/pack/icon.png --out "$icons/icon_512x512.png" >/dev/null
+cp crates/blot-mac/pack/icon.png "$icons/icon_512x512@2x.png"
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Blot.icns"
 
 why="Blot moves the files you drop on it to the Trash, and back when you ask."

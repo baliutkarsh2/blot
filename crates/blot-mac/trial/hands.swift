@@ -16,6 +16,8 @@ func mouse(_ kind: CGEventType, _ p: CGPoint, _ button: CGMouseButton = .left) {
     let e = CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: kind, mouseCursorPosition: p, mouseButton: button)
     e?.setIntegerValueField(.mouseEventClickState, value: 1)
     e?.post(tap: .cghidEventTap)
+    // A program that ends right after this may take the event with it.
+    if kind != .leftMouseDragged && kind != .mouseMoved { usleep(80_000) }
 }
 
 func glide(_ kind: CGEventType, to: CGPoint, over seconds: Double) {
@@ -105,11 +107,8 @@ case "click":
 case "right":
     glide(.mouseMoved, to: point(1), over: 0.3); usleep(150_000)
     mouse(.rightMouseDown, point(1), .right); usleep(70_000); mouse(.rightMouseUp, point(1), .right)
-case "under":
-    // The window that a click here would go to.
-    let p = point(1), n = NSWindow.windowNumber(at: NSPoint(x: p.x, y: NSScreen.screens[0].frame.height - p.y), belowWindowWithWindowNumber: 0)
-    let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
-    print(n, all.first { $0[kCGWindowNumber as String] as? Int == n }?[kCGWindowOwnerName as String] ?? "nobody")
+case "button":
+    print(CGEventSource.buttonState(.combinedSessionState, button: .left) ? "the button is down" : "the button is up")
 case "session":
     print(CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:])
 case "mode":
