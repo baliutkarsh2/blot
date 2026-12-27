@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blot, a little pet that lives on your screen</title>
+<meta name="description" content="Blot walks along the edges of your windows, naps on your terminal and eats the files you are done with. Free and open source for Windows and Mac.">
+<link rel="canonical" href="https://baliutkarsh2.github.io/blot/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Blot, a little pet that lives on your screen">
+<meta property="og:description" content="It walks along your windows, naps on your terminal and eats the files you are done with. Free and open source for Windows and Mac.">
+<meta property="og:url" content="https://baliutkarsh2.github.io/blot/">
+<meta property="og:image" content="https://baliutkarsh2.github.io/blot/card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Blot, a small drop of ink with big eyes, standing on the words of its own headline">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#f6c5c1">
+<link rel="icon" href="icon.png" type="image/png">
+<link rel="preload" href="fonts/bagel-fat-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script type="module" src="site.js"></script>
+</head>
+<body>
+<a class="skip" href="#get">Skip to the download</a>
+
+<header class="top">
+  <a class="name" href="./">Blot</a>
+  <nav aria-label="Main">
+    <a href="#shapes">Shapes</a>
+    <a href="play/">Playground</a>
+    <a href="https://github.com/baliutkarsh2/blot">Source code</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <img class="spare" src="icon.png" alt="" width="84" height="84">
+  <h1><span data-line>A little pet</span> <span data-line>that lives on</span> <span data-line>your screen</span></h1>
+  <div class="pitch">
+    <p>Blot walks along the edges of your windows, falls off when you close one and naps on your terminal. Drop a file on it and it eats the file, which waits in your Recycle Bin in case you change your mind.</p>
+    <div class="gets"><a class="get" data-for="windows" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Download for Windows</a><a class="get" data-for="mac" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg">Download for Mac</a></div>
+    <p class="small">Free and open source. For Windows 11 and for Macs.</p>
+    <button class="plain" id="wake" type="button" hidden>Wake it up</button>
+  </div>
+  <div class="files" id="files" aria-hidden="true"><p id="hint">Drag one onto it</p></div>
+</section>
+
+<section class="shapes" id="shapes">
+  <div class="head">
+    <h2><span data-line>Ink can be drawn as anything</span></h2>
+    <p>Pick one and the pet on this page melts and comes back as it. It is still the same pet, and it keeps everything you taught it.</p>
+    <button class="plain" id="surprise" type="button">Surprise me</button>
+  </div>
+  <div class="wall" id="wall"></div>
+</section>
+
+<section class="life">
+  <h2><span data-line>Three things to try</span></h2>
+  <div class="cards">
+    <article class="card" data-card="notes" data-ledge>
+      <header><h3>Close this window</h3><button class="shut" type="button" aria-label="Close this window">×</button></header>
+      <p>Wait until it is standing up here, then press the cross. It never sees it coming.</p>
+      <button class="plain" id="lift" type="button">Put it up here</button>
+    </article>
+    <article class="card dark" data-card="terminal" data-ledge>
+      <header><h3>Send it to bed</h3></header>
+      <p>Leave your computer alone for a while and it curls up on your terminal. Here you do not have to wait.</p>
+      <button class="plain" id="bed" type="button">Bedtime</button>
+    </article>
+    <article class="card" data-card="school" data-ledge>
+      <header><h3>Teach it a trick</h3></header>
+      <p>Stroke it right after it does something. Three times and it has learned it. <span id="learned">So far it has learned nothing.</span></p>
+      <button class="plain" id="show" type="button">Show me a trick</button>
+    </article>
+  </div>
+</section>
+
+<section class="never">
+  <h2><span data-line>What it will never do</span></h2>
+  <dl>
+    <div><dt>Lose a file</dt><dd>What it eats only ever moves to your Recycle Bin, or to the Trash on a Mac. Press its belly within ten seconds and it hands the file straight back. Anything that cannot go in the bin, it spits out.</dd></div>
+    <div><dt>Read what you type</dt><dd>It perks up when a key goes down and has no idea which one it was. It knows which programs are open, so that it can find your terminal, and never looks at their titles or at what is inside them.</dd></div>
+    <div><dt>Go online</dt><dd>There is no account, no tracking and nothing to sign up for. Everything it remembers stays in one small folder on your computer.</dd></div>
+    <div><dt>Get in the way</dt><dd>It takes up no more room than its own body, and a click beside it goes to whatever is there. It hides during games, films and presentations, and it behaves while you are typing or on a call.</dd></div>
+  </dl>
+</section>
+
+<section class="install" id="get">
+  <h2><span data-line>Bring it home</span></h2>
+  <div class="switch" id="switch" role="group" aria-label="Your computer" hidden>
+    <button type="button" data-pick="windows">On Windows</button><button type="button" data-pick="mac">On a Mac</button>
+  </div>
+  <div class="way" data-way="windows">
+    <ol>
+      <li><strong>Download and open it.</strong> <a href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Blot-Setup.exe</a> is one small file and needs no administrator.</li>
+      <li><strong>Windows will hesitate.</strong> A blue box says it protected your PC, because Blot is new and does not have a paid signature yet. Press <em>More info</em>, then <em>Run anyway</em>.</li>
+      <li><strong>It hatches.</strong> From then on it wakes up with your computer. Right click it to change that, to turn on sound or to turn it into something else.</li>
+    </ol>
+    <figure class="warning" data-ledge data-card="warning">
+      <p><strong>Windows protected your PC</strong></p>
+      <p>An unrecognised app was kept from starting. <u>More info</u></p>
+      <p class="keys"><span>Run anyway</span><span>Don't run</span></p>
+      <figcaption>Roughly what you will see. Run anyway only shows up after you press More info.</figcaption>
+    </figure>
+  </div>
+  <div class="way" data-way="mac">
+    <ol>
+      <li><strong>Download it and drag it into Applications.</strong> <a href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg">Blot-Mac.dmg</a> works on Apple chips and on Intel.</li>
+      <li><strong>Your Mac will hesitate.</strong> Open Blot once and press <em>Done</em> when it is stopped, because it does not have a paid signature yet. Then open System Settings, go to <em>Privacy &amp; Security</em>, scroll down and press <em>Open Anyway</em>.</li>
+      <li><strong>It hatches.</strong> From then on it wakes up with your Mac. Right click it to change that, to turn on sound or to turn it into something else.</li>
+    </ol>
+    <figure class="warning mac" data-ledge data-card="warning">
+      <p><strong>Security</strong></p>
+      <p>Blot was blocked to protect your Mac.</p>
+      <p class="keys"><span>Open Anyway</span></p>
+      <figcaption>Roughly what you will see at the bottom of Privacy &amp; Security. It is there for about an hour after you tried to open Blot.</figcaption>
+    </figure>
+  </div>
+  <dl class="notes">
+    <div><dt>Check the file</dt><dd>Every release lists its <a href="https://github.com/baliutkarsh2/blot/releases/latest">checksums</a>, and GitHub builds it from the public code.</dd></div>
+    <div><dt>Say goodbye</dt><dd>On Windows, remove it in Settings under Apps. On a Mac, quit it and drag it to the Trash.</dd></div>
+    <div><dt>Something odd</dt><dd>Blot is young, and on a Mac younger still. If it does something it should not, <a href="https://github.com/baliutkarsh2/blot/issues">tell us</a> and we will look into it.</dd></div>
+  </dl>
+</section>
+</main>
+
+<footer>
+  <p>Made by Utkarsh Bali</p>
+  <nav aria-label="Small print">
+    <a href="https://github.com/baliutkarsh2/blot">Source code</a>
+    <a href="https://github.com/baliutkarsh2/blot/blob/main/PRIVACY.md">Privacy</a>
+    <a href="https://github.com/baliutkarsh2/blot/blob/main/LICENSE">Licence</a>
+    <a href="https://github.com/baliutkarsh2/blot/issues">Report a problem</a>
+  </nav>
+</footer>
+
+<div class="world" aria-hidden="true"><canvas id="prints"></canvas><canvas id="blot"></canvas></div>
+<p id="say" class="unseen" role="status"></p>
+</body>
+</html>

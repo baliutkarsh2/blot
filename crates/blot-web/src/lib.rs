@@ -86,6 +86,13 @@ pub extern "C" fn screen(w: f32, h: f32, floor: f32) {
     page(|p| p.senses.screens = vec![Screen { full, work: Rect::new(0.0, 0.0, w, floor) }]);
 }
 
+/// The part of a long page that can be seen. Its bottom edge is the floor.
+#[no_mangle]
+pub extern "C" fn view(top: f32, w: f32, h: f32) {
+    let r = Rect::new(0.0, top, w, top + h);
+    page(|p| p.senses.screens = vec![Screen { full: r, work: r }]);
+}
+
 #[no_mangle]
 pub extern "C" fn clear_windows() {
     page(|p| p.senses.windows.clear());
@@ -278,6 +285,16 @@ pub extern "C" fn nap() {
 #[no_mangle]
 pub extern "C" fn climb() {
     with(|b, s| b.climb(s));
+}
+
+#[no_mangle]
+pub extern "C" fn forgive() {
+    with(|b, _| b.forgive());
+}
+
+#[no_mangle]
+pub extern "C" fn drop_in(x: f32, y: f32) {
+    with(|b, _| b.drop_in(v(x, y)));
 }
 
 #[no_mangle]

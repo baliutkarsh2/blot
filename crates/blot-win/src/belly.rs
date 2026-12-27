@@ -12,7 +12,7 @@ use blot_core::{Food, FOODS};
 use windows::Win32::System::Com::*;
 
 use crate::bin::{self, Bite, Miss, Verdict};
-use crate::store::write_whole;
+use crate::store::{write_down, write_whole};
 
 const KEEP: usize = 60;
 
@@ -57,10 +57,11 @@ pub fn brief(s: &str, room: usize) -> String {
     head.iter().chain(&['…']).chain(end).collect()
 }
 
-fn read(text: &str) -> Vec<Meal> {
+fn read(raw: &[u8]) -> Vec<Meal> {
     let mut out: Vec<Meal> = Vec::new();
     // A line without its end was cut off by a power cut and could name anything.
-    for line in text.split_inclusive('\n').filter_map(|l| l.strip_suffix('\n')) {
+    let whole = raw.split_inclusive(|b| *b == b'\n').filter_map(|l| l.strip_suffix(b"\n"));
+    for line in whole.filter_map(|l| std::str::from_utf8(l).ok()) {
         let p: Vec<&str> = line.trim_end_matches('\r').split('\t').collect();
         let [when, food, bytes, from, bin] = p[..] else { continue };
         let (Ok(when), Ok(food), Ok(bytes)) = (when.parse::<u64>(), food.parse::<usize>(), bytes.parse()) else { continue };
@@ -83,8 +84,13 @@ pub struct Meals {
 
 impl Meals {
     pub fn open(file: PathBuf) -> Meals {
-        let list = read(&std::fs::read_to_string(&file).unwrap_or_default());
-        Meals { file, list: Arc::new(Mutex::new(list)) }
+        // An empty list is fine, but if nothing in it makes sense the one before is better.
+        let list = [file.clone(), file.with_extension("old")].iter().find_map(|f| {
+            let raw = std::fs::read(f).ok()?;
+            let list = read(&raw);
+            (raw.is_empty() || !list.is_empty()).then_some(list)
+        });
+        Meals { file, list: Arc::new(Mutex::new(list.unwrap_or_default())) }
     }
 
     fn write(&self, list: &[Meal]) {
@@ -145,7 +151,7 @@ impl Meals {
     /// it is on the list, and a crash right then must not lose sight of it.
     fn plan(&self, when: u64, food: Food, bytes: u64, paths: &[PathBuf]) {
         let paths: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
-        write_whole(&self.plan_file(), &format!("{when}\t{}\t{bytes}\n{paths}", food as usize));
+        let _ = write_down(&self.plan_file(), &format!("{when}\t{}\t{bytes}\n{paths}", food as usize));
     }
     fn plan_file(&self) -> PathBuf {
         self.file.with_file_name("eating.txt")
@@ -615,7 +621,8 @@ mod tests {
             let Reply::Returned { back, stuck, .. } = k.back(1) else { panic!() };
             assert!(stuck.is_empty() && about_returning(&back, &stuck).is_none(), "{back:?}");
             assert!(inner.exists() && other.exists());
-            assert_eq!(std::fs::read_dir(&k.dir).unwrap().count(), 2, "no second copy of the folder");
+            let folders = std::fs::read_dir(&k.dir).unwrap().filter(|e| e.as_ref().unwrap().path().is_dir()).count();
+            assert_eq!(folders, 1, "no second copy of the folder");
         }
     }
 
@@ -687,14 +694,27 @@ mod tests {
         let whole = made_up(1, r"C:\$Recycle.Bin\S-1\$RAAAAAA.pdf");
         let cut = made_up(2, r"C:\$Recycle.Bin\S-1\$RBBBBBB.pdf").lines();
         for n in 0..cut.len() {
-            assert_eq!(read(&format!("{}{}", whole.lines(), &cut[..n])), [whole.clone()]);
+            assert_eq!(read(format!("{}{}", whole.lines(), &cut[..n]).as_bytes()), [whole.clone()]);
         }
-        assert_eq!(read(&format!("{}{cut}", whole.lines())).len(), 2);
-        assert_eq!(read(&format!("garbage\n1\t2\n{}\0\0\0\n", whole.lines())), [whole.clone()]);
+        assert_eq!(read(format!("{}{cut}", whole.lines()).as_bytes()).len(), 2);
+        assert_eq!(read(format!("garbage\n1\t2\n{}\0\0\0", whole.lines()).as_bytes()), [whole.clone()]);
         // The next meal tidies up what was cut.
         std::fs::write(&k.meals.file, format!("{}{}", whole.lines(), &cut[..20])).unwrap();
         Meals::open(k.meals.file.clone()).add(3, Food::Pdf, 1, whole.bites[0].clone());
         assert_eq!(k.on_disk().iter().map(|m| m.when).collect::<Vec<_>>(), [1, 3]);
+
+        // A list that is all damage, or missing, gives way to the one before it.
+        for damage in [Some("\0\0\0\0\0"), None] {
+            k.meals.write(&[whole.clone()]);
+            k.meals.write(&[whole.clone(), made_up(4, "")]);
+            match damage {
+                Some(d) => std::fs::write(&k.meals.file, d).unwrap(),
+                None => std::fs::remove_file(&k.meals.file).unwrap(),
+            }
+            assert_eq!(k.on_disk(), [whole.clone()], "{damage:?}");
+        }
+        k.meals.write(&[]);
+        assert!(k.on_disk().is_empty(), "nothing left is not damage");
     }
 
     #[test]

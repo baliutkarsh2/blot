@@ -224,15 +224,16 @@ fn make() -> Vec<Shape> {
     );
     a.push(
         Shape::new(Farm, "Sheep", 0xf6f1e8)
-            .ring(0x2e272c)
+            .ring(0x8a6248)
             .build(1.06, 0.96, 0.05)
             .fluff(13.0, 3.0)
             .gloss(0.15)
             .mark(Wool(rgb(0xcbbfb2), 11.0))
-            .mark(Front(rgb(0x4a4048), 0.62, -1.5, 14.0))
-            .nose(2.2, 0xe39aa0)
-            .feet(0x4a4048)
-            .part(part(1.3, 6.0, 1.8, 11.0, 3.8, 3.0).out(1.02).colour(0x4a4048).inner(0xc98f95).loose(0.5).mood(0.5).layer(Layer::Front))
+            .mark(Front(rgb(0xecc9a4), 0.62, -1.5, 14.0))
+            .nose(2.4, 0xb8695f)
+            .cheeks(0xf0a294)
+            .feet(0xecc9a4)
+            .part(part(1.3, 6.0, 1.8, 11.0, 3.8, 3.0).out(1.02).colour(0xecc9a4).inner(0xe8a79c).loose(0.5).mood(0.5).layer(Layer::Front))
             .part(part(0.5, 18.0, 0.9, 5.0, 7.0, 6.4).colour(0xfaf6ee).loose(0.1).layer(Layer::Front))
             .part(part(0.0, 19.0, 0.0, 5.0, 8.6, 7.4).colour(0xfaf6ee).loose(0.1).layer(Layer::Front))
             .tail(tail(7.0, 6.0, 6.0, 0xf6f1e8).hook(0.2))
@@ -1267,7 +1268,7 @@ fn myth(a: &mut Vec<Shape>) {
     .loose(0.45)
     .mood(0.1);
     a.push(
-        new("Foxfire", 0x7d3f63)
+        new("Kitsune", 0x7d3f63)
             .build(0.94, 0.94, 0.04)
             .mark(Front(rgb(0xf6dfd3), 0.74, -13.0, 12.5))
             .muzzle(0xf6dfd3)
@@ -1294,12 +1295,12 @@ fn myth(a: &mut Vec<Shape>) {
     a.push(
         new("Yeti", 0xe6f1f7)
             .build(1.12, 1.06, 0.08)
-            .mark(Front(rgb(0x6f9cbd), 0.78, 3.0, 12.5))
-            .mark(Patch(rgb(0x6f9cbd), 0.9, 0.0))
+            .mark(Front(rgb(0x6b4a63), 0.78, 3.0, 12.5))
+            .mark(Patch(rgb(0x6b4a63), 0.9, 0.0))
             .teeth(0.9)
-            .feet(0x6f9cbd)
+            .feet(0x6b4a63)
             .feet_wide(1.25)
-            .part(horns(0x5f7488, 11.0, 3.4, -0.6))
+            .part(horns(0xd9b678, 11.0, 3.4, -0.6))
             .parts([tuft(1.4, 14.0, 1.0), tuft(1.45, 2.0, 1.8), tuft(1.45, -10.0, 2.1), tuft(0.35, 22.0, 0.4), tuft(0.0, 23.0, 0.0)])
             .part(part(1.42, -1.0, 2.35, 16.0, 5.4, 5.0).colour(0xd8e7f0).loose(0.4).mood(0.25).out(0.98))
             .pitch(0.45),
@@ -1465,7 +1466,7 @@ fn odd(a: &mut Vec<Shape>) {
     );
     let pot = |k: f32, c: u32| leaf(c, 30.0, 14.0).size(k).middle(20.0).round().loose(0.7);
     a.push(
-        new("Potkin", 0xc9683f)
+        new("Flowerpot", 0xc9683f)
             .build(0.98, 0.88, -0.42)
             .boxy(0.55)
             .gloss(0.3)
@@ -1492,7 +1493,7 @@ fn odd(a: &mut Vec<Shape>) {
         sail(&s, c).trailing(x, y).tilt(tilt).size(k).core(0x6d3fae, 9.0).veins(&[(-1.0, 21.0), (1.0, 13.0)]).puff(2.0).loose(0.0)
     };
     a.push(
-        new("Druse", 0x565a68)
+        new("Geode", 0x565a68)
             .build(1.1, 0.9, 0.06)
             .boxy(0.5)
             .gloss(0.25)
@@ -1561,7 +1562,7 @@ fn odd(a: &mut Vec<Shape>) {
             .in_front()
     };
     a.push(
-        new("Glimlet", 0xffb95a)
+        new("Lantern", 0xffb95a)
             .build(1.04, 0.96, -0.12)
             .mark(Bands(rgb(0xffcf7e), 7.0))
             .mark(Fade(rgb(0xf2705a)))
@@ -1636,11 +1637,10 @@ fn odd(a: &mut Vec<Shape>) {
         new("Winkle", 0xef6f5b)
             .build(1.04, 0.98, 0.04)
             .eyes(Eyes::One)
-            .mark(Dots(rgb(0xd9574a), 2.4, 10.0))
             .mark(Front(rgb(0xf9c9a5), 0.6, -15.0, 11.0))
             .teeth(0.8)
             .parts([lash(-0.75), lash(0.0), lash(0.75)])
-            .part(part(1.35, 9.0, 1.1, 15.0, 5.0, 1.2).curve(-0.5).inner(0x7a3a78).colour(0xef6f5b).mood(0.6))
+            .part(floppy_ears(0x7a3a78, 17.0))
             .part(arms(0xe0604f))
             .tail(tail(32.0, 5.0, 2.0, 0xef6f5b).rings(0x7a3a78, 5.0).bushy(3.4, 0.95).tip(0x7a3a78, 0.82))
             .pitch(0.85),

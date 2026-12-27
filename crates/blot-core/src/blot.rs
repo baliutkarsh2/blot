@@ -647,6 +647,26 @@ impl Blot {
         self.plan.push_back(Act::Sleep);
     }
 
+    /// Whatever is making it fall right now is nobody's fault.
+    pub fn forgive(&mut self) {
+        if let Act::Hang { blame } | Act::Fall { blame, .. } | Act::Land { blame, .. } = &mut self.act {
+            *blame = false;
+        }
+    }
+
+    /// Lets go of it here, wherever it was.
+    pub fn drop_in(&mut self, at: V2) {
+        self.press = None;
+        self.plan.clear();
+        self.body.shift(at - self.anchor);
+        self.anchor = at;
+        self.vel = V2::ZERO;
+        self.alt = 0.0;
+        self.ledge = None;
+        self.on = On::Air;
+        self.set(Act::Fall { spin: 0.0, blame: false });
+    }
+
     pub fn try_peek(&mut self) -> bool {
         let long = self.ledge.is_some_and(|l| l.len() > 130.0);
         if long && matches!(self.on, On::Edge(_)) {
