@@ -9,6 +9,8 @@ pub mod store;
 #[cfg(target_os = "macos")]
 pub mod app;
 #[cfg(target_os = "macos")]
+pub mod book;
+#[cfg(target_os = "macos")]
 pub mod eyes;
 #[cfg(target_os = "macos")]
 pub mod hotkey;
@@ -16,6 +18,8 @@ pub mod hotkey;
 pub mod panel;
 #[cfg(all(target_os = "macos", feature = "puppet"))]
 pub mod puppet;
+#[cfg(target_os = "macos")]
+pub mod toy;
 #[cfg(target_os = "macos")]
 pub mod trash;
 #[cfg(target_os = "macos")]

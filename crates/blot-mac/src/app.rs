@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 use block2::RcBlock;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
-use blot_core::{shapes, Act, Blot, Event, Food, On, Senses, Trick, V2};
+use blot_core::mix::Recipe;
+use blot_core::{shapes, Act, Blot, Event, Food, On, Senses, Shape, Trick, V2};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
@@ -25,8 +26,9 @@ use crate::menu::{self, Item, Login, Pick};
 use crate::panel::{self, Panel};
 use crate::store::{Pantry, Settings, Store};
 use crate::trash::{self, Job, Reply, Stomach};
+use crate::toy::Toy;
 use crate::voice::Voice;
-use crate::{eyes, hotkey, place};
+use crate::{book, eyes, hotkey, place};
 
 /// How far away Blot notices that a file is coming and opens its mouth.
 const HALO: f32 = 74.0;
@@ -44,6 +46,7 @@ pub enum Msg {
     ScreenOff(bool),
     Away(bool),
     Display,
+    Named(String),
 }
 
 thread_local! {
@@ -197,6 +200,10 @@ pub(crate) struct App {
     skin: Panel,
     prints: Panel,
     printed: Instant,
+    /// Made when the ball is taken out for the first time.
+    toy: Option<Toy>,
+    /// The diary, once it has been opened.
+    book: Option<Retained<NSWindow>>,
     voice: Voice,
     settings: Settings,
     pantry: Pantry,
@@ -305,6 +312,7 @@ impl App {
             Some(m) => Blot::wake(m, &senses),
             None => Blot::hatch((senses.unix * 1000.0) as u64, &senses),
         };
+        store.read_diary(&mut blot.mind.diary);
         blot.calm = settings.calm;
         let status = status_item(mtm, &keeper, icon());
         blot.wear(settings.shape);
@@ -344,6 +352,8 @@ impl App {
             skin,
             prints,
             printed: now,
+            toy: None,
+            book: None,
             voice: Voice::default(),
             settings,
             bowl: None,
@@ -395,6 +405,8 @@ impl App {
             self.eyes.locked = eyes::locked();
         }
         if self.screen_off || self.elsewhere || self.eyes.locked || self.away_until.is_some() {
+            self.eyes.clocks(&mut self.senses);
+            self.ring();
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -404,6 +416,7 @@ impl App {
         self.eyes.look(&mut self.senses, on, self.blot.asleep());
         #[cfg(feature = "puppet")]
         crate::puppet::act(self);
+        self.ring();
         if self.eyes.busy {
             return self.vanish(700);
         }
@@ -437,9 +450,20 @@ impl App {
         Duration::from_secs_f32(place::pace(1.0 / fps, away))
     }
 
+    /// Says that the time to focus is over, also when Blot cannot be seen.
+    fn ring(&mut self) {
+        if self.blot.rings(&self.senses) {
+            self.note = Some("Time is up. That went well, so stretch a little".into());
+        }
+    }
+
     fn vanish(&mut self, ms: u64) -> Duration {
+        self.blot.drop_ball(&self.senses);
         self.skin.hide();
         self.prints.hide();
+        if let Some(t) = &mut self.toy {
+            t.hide();
+        }
         self.last = Instant::now();
         Duration::from_millis(ms)
     }
@@ -452,7 +476,11 @@ impl App {
             self.held = false;
             self.blot.button_up();
         }
-        let coming = self.eyes.dragging && !self.held && p.dist(self.blot.position()) < HALO;
+        if self.blot.ball_held() && !self.senses.button {
+            self.blot.drop_ball(&self.senses);
+        }
+        let busy = self.held || self.blot.ball_held();
+        let coming = self.eyes.dragging && !busy && p.dist(self.blot.position()) < HALO;
         if self.smelling && !coming && self.bowl.is_none() {
             // The drag went elsewhere and nobody said so.
             self.smelling = false;
@@ -473,6 +501,9 @@ impl App {
         // A button already down over something else belongs to that something.
         let free = !self.senses.button;
         self.skin.catch(self.held || feeding || touching && free);
+        if let Some(t) = &mut self.toy {
+            t.catch(&self.blot, p, self.senses.button);
+        }
     }
 
     pub(crate) fn on_body(&self, p: V2) -> bool {
@@ -488,7 +519,11 @@ impl App {
             self.behind = behind;
             match behind {
                 Some(w) => self.skin.just_behind(w),
-                None => self.skin.to_front(),
+                None => {
+                    self.toy.iter().for_each(Toy::raise_shadow);
+                    self.skin.to_front();
+                    self.toy.iter().for_each(Toy::raise_ball);
+                }
             }
         }
     }
@@ -497,6 +532,9 @@ impl App {
         let k = self.eyes.sharpness(self.blot.position());
         self.painter.draw(&self.blot.shot(), k, &mut self.canvas);
         self.skin.show(&self.canvas, k, self.eyes.tall);
+        if let Some(t) = &mut self.toy {
+            t.draw(&self.blot, k, self.eyes.tall);
+        }
 
         if self.blot.marks.is_empty() {
             self.prints.hide();
@@ -523,11 +561,13 @@ impl App {
                 self.blot.food_near(None);
             }
             Msg::Dropped(p, paths) => self.chew(p, paths),
+            Msg::Press(p) if self.blot.grab_ball(p) => {}
             Msg::Press(p) => {
                 self.held = true;
                 self.blot.button_down(p);
             }
             Msg::Release => {
+                self.blot.drop_ball(&self.senses);
                 if std::mem::take(&mut self.held) {
                     self.blot.button_up();
                 }
@@ -544,6 +584,14 @@ impl App {
                 self.eyes.note_change();
                 // Footprints would hang in the air where the floor used to be.
                 self.blot.marks.clear();
+                if let Some(t) = &mut self.toy {
+                    t.look_again();
+                }
+            }
+            Msg::Named(name) => {
+                self.blot.mind.diary.call_it(&name);
+                self.blot.perform(Trick::Hop);
+                self.save();
             }
         }
     }
@@ -551,6 +599,11 @@ impl App {
     fn save(&mut self) {
         (self.saved, self.want_save) = (Instant::now(), false);
         self.blot.remember_bed(&self.senses);
+        // The diary goes first. If the power fails in between, a day is still open
+        // that already has its page, and that is noticed.
+        if std::mem::take(&mut self.blot.mind.diary.changed) {
+            self.store.save_diary(&self.blot.mind.diary);
+        }
         self.store.save_mind(&self.blot.mind);
     }
 
@@ -629,6 +682,7 @@ impl App {
         // Those on a disk that is not plugged in are kept, but there is no point in showing them.
         meals.retain(|m| !m.bites.iter().all(trash::away));
         self.listed = meals.iter().map(|m| m.when).collect();
+        let diary = &self.blot.mind.diary;
         menu::items(&menu::State {
             note: self.note.as_deref(),
             meals: &meals,
@@ -642,6 +696,11 @@ impl App {
             },
             away: self.away_until.is_some(),
             shape: self.settings.shape,
+            who: diary.who(),
+            named: !diary.name.is_empty(),
+            occasion: diary.occasion(),
+            ball_out: self.blot.ball_out(),
+            focus: self.blot.focus_left(self.senses.unix),
         })
     }
 
@@ -686,12 +745,42 @@ impl App {
             }
             Pick::Shape(n) => {
                 if let Some(s) = shapes::all().get(n) {
-                    self.settings.shape = s;
-                    self.store.save_settings(self.settings);
-                    self.blot.turn_into(s);
+                    self.become_a(s);
                 }
             }
+            Pick::Surprise => self.become_a(Recipe::random(self.now() as u32).shape()),
+            Pick::Diary => {
+                if let Some(old) = self.book.take() {
+                    old.close();
+                }
+                self.book = Some(book::open(self.mtm, &self.blot.mind.diary));
+            }
+            Pick::Name => {
+                // The question waits for an answer, so let this borrow end first.
+                let (mtm, name) = (self.mtm, self.blot.mind.diary.name.clone());
+                let block = RcBlock::new(move || book::ask_name(mtm, &name));
+                unsafe { NSRunLoop::mainRunLoop().performBlock(&block) };
+            }
+            Pick::Ball if self.blot.ball_out() => self.blot.put_away_ball(),
+            Pick::Ball => {
+                let mtm = self.mtm;
+                self.toy.get_or_insert_with(|| Toy::new(mtm));
+                self.away_until = None;
+                self.blot.take_out_ball(&self.senses);
+                self.raised -= Duration::from_secs(2);
+            }
+            Pick::Focus | Pick::FocusLong => {
+                self.away_until = None;
+                self.blot.focus(if p == Pick::Focus { 1500.0 } else { 3000.0 }, &self.senses);
+            }
+            Pick::Unfocus => self.blot.stop_focus(),
         }
+    }
+
+    fn become_a(&mut self, s: &'static Shape) {
+        self.settings.shape = s;
+        self.store.save_settings(self.settings);
+        self.blot.turn_into(s);
     }
 
     /// Starts with the Mac from the first day. Only once, so whoever turns it off

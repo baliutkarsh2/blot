@@ -238,7 +238,13 @@ impl Eyes {
         s.typed = since(CGEventType::KeyDown) <= self.quickly.elapsed().as_secs_f64();
         s.idle = since(ANYTHING) as f32;
         self.quickly = Instant::now();
-        s.unix = self.clock.tell(wall(), steady());
+        self.clocks(s);
+    }
+
+    /// Time goes on while nobody can see Blot.
+    pub fn clocks(&mut self, s: &mut Senses) {
+        s.up = steady();
+        s.unix = self.clock.tell(wall(), s.up);
     }
 
     fn screens(&mut self) -> Vec<Screen> {

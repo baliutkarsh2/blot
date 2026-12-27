@@ -14,6 +14,14 @@ pub enum Pick {
     Login,
     Break,
     Quit,
+    Diary,
+    Name,
+    Ball,
+    Focus,
+    FocusLong,
+    Unfocus,
+    /// A mix of four others that nobody chose.
+    Surprise,
     /// One from the list that was shown.
     Meal(usize),
     Shape(usize),
@@ -36,6 +44,13 @@ impl Pick {
             Pick::Login => 5,
             Pick::Break => 6,
             Pick::Quit => 7,
+            Pick::Diary => 8,
+            Pick::Name => 9,
+            Pick::Ball => 10,
+            Pick::Focus => 11,
+            Pick::FocusLong => 12,
+            Pick::Unfocus => 13,
+            Pick::Surprise => 14,
             Pick::Meal(n) => MEAL + n as isize,
             Pick::Shape(n) => SHAPE + n as isize,
         }
@@ -49,6 +64,13 @@ impl Pick {
             5 => Pick::Login,
             6 => Pick::Break,
             7 => Pick::Quit,
+            8 => Pick::Diary,
+            9 => Pick::Name,
+            10 => Pick::Ball,
+            11 => Pick::Focus,
+            12 => Pick::FocusLong,
+            13 => Pick::Unfocus,
+            14 => Pick::Surprise,
             SHAPE.. => Pick::Shape((t - SHAPE) as usize),
             MEAL.. => Pick::Meal((t - MEAL) as usize),
             _ => return None,
@@ -83,12 +105,23 @@ pub struct State<'a> {
     pub login: Login,
     pub away: bool,
     pub shape: &'static Shape,
+    /// What it is called, and whether somebody chose that.
+    pub who: &'a str,
+    pub named: bool,
+    /// What today is, on days that matter.
+    pub occasion: Option<String>,
+    pub ball_out: bool,
+    /// Seconds of focusing left.
+    pub focus: Option<f32>,
 }
 
 pub fn items(s: &State) -> Vec<Item> {
     let mut out = Vec::new();
     if let Some(n) = s.note {
         out.extend([Item::Note(n.into()), Item::Line]);
+    }
+    if let Some(day) = &s.occasion {
+        out.extend([Item::Note(day.clone()), Item::Line]);
     }
     let mut meals: Vec<Item> = (0..s.meals.len())
         .rev()
@@ -108,6 +141,17 @@ pub fn items(s: &State) -> Vec<Item> {
     out.extend([
         Item::More("Turn into".into(), wardrobe(s.shape)),
         Item::Line,
+        Item::Do(Pick::Diary, format!("Read {}'s diary", s.who)),
+        Item::Do(Pick::Name, if s.named { "Change its name" } else { "Give it a name" }.into()),
+        Item::Do(Pick::Ball, if s.ball_out { "Put the ball away" } else { "Take out the ball" }.into()),
+        match s.focus {
+            Some(left) => Item::Do(Pick::Unfocus, format!("Stop focusing, {}", still(left))),
+            None => Item::More(
+                "Focus together".into(),
+                vec![Item::Do(Pick::Focus, "25 minutes".into()), Item::Do(Pick::FocusLong, "50 minutes".into())],
+            ),
+        },
+        Item::Line,
         Item::Do(Pick::Clip, "Save the last 15 seconds".into()),
         Item::Do(Pick::Clips, "Show saved clips".into()),
         Item::Line,
@@ -124,9 +168,16 @@ pub fn items(s: &State) -> Vec<Item> {
     out
 }
 
+fn still(left: f32) -> String {
+    match (left / 60.0).ceil() as u32 {
+        0 | 1 => "1 minute left".into(),
+        n => format!("{n} minutes left"),
+    }
+}
+
 /// Every shape, grouped by pack. A pack with a single shape needs no group.
 fn wardrobe(now: &'static Shape) -> Vec<Item> {
-    let mut out = Vec::new();
+    let mut out = vec![Item::Do(Pick::Surprise, "A surprise mix".into()), Item::Line];
     for pack in PACKS {
         let mut group: Vec<Item> = shapes::all()
             .iter()
@@ -169,7 +220,21 @@ mod tests {
     use blot_core::Food;
 
     fn state(meals: &[Meal]) -> State<'_> {
-        State { note: None, meals, now: 200_000, calm: false, sound: true, login: Login::Off, away: false, shape: shapes::blot() }
+        State {
+            note: None,
+            meals,
+            now: 200_000,
+            calm: false,
+            sound: true,
+            login: Login::Off,
+            away: false,
+            shape: shapes::blot(),
+            who: "Blot",
+            named: false,
+            occasion: None,
+            ball_out: false,
+            focus: None,
+        }
     }
 
     #[test]
@@ -230,6 +295,17 @@ mod tests {
     fn it_only_offers_to_start_at_login_from_a_real_home() {
         let has = |login| items(&State { login, ..state(&[]) }).iter().any(|i| matches!(i, Item::Check(Pick::Login, ..)));
         assert!(has(Login::On) && has(Login::Off) && !has(Login::Homeless));
+    }
+
+    #[test]
+    fn it_talks_about_the_day_and_the_one_it_belongs_to() {
+        let s = State { who: "Pip", named: true, occasion: Some("Pip is one week old today".into()), focus: Some(61.0), ..state(&[]) };
+        let all = items(&s);
+        assert_eq!(all[0], Item::Note("Pip is one week old today".into()));
+        for (pick, text) in [(Pick::Diary, "Read Pip's diary"), (Pick::Name, "Change its name"), (Pick::Unfocus, "Stop focusing, 2 minutes left")] {
+            assert!(all.contains(&Item::Do(pick, text.into())), "{text}");
+            assert_eq!(Pick::from_tag(pick.tag()), Some(pick));
+        }
     }
 
     #[test]

@@ -6,7 +6,7 @@ It needs macOS 14 or later and runs on Apple and Intel chips.
 
 ## Opening it the first time
 
-Blot is not signed with a paid Apple account, so macOS stops it once. Drag it into Applications and try to open it. Press Done. Then go to System Settings, open Privacy & Security, scroll down and press Open Anyway. Say yes once more and enter your password. That button stays for about an hour after you tried. [Apple explains it here](https://support.apple.com/en-us/102445).
+Blot is not signed with a paid Apple account, so macOS stops it once. Drag it into Applications and try to open it. Press Done, and not Move to Trash. Then go to System Settings, open Privacy & Security, scroll down and press Open Anyway. Say yes once more and enter your password. That button stays for about an hour after you tried. [Apple explains it here](https://support.apple.com/en-us/102445).
 
 ## Building it
 

@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use blot_core::{shapes, Food, Mind, Shape, FOODS};
+use blot_core::{shapes, Diary, Food, Mind, Shape, FOODS};
 
 const KEEP_MEALS: usize = 60;
 
@@ -236,6 +236,19 @@ impl Store {
         write_whole(&self.home.join("blot.txt"), &m.save());
     }
 
+    /// A diary that cannot be read is put aside and not written over.
+    pub fn read_diary(&self, d: &mut Diary) {
+        let (text, mut new) = (self.read("diary.txt"), d.clone());
+        if new.load(&text).is_some() {
+            *d = new;
+        } else {
+            let _ = std::fs::rename(self.home.join("diary.txt"), self.home.join("diary unread.txt"));
+        }
+    }
+    pub fn save_diary(&self, d: &Diary) {
+        write_whole(&self.home.join("diary.txt"), &d.save());
+    }
+
     pub fn settings(&self) -> Settings {
         Settings::read(&self.read("settings.txt"))
     }
@@ -262,6 +275,26 @@ mod tests {
     fn meal(when: u64, names: &[&str]) -> Meal {
         let bite = |n: &&str| Bite { from: format!("/Users/sam/{n}").into(), bin: format!("/Users/sam/.Trash/{n}").into(), made: 77 };
         Meal { when, food: Food::Pdf, bytes: 12, bites: names.iter().map(bite).collect() }
+    }
+
+    #[test]
+    fn the_diary_is_kept_and_a_broken_one_is_put_aside() {
+        let home = std::env::temp_dir().join(format!("blot-diary-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let store = Store { home: home.clone() };
+        let mut d = Diary::default();
+        store.read_diary(&mut d);
+        d.call_it("Pip");
+        store.save_diary(&d);
+        let mut back = Diary::default();
+        store.read_diary(&mut back);
+        assert_eq!(back.who(), "Pip");
+
+        std::fs::write(home.join("diary.txt"), "nonsense").unwrap();
+        store.read_diary(&mut back);
+        assert_eq!(back.who(), "Pip");
+        assert_eq!(std::fs::read_to_string(home.join("diary unread.txt")).unwrap(), "nonsense");
+        std::fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

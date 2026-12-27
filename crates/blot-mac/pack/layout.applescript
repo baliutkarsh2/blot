@@ -15,7 +15,7 @@ tell application "Finder"
             set background picture of look to file ".background:back.png"
             set position of item "Blot.app" to {170, 170}
             set position of item "Applications" to {470, 170}
-            set position of item "If macOS stops Blot.txt" to {530, 346}
+            set position of item "If macOS stops Blot.txt" to {540, 346}
             update without registering applications
             delay 2
             close

@@ -82,6 +82,7 @@ pub(crate) fn act(app: &mut App) {
                 }
             }
             "nap" => app.blot.nap(),
+            "name" => post(Msg::Named(rest.into())),
             "screen" => post(Msg::ScreenOff(rest == "off")),
             "away" => post(Msg::Away(rest == "on")),
             "display" => post(Msg::Display),
@@ -100,7 +101,7 @@ pub(crate) fn act(app: &mut App) {
             s.said = Some(Instant::now());
             let p = app.blot.position();
             let (act, on) = (&app.blot.act, &app.blot.on);
-            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} note {:?}", p.x, p.y, app.blot.can_undo(), app.note));
+            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} ball {:?} note {:?}", p.x, p.y, app.blot.can_undo(), app.blot.ball().map(|b| b.shown()), app.note));
         }
     });
 }

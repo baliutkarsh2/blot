@@ -33,7 +33,7 @@ class Source: NSView, NSDraggingSource {
     init(_ file: URL, _ frame: NSRect) { self.file = file; super.init(frame: frame) }
     required init?(coder: NSCoder) { fatalError() }
     func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation { [.copy, .move, .generic, .link] }
-    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { print("drag ended with \(operation.rawValue)"); fflush(stdout) }
+    func draggingSession(_ s: NSDraggingSession, endedAt p: NSPoint, operation: NSDragOperation) { dragging = false; print("drag ended with \(operation.rawValue)"); fflush(stdout) }
     override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true }
     override func mouseDown(with e: NSEvent) {}
     override func mouseDragged(with e: NSEvent) {
@@ -105,6 +105,11 @@ case "click":
 case "right":
     glide(.mouseMoved, to: point(1), over: 0.3); usleep(150_000)
     mouse(.rightMouseDown, point(1), .right); usleep(70_000); mouse(.rightMouseUp, point(1), .right)
+case "under":
+    // The window that a click here would go to.
+    let p = point(1), n = NSWindow.windowNumber(at: NSPoint(x: p.x, y: NSScreen.screens[0].frame.height - p.y), belowWindowWithWindowNumber: 0)
+    let all = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    print(n, all.first { $0[kCGWindowNumber as String] as? Int == n }?[kCGWindowOwnerName as String] ?? "nobody")
 case "session":
     print(CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:])
 case "mode":
