@@ -1,53 +1,102 @@
 //! Everything that touches a real file. Files are only ever moved to the Trash,
 //! by the one macOS call that can do nothing else.
 
+use std::ffi::{c_char, CString};
+use std::io::{Error, ErrorKind};
 use std::os::macos::fs::MetadataExt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use blot_core::Food;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2_foundation::*;
 
-use crate::rules::{self, Facts, Kind, Places, Verdict};
-use crate::store::{user_home, Bite, Meal};
+use crate::rules::{self, Facts, Kind, Outcome, Places, Verdict};
+use crate::store::{user_home, Bite, Pantry};
 
 // From sys/stat.h. Locked by the person, or protected by macOS.
 const LOCKED: u32 = 0x0000_0002 | 0x0000_0004 | 0x0002_0000 | 0x0008_0000 | 0x0010_0000;
 const HIDDEN: u32 = 0x0000_8000;
+/// Only the name is here. The rest is in iCloud or a service like it.
+const DATALESS: u32 = 0x4000_0000;
+
+unsafe extern "C" {
+    fn renamex_np(from: *const c_char, to: *const c_char, flags: u32) -> i32;
+}
+/// Fail if the new name is taken.
+const RENAME_EXCL: u32 = 4;
 
 pub enum Job {
     Eat { paths: Vec<PathBuf>, sure: bool, when: u64 },
-    Return(Meal),
+    Return { when: u64 },
 }
 
 pub enum Reply {
     Refused(String),
     Ask(Vec<PathBuf>),
-    /// What went to the Trash, and how much had to be left behind.
-    Eaten { meal: Meal, left: usize },
-    Returned { meal: Meal, still_gone: Vec<Bite> },
+    Eaten { when: u64, food: Food, bytes: u64, note: Option<String> },
+    Returned(Homecoming),
 }
 
-/// Files are handled away from the animation so it never stutters.
-pub fn stomach() -> (Sender<Job>, Receiver<Reply>) {
-    let (jobs, inbox) = channel::<Job>();
-    let (out, replies) = channel();
-    std::thread::spawn(move || {
-        for job in inbox {
-            let reply = autoreleasepool(|_| match job {
-                Job::Eat { paths, sure, when } => digest(paths, sure, when),
-                Job::Return(meal) => {
-                    let still_gone = meal.bites.iter().filter(|b| restore(b).is_err()).cloned().collect();
-                    Reply::Returned { meal, still_gone }
+/// How giving a meal back went.
+#[derive(Default)]
+pub struct Homecoming {
+    /// At least one thing is back.
+    pub any: bool,
+    pub note: Option<String>,
+    /// Worth showing in Finder, because it is not where the person would look.
+    pub show: Vec<PathBuf>,
+}
+
+/// Files are handled on a thread of their own so the animation never stutters.
+pub struct Stomach {
+    jobs: Option<Sender<Job>>,
+    replies: Receiver<Reply>,
+    /// Set when Blot has to leave. The file in hand is finished and no other begun.
+    leaving: Arc<AtomicBool>,
+}
+
+impl Stomach {
+    pub fn new(pantry: Pantry) -> Stomach {
+        let (jobs, inbox) = channel::<Job>();
+        let (out, replies) = channel();
+        let leaving = Arc::new(AtomicBool::new(false));
+        let stop = leaving.clone();
+        std::thread::spawn(move || {
+            for job in inbox {
+                let reply = autoreleasepool(|_| match job {
+                    Job::Eat { paths, sure, when } => digest(paths, sure, when, &pantry, &stop),
+                    Job::Return { when } => bring_back(when, &pantry),
+                });
+                if out.send(reply).is_err() {
+                    break;
                 }
-            });
-            if out.send(reply).is_err() {
-                break;
             }
+        });
+        Stomach { jobs: Some(jobs), replies, leaving }
+    }
+
+    pub fn send(&self, job: Job) {
+        if let Some(j) = &self.jobs {
+            let _ = j.send(job);
         }
-    });
-    (jobs, replies)
+    }
+
+    pub fn reply(&self) -> Option<Reply> {
+        self.replies.try_recv().ok()
+    }
+
+    /// Waits for the file in hand, but not for ever.
+    pub fn finish(&mut self, longest: Duration) {
+        self.leaving.store(true, Ordering::SeqCst);
+        self.jobs = None;
+        let end = Instant::now() + longest;
+        while self.replies.recv_timeout(end.saturating_duration_since(Instant::now())).is_ok() {}
+    }
 }
 
 pub fn taste(paths: &[PathBuf]) -> Food {
@@ -55,49 +104,72 @@ pub fn taste(paths: &[PathBuf]) -> Food {
     rules::taste(first.as_ref().map(|(p, dir)| (p.as_ref(), *dir)))
 }
 
-fn digest(paths: Vec<PathBuf>, sure: bool, when: u64) -> Reply {
+fn name(p: &Path) -> String {
+    p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into()
+}
+
+fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, stop: &AtomicBool) -> Reply {
+    let no = |why: &str| Reply::Refused(format!("It left that alone, {why}"));
+    let paths = rules::outermost(&dropped);
     let mut facts = Vec::with_capacity(paths.len());
     for p in &paths {
         match look_at(p) {
             Ok(f) => facts.push(f),
-            Err(why) => return Reply::Refused(why.into()),
+            Err(why) => return no(why),
         }
     }
     let (verdict, bytes) = rules::judge(&facts, &places());
     match verdict {
-        Verdict::No(why) => return Reply::Refused(why.into()),
-        Verdict::AskTwice if !sure => return Reply::Ask(paths),
+        Verdict::No(why) => return no(why),
+        Verdict::AskTwice if !sure => return Reply::Ask(dropped),
         _ => {}
     }
     let food = taste(&paths);
-    let mut bites = Vec::new();
-    let mut why = String::new();
-    for p in &paths {
+    let when = pantry.fresh(when);
+    let mut o = Outcome::default();
+    for (n, p) in paths.iter().enumerate() {
+        if stop.load(Ordering::SeqCst) {
+            (o.left, o.why) = (o.left + paths.len() - n, "it had to go".into());
+            break;
+        }
         match recycle(p) {
-            Ok(bin) => bites.push(Bite { from: p.clone(), bin }),
-            Err(e) => why = e,
+            Ok(Some(bite)) => {
+                pantry.add(when, food, bytes, bite);
+                o.eaten += 1;
+            }
+            Ok(None) => o.loose.push(name(p)),
+            Err(_) if missing(p) => o.lost.push(name(p)),
+            Err(why) => (o.left, o.why) = (o.left + 1, why),
         }
     }
-    if bites.is_empty() {
-        return Reply::Refused(why);
+    pantry.tidy();
+    match o.eaten + o.loose.len() {
+        0 => Reply::Refused(o.note().unwrap_or_default()),
+        _ => Reply::Eaten { when, food, bytes, note: o.note() },
     }
-    let left = paths.len() - bites.len();
-    Reply::Eaten { meal: Meal { when, food, bytes, bites }, left }
 }
 
 fn real(p: &Path) -> String {
     std::fs::canonicalize(p).unwrap_or_else(|_| p.into()).to_string_lossy().into()
 }
 
-fn places() -> Places {
+/// Blot.app itself, or the bare program when it runs without one.
+pub fn bundle() -> PathBuf {
     let app = std::env::current_exe().unwrap_or_default();
-    // The program sits three folders down inside Blot.app.
-    let bundle = app.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).unwrap_or(&app);
-    Places { home: real(&user_home()), temp: real(&std::env::temp_dir()), me: real(bundle) }
+    app.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).unwrap_or(&app).into()
+}
+
+fn places() -> Places {
+    Places { home: real(&user_home()), temp: real(&std::env::temp_dir()), me: real(&bundle()) }
+}
+
+fn missing(p: &Path) -> bool {
+    matches!(std::fs::symlink_metadata(p), Err(e) if e.kind() == ErrorKind::NotFound)
 }
 
 fn look_at(p: &Path) -> Result<Facts, &'static str> {
-    let meta = std::fs::symlink_metadata(p).map_err(|_| "not there, or macOS will not let Blot see it")?;
+    let path = p.to_str().ok_or("its name cannot be read")?;
+    let meta = std::fs::symlink_metadata(p).map_err(|_| "it is not there, or macOS will not let Blot see it")?;
     let real = std::fs::canonicalize(p).map_err(|_| "it cannot be read")?;
     let t = meta.file_type();
     let kind = match () {
@@ -106,32 +178,46 @@ fn look_at(p: &Path) -> Result<Facts, &'static str> {
         _ if t.is_file() => Kind::File,
         _ => Kind::Odd,
     };
-    let dotted = p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'));
+    let dotted = name(p).starts_with('.');
     let url = url(p).ok_or("its name cannot be read")?;
-    let mut budget = 40_000;
+    let mut scale = Scale { left: 40_000, far: false };
+    let bytes = scale.weigh(p);
     Ok(Facts {
-        path: p.to_string_lossy().into(),
+        path: path.into(),
         real: real.to_string_lossy().into(),
         kind,
         hidden: dotted || meta.st_flags() & HIDDEN != 0,
         locked: meta.st_flags() & LOCKED != 0,
-        local: is_local(&url),
+        local: volume_says(&url, unsafe { NSURLVolumeIsLocalKey }) == Some(true),
         has_trash: has_trash(&url),
-        bytes: weigh(p, &mut budget),
+        far: scale.far,
+        bytes,
     })
 }
 
-fn weigh(p: &Path, budget: &mut usize) -> Option<u64> {
-    let m = std::fs::symlink_metadata(p).ok()?;
-    if !m.is_dir() {
-        return Some(m.len());
+struct Scale {
+    left: usize,
+    far: bool,
+}
+
+impl Scale {
+    fn weigh(&mut self, p: &Path) -> Option<u64> {
+        let m = std::fs::symlink_metadata(p).ok()?;
+        if m.st_flags() & DATALESS != 0 {
+            // Looking inside would make macOS download it.
+            self.far = true;
+            return Some(0);
+        }
+        if !m.is_dir() {
+            return Some(m.len());
+        }
+        let mut total = 0;
+        for e in std::fs::read_dir(p).ok()? {
+            self.left = self.left.checked_sub(1)?;
+            total += self.weigh(&e.ok()?.path())?;
+        }
+        Some(total)
     }
-    let mut total = 0;
-    for e in std::fs::read_dir(p).ok()?.flatten() {
-        *budget = budget.checked_sub(1)?;
-        total += weigh(&e.path(), budget)?;
-    }
-    Some(total)
 }
 
 fn url(p: &Path) -> Option<Retained<NSURL>> {
@@ -142,10 +228,18 @@ fn url(p: &Path) -> Option<Retained<NSURL>> {
     }
 }
 
-fn is_local(url: &NSURL) -> bool {
+fn volume_says(url: &NSURL, key: &NSURLResourceKey) -> Option<bool> {
     let mut value = None;
-    let ok = unsafe { url.getResourceValue_forKey_error(&mut value, NSURLVolumeIsLocalKey) };
-    ok.is_ok() && value.and_then(|v| v.downcast::<NSNumber>().ok()).is_some_and(|n| n.as_bool())
+    unsafe { url.getResourceValue_forKey_error(&mut value, key) }.ok()?;
+    Some(value?.downcast::<NSNumber>().ok()?.as_bool())
+}
+
+/// False while Blot still sits in the disk image it came in, or in the read only
+/// copy that macOS makes of an app that was never moved out of Downloads.
+pub fn at_home() -> bool {
+    let me = bundle();
+    let odd = me.components().any(|c| c.as_os_str() == "AppTranslocation");
+    !odd && url(&me).and_then(|u| volume_says(&u, unsafe { NSURLVolumeIsReadOnlyKey })) == Some(false)
 }
 
 /// Asks where the Trash for this file would be. Only a clear answer that the disk
@@ -161,40 +255,138 @@ fn has_trash(url: &NSURL) -> bool {
     !matches!(answer, Err(e) if e.code() == NSFeatureUnsupportedError)
 }
 
-/// Moves one thing to the Trash and returns where it is now. If macOS cannot do
-/// that it fails and leaves the file alone. It never deletes instead.
-fn recycle(p: &Path) -> Result<PathBuf, String> {
+/// The moment something was made. It stays the same when the thing is moved.
+fn made(p: &Path) -> Option<u64> {
+    let m = std::fs::symlink_metadata(p).ok()?;
+    let at = m.st_birthtime().checked_mul(1_000_000_000)?.checked_add(m.st_birthtime_nsec())?;
+    u64::try_from(at).ok().filter(|t| *t > 0)
+}
+
+/// Moves one thing to the Trash and says where it is now, if macOS told. If macOS
+/// cannot do that it fails and leaves the file alone. It never deletes instead.
+fn recycle(p: &Path) -> Result<Option<Bite>, String> {
     let url = url(p).ok_or("its name cannot be read")?;
+    let made = made(p).unwrap_or(0);
     let mut now = None;
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url, Some(&mut now))
         .map_err(|e| e.localizedDescription().to_string())?;
-    // It is in the Trash either way. Without an address it can still be put back
-    // by hand, so remember its usual one.
-    let usual = || user_home().join(".Trash").join(p.file_name().unwrap_or_default());
-    Ok(now.and_then(|u: Retained<NSURL>| u.to_file_path()).unwrap_or_else(usual))
+    let bin = now.and_then(|u: Retained<NSURL>| u.to_file_path());
+    Ok(bin.map(|bin| Bite { from: p.into(), bin, made }))
+}
+
+#[derive(Debug)]
+enum Stuck {
+    /// Taken out or emptied since.
+    Gone,
+    Held(String),
+}
+
+fn bring_back(when: u64, pantry: &Pantry) -> Reply {
+    let mut h = Homecoming::default();
+    let Some(meal) = pantry.find(when) else {
+        h.note = Some("That is no longer in the Trash".into());
+        return Reply::Returned(h);
+    };
+    let mut say = Vec::new();
+    for b in &meal.bites {
+        let done = restore(b);
+        if !matches!(done, Err(Stuck::Held(_))) {
+            // Written down at once, like everything that happens to a file.
+            pantry.cross_out(|x| x == b);
+        }
+        match done {
+            Ok(to) => {
+                h.any = true;
+                if to != b.from {
+                    say.push(format!("{} came back as {}, because its name was taken", name(&b.from), name(&to)));
+                    h.show.push(to);
+                }
+            }
+            Err(Stuck::Gone) => say.push(format!("{} is no longer in the Trash", name(&b.from))),
+            Err(Stuck::Held(why)) => {
+                say.push(format!("{} is still in the Trash, {why}", name(&b.from)));
+                h.show.push(b.bin.clone());
+            }
+        }
+    }
+    h.note = match say.len() {
+        0 => None,
+        1 => say.pop(),
+        n => say.pop().map(|last| format!("{last}, and {} more like it", n - 1)),
+    };
+    Reply::Returned(h)
 }
 
 /// Puts something back where it came from. If the name has been taken since, it
 /// gets a number, and nothing is ever replaced.
-fn restore(b: &Bite) -> Result<PathBuf, String> {
-    let (Some(dir), Some(name)) = (b.from.parent(), b.from.file_name()) else {
-        return Err("it has no home".into());
-    };
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let taken = |n: &str| std::fs::symlink_metadata(dir.join(n)).is_ok();
-    let name = rules::free_name(&name.to_string_lossy(), taken).ok_or("no free name")?;
-    let to = dir.join(name);
-    let from = url(&b.bin).ok_or("its name cannot be read")?;
-    let target = NSURL::from_file_path(&to).ok_or("its name cannot be read")?;
-    NSFileManager::defaultManager()
-        .moveItemAtURL_toURL_error(&from, &target)
-        .map_err(|e| e.localizedDescription().to_string())?;
-    Ok(to)
+fn restore(b: &Bite) -> Result<PathBuf, Stuck> {
+    let held = |why: &str| Stuck::Held(why.into());
+    match still_there(b) {
+        Some(true) | None => {}
+        Some(false) => return Err(if trash_is_here(b) { Stuck::Gone } else { held("on a disk that is not plugged in") }),
+    }
+    let dir = b.from.parent().ok_or_else(|| held("because it has no folder to go to"))?;
+    std::fs::create_dir_all(dir).map_err(|_| held("because its folder cannot be made again"))?;
+    let old = b.from.file_name().and_then(|n| n.to_str()).ok_or_else(|| held("because its name cannot be read"))?;
+    for n in rules::names(old) {
+        let to = dir.join(n);
+        match move_to_free(&b.bin, &to) {
+            Ok(()) => return Ok(to),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(held("because macOS did not let Blot take it out")),
+            Err(_) => return Err(held("because it could not be moved")),
+        }
+    }
+    Err(held("because there is no free name for it"))
 }
 
-/// True only when it is certainly gone. macOS may refuse to answer questions
-/// about the Trash, and a refusal does not mean the file is missing.
-pub fn gone(b: &Bite) -> bool {
-    matches!(b.bin.try_exists(), Ok(false))
+/// A move that fails if the name is taken, decided by the disk itself.
+fn move_to_free(from: &Path, to: &Path) -> std::io::Result<()> {
+    let text = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(Error::from);
+    let (a, b) = (text(from)?, text(to)?);
+    if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    let e = Error::last_os_error();
+    // Disks that came from other computers may not know this kind of move.
+    const EINVAL: i32 = 22;
+    const ENOTSUP: i32 = 45;
+    if !matches!(e.raw_os_error(), Some(EINVAL | ENOTSUP)) {
+        return Err(e);
+    }
+    if !missing(to) {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    // This one also refuses to replace anything.
+    let (from, to) = (url(from), NSURL::from_file_path(to));
+    let (Some(from), Some(to)) = (from, to) else { return Err(ErrorKind::InvalidInput.into()) };
+    NSFileManager::defaultManager().moveItemAtURL_toURL_error(&from, &to).map_err(|e| Error::other(e.localizedDescription().to_string()))
 }
+
+/// Whether the very thing Blot ate is still in the Trash. None when macOS will
+/// not say, which does not mean that it is missing.
+fn still_there(b: &Bite) -> Option<bool> {
+    match std::fs::symlink_metadata(&b.bin) {
+        Ok(_) => Some(b.made == 0 || made(&b.bin).is_none_or(|m| m == b.made)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Some(false),
+        Err(_) => None,
+    }
+}
+
+fn trash_is_here(b: &Bite) -> bool {
+    b.bin.parent().is_some_and(|t| !missing(t))
+}
+
+/// Certainly gone, so the list can forget it.
+pub fn gone(b: &Bite) -> bool {
+    still_there(b) == Some(false) && trash_is_here(b)
+}
+
+/// On a disk that is not plugged in right now.
+pub fn away(b: &Bite) -> bool {
+    !trash_is_here(b)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,6 +1,8 @@
 //! What Blot may eat. Nothing here touches a file. The facts are gathered in
 //! `trash.rs` and judged here, so every rule can be tested anywhere.
 
+use std::path::PathBuf;
+
 use blot_core::Food;
 
 const TOO_MANY: usize = 20;
@@ -34,6 +36,8 @@ pub struct Facts {
     pub local: bool,
     /// macOS says that disk has a Trash.
     pub has_trash: bool,
+    /// It, or something inside it, is only in the cloud and not on this Mac.
+    pub far: bool,
     /// Missing when it holds more than could be counted.
     pub bytes: Option<u64>,
 }
@@ -148,8 +152,11 @@ fn judge_one(f: &Facts, places: &Places) -> Verdict {
     if !f.has_trash {
         return Verdict::No("on a disk without a Trash");
     }
+    if f.far {
+        return Verdict::No("still in the cloud and not on this Mac");
+    }
     if f.bytes.is_none() {
-        return Verdict::No("too big to check");
+        return Verdict::No("too big for Blot to look through, or closed to it");
     }
     if f.kind == Kind::Folder {
         Verdict::AskTwice
@@ -188,16 +195,58 @@ pub fn taste(first: Option<(&str, bool)>) -> Food {
     }
 }
 
-/// The first name that is free, the way Finder does it. "a.txt" then "a 2.txt".
-pub fn free_name(name: &str, taken: impl Fn(&str) -> bool) -> Option<String> {
-    if !taken(name) {
-        return Some(name.into());
-    }
+/// Names to try when something comes back, the way Finder does it. "a.txt" then "a 2.txt".
+pub fn names(name: &str) -> impl Iterator<Item = String> + '_ {
     let (stem, end) = match name.rfind('.') {
         Some(i) if i > 0 => name.split_at(i),
         _ => (name, ""),
     };
-    (2..1000).map(|n| format!("{stem} {n}{end}")).find(|n| !taken(n))
+    std::iter::once(name.to_string()).chain((2..1000).map(move |n| format!("{stem} {n}{end}")))
+}
+
+/// Leaves out what sits inside something else in the same handful, and anything
+/// named twice. The folder brings those along by itself.
+pub fn outermost(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    for p in paths {
+        if !out.contains(p) && !paths.iter().any(|q| q != p && p.starts_with(q)) {
+            out.push(p.clone());
+        }
+    }
+    out
+}
+
+/// What became of a handful, in words for the menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Outcome {
+    pub eaten: usize,
+    /// In the Trash, but macOS did not say where.
+    pub loose: Vec<String>,
+    /// Untouched, and why the last of them was.
+    pub left: usize,
+    pub why: String,
+    /// Neither here nor surely in the Trash.
+    pub lost: Vec<String>,
+}
+
+impl Outcome {
+    pub fn note(&self) -> Option<String> {
+        let them = |all: &[String]| match all {
+            [one] => one.clone(),
+            [first, rest @ ..] => format!("{first} and {} more", rest.len()),
+            [] => String::new(),
+        };
+        if !self.lost.is_empty() {
+            return Some(format!("Something went wrong with {}. Please look for it in the Trash", them(&self.lost)));
+        }
+        if self.left > 0 {
+            return Some(match self.eaten + self.loose.len() {
+                0 => format!("It left that alone, {}", self.why),
+                _ => format!("{} of those are still where they were, {}", self.left, self.why),
+            });
+        }
+        (!self.loose.is_empty()).then(|| format!("{} is in the Trash, but only Finder can put it back", them(&self.loose)))
+    }
 }
 
 #[cfg(test)]
@@ -220,6 +269,7 @@ mod tests {
             locked: false,
             local: true,
             has_trash: true,
+            far: false,
             bytes: Some(10),
         }
     }
@@ -323,6 +373,8 @@ mod tests {
             Facts { has_trash: false, ..base() },
             Facts { local: false, ..base() },
             Facts { locked: true, ..base() },
+            Facts { far: true, ..base() },
+            Facts { far: true, kind: Kind::Folder, ..base() },
             Facts { hidden: true, ..base() },
             Facts { bytes: None, ..base() },
             Facts { kind: Kind::Odd, ..base() },
@@ -360,11 +412,34 @@ mod tests {
 
     #[test]
     fn a_taken_name_gets_a_number() {
-        let taken = |n: &str| ["a.txt", "a 2.txt", "notes", ".env"].contains(&n);
-        assert_eq!(free_name("b.txt", taken).unwrap(), "b.txt");
-        assert_eq!(free_name("a.txt", taken).unwrap(), "a 3.txt");
-        assert_eq!(free_name("notes", taken).unwrap(), "notes 2");
-        assert_eq!(free_name(".env", taken).unwrap(), ".env 2");
-        assert_eq!(free_name("x", |_| true), None);
+        let first = |n: &str| names(n).take(3).collect::<Vec<_>>();
+        assert_eq!(first("a.txt"), ["a.txt", "a 2.txt", "a 3.txt"]);
+        assert_eq!(first("notes"), ["notes", "notes 2", "notes 3"]);
+        assert_eq!(first(".env"), [".env", ".env 2", ".env 3"]);
+        assert_eq!(first("a.tar.gz")[1], "a.tar 2.gz");
+    }
+
+    #[test]
+    fn a_folder_and_what_is_in_it_are_one_thing() {
+        let all: Vec<PathBuf> = ["/a/box", "/a/box/in.txt", "/a/box 2", "/a/b.txt", "/a/b.txt"].iter().map(PathBuf::from).collect();
+        let kept: Vec<PathBuf> = ["/a/box", "/a/box 2", "/a/b.txt"].iter().map(PathBuf::from).collect();
+        assert_eq!(outermost(&all), kept);
+    }
+
+    #[test]
+    fn what_it_says_afterwards_is_true() {
+        let o = |eaten, left, loose: &[&str], lost: &[&str]| Outcome {
+            eaten,
+            left,
+            why: "locked".into(),
+            loose: loose.iter().map(|s| s.to_string()).collect(),
+            lost: lost.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(o(3, 0, &[], &[]).note(), None);
+        assert_eq!(o(0, 2, &[], &[]).note().unwrap(), "It left that alone, locked");
+        assert_eq!(o(3, 2, &[], &[]).note().unwrap(), "2 of those are still where they were, locked");
+        assert!(o(3, 0, &["a.txt"], &[]).note().unwrap().starts_with("a.txt is in the Trash"));
+        // Losing something matters more than everything else it could say.
+        assert!(o(3, 2, &["a.txt"], &["b.txt", "c.txt"]).note().unwrap().contains("b.txt and 1 more"));
     }
 }

@@ -1,0 +1,13 @@
+The first time you open Blot, macOS says that Apple could not check it.
+That is because Blot is free and nobody has paid Apple to look at it.
+
+If you trust it, this is how to open it. You only do this once.
+
+1. Drag Blot into Applications and open it there. macOS stops it. Press Done.
+2. Open the Apple menu, then System Settings, then Privacy & Security.
+3. Scroll down to Security and press Open Anyway next to Blot.
+   The button is there for about an hour after you tried to open it.
+4. Say yes once more and enter your password.
+
+Blot asks for nothing else. You can read all of its code at
+https://github.com/baliutkarsh2/blot

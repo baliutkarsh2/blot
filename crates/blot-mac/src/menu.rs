@@ -14,9 +14,13 @@ pub enum Pick {
     Login,
     Break,
     Quit,
+    /// One from the list that was shown.
     Meal(usize),
     Shape(usize),
 }
+
+/// Meals listed before the rest go into a menu of their own.
+const RECENT: usize = 15;
 
 const MEAL: isize = 100;
 const SHAPE: isize = 1000;
@@ -61,6 +65,14 @@ pub enum Item {
     More(String, Vec<Item>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Login {
+    On,
+    Off,
+    /// It has to move to Applications first.
+    Homeless,
+}
+
 pub struct State<'a> {
     pub note: Option<&'a str>,
     pub meals: &'a [Meal],
@@ -68,7 +80,7 @@ pub struct State<'a> {
     pub now: u64,
     pub calm: bool,
     pub sound: bool,
-    pub login: bool,
+    pub login: Login,
     pub away: bool,
     pub shape: &'static Shape,
 }
@@ -78,14 +90,17 @@ pub fn items(s: &State) -> Vec<Item> {
     if let Some(n) = s.note {
         out.extend([Item::Note(n.into()), Item::Line]);
     }
-    let meals: Vec<Item> = (0..s.meals.len())
+    let mut meals: Vec<Item> = (0..s.meals.len())
         .rev()
-        .take(15)
         .map(|i| {
             let m = &s.meals[i];
             Item::Do(Pick::Meal(i), format!("{}, {}", short(&m.name()), ago(s.now.saturating_sub(m.when) / 1000)))
         })
         .collect();
+    if meals.len() > RECENT {
+        let older = meals.split_off(RECENT);
+        meals.push(Item::More("Older".into(), older));
+    }
     out.push(match meals.is_empty() {
         true => Item::Note("Nothing eaten yet".into()),
         false => Item::More("Give back".into(), meals),
@@ -98,7 +113,10 @@ pub fn items(s: &State) -> Vec<Item> {
         Item::Line,
         Item::Check(Pick::Calm, "Calm mode".into(), s.calm),
         Item::Check(Pick::Sound, "Sound".into(), s.sound),
-        Item::Check(Pick::Login, "Start at login".into(), s.login),
+        match s.login {
+            Login::Homeless => Item::Note("Move Blot to Applications to start it at login".into()),
+            l => Item::Check(Pick::Login, "Start at login".into(), l == Login::On),
+        },
         Item::Line,
         Item::Do(Pick::Break, if s.away { "Come back" } else { "Go away for an hour" }.into()),
         Item::Do(Pick::Quit, "Quit Blot".into()),
@@ -151,7 +169,7 @@ mod tests {
     use blot_core::Food;
 
     fn state(meals: &[Meal]) -> State<'_> {
-        State { note: None, meals, now: 200_000, calm: false, sound: true, login: false, away: false, shape: shapes::blot() }
+        State { note: None, meals, now: 200_000, calm: false, sound: true, login: Login::Off, away: false, shape: shapes::blot() }
     }
 
     #[test]
@@ -187,7 +205,7 @@ mod tests {
             when,
             food: Food::Text,
             bytes: 1,
-            bites: vec![Bite { from: format!("/a/{n}").into(), bin: "/t".into() }],
+            bites: vec![Bite { from: format!("/a/{n}").into(), bin: "/t".into(), made: 0 }],
         };
         let meals = [meal(1000, "old.txt"), meal(199_000, "new.txt")];
         let all = items(&state(&meals));
@@ -196,6 +214,22 @@ mod tests {
         assert_eq!(inner[0], Item::Do(Pick::Meal(1), "new.txt, just now".into()));
         assert_eq!(inner[1], Item::Do(Pick::Meal(0), "old.txt, 3 minutes ago".into()));
         assert_eq!(items(&state(&[]))[0], Item::Note("Nothing eaten yet".into()));
+    }
+
+    #[test]
+    fn every_meal_can_be_reached() {
+        let bite = || Bite { from: "/a/b".into(), bin: "/t".into(), made: 0 };
+        let meals: Vec<_> = (0..60).map(|when| Meal { when, food: Food::Text, bytes: 1, bites: vec![bite()] }).collect();
+        let Item::More(_, inner) = &items(&state(&meals))[0] else { panic!() };
+        let Some(Item::More(_, older)) = inner.last() else { panic!() };
+        assert_eq!((inner.len(), older.len()), (16, 45));
+        assert!(matches!(older.last(), Some(Item::Do(Pick::Meal(0), _))));
+    }
+
+    #[test]
+    fn it_only_offers_to_start_at_login_from_a_real_home() {
+        let has = |login| items(&State { login, ..state(&[]) }).iter().any(|i| matches!(i, Item::Check(Pick::Login, ..)));
+        assert!(has(Login::On) && has(Login::Off) && !has(Login::Homeless));
     }
 
     #[test]

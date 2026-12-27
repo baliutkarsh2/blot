@@ -14,7 +14,29 @@ use objc2_core_foundation::*;
 use objc2_core_graphics::*;
 use objc2_foundation::*;
 
-use crate::place::{self, Hand, Seen};
+use crate::place::{self, Clock, Hand, Seen};
+
+unsafe extern "C" {
+    fn clock_gettime_nsec_np(which: u32) -> u64;
+}
+
+/// Seconds that only ever count up, also while the Mac sleeps.
+fn steady() -> f64 {
+    const CLOCK_MONOTONIC_RAW: u32 = 4;
+    unsafe { clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) as f64 / 1.0e9 }
+}
+
+pub fn wall() -> f64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// The lock screen is up, or another person is using the Mac.
+pub fn locked() -> bool {
+    let Some(d) = CGSessionCopyCurrentDictionary() else { return false };
+    let d: &CFDictionary<CFString, CFType> = unsafe { d.cast_unchecked() };
+    let flag = |key: &str| d.get(&CFString::from_str(key))?.downcast_ref::<CFBoolean>().map(|b| b.as_bool());
+    flag("CGSSessionScreenIsLocked") == Some(true) || flag("kCGSSessionOnConsoleKey") == Some(false)
+}
 
 pub struct Eyes {
     mtm: MainThreadMarker,
@@ -32,6 +54,8 @@ pub struct Eyes {
     /// An app has the whole screen.
     pub busy: bool,
     pub saving_power: bool,
+    pub locked: bool,
+    clock: Clock,
 }
 
 fn number(d: &CFDictionary<CFString, CFType>, key: &CFString) -> Option<f64> {
@@ -136,7 +160,15 @@ impl Eyes {
             dragging: false,
             busy: false,
             saving_power: false,
+            locked: false,
+            clock: Clock::default(),
         }
+    }
+
+    /// Asks what kind of thing is being dragged, without looking at which one.
+    pub fn dragging_files(&self) -> bool {
+        let file = unsafe { NSPasteboardTypeFileURL };
+        self.dragging && self.drags.types().is_some_and(|t| t.iter().any(|k| *k == *file))
     }
 
     pub fn note_change(&mut self) {
@@ -185,6 +217,7 @@ impl Eyes {
             self.checked = Instant::now();
             s.mic = microphone_on();
             self.busy = self.screen_taken();
+            self.locked = locked();
             self.saving_power = NSProcessInfo::processInfo().isLowPowerModeEnabled();
         }
     }
@@ -202,7 +235,7 @@ impl Eyes {
         s.typed = since(CGEventType::KeyDown) <= self.quickly.elapsed().as_secs_f64();
         s.idle = since(ANYTHING) as f32;
         self.quickly = Instant::now();
-        s.unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        s.unix = self.clock.tell(wall(), steady());
         let now = NSCalendar::currentCalendar()
             .components_fromDate(NSCalendarUnit::Hour | NSCalendarUnit::Minute, &NSDate::now());
         s.hour = now.hour() as f32 + now.minute() as f32 / 60.0;

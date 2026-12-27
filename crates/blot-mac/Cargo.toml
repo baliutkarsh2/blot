@@ -14,6 +14,10 @@ path = "src/lib.rs"
 name = "blot-mac"
 path = "src/main.rs"
 
+[features]
+# Lets a test pull the strings through a text file. Never part of a release.
+puppet = []
+
 [dependencies]
 blot-core = { path = "../blot-core" }
 

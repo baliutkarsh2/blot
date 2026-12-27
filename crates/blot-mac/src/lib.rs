@@ -14,6 +14,8 @@ pub mod eyes;
 pub mod hotkey;
 #[cfg(target_os = "macos")]
 pub mod panel;
+#[cfg(all(target_os = "macos", feature = "puppet"))]
+pub mod puppet;
 #[cfg(target_os = "macos")]
 pub mod trash;
 #[cfg(target_os = "macos")]

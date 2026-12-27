@@ -90,8 +90,9 @@ define_class!(
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, d: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
             let paths = files(d);
-            let took = !paths.is_empty() && app::in_reach();
-            post(if took { Msg::Dropped(app::pointer(), paths) } else { Msg::FoodGone });
+            let at = app::mouth();
+            let took = !paths.is_empty() && at.is_some();
+            post(at.filter(|_| took).map_or(Msg::FoodGone, |p| Msg::Dropped(p, paths)));
             took
         }
     }
@@ -116,11 +117,11 @@ fn smell(d: &ProtocolObject<dyn NSDraggingInfo>) -> Option<Food> {
 }
 
 fn hover(d: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    let Some(food) = smell(d).filter(|_| app::in_reach()) else {
+    let (Some(food), Some(at)) = (smell(d), app::mouth()) else {
         post(Msg::FoodGone);
         return NSDragOperation::None;
     };
-    post(Msg::FoodNear(app::pointer(), food));
+    post(Msg::FoodNear(at, food));
     // Neither of these asks the sender to do anything to the original. Blot moves
     // it to the Trash itself, where it can be found again.
     let offered = d.draggingSourceOperationMask();

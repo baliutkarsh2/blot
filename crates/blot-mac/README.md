@@ -1,8 +1,12 @@
 # Blot on the Mac
 
-This was written on a Windows computer. The code compiles for a Mac with an Apple chip and the rules about files, windows and coordinates are tested, but it has never been linked or run on a real Mac. Treat the first run as an experiment and work through the list below.
+This was written on a Windows computer and tried on the Macs that GitHub lends. A script there opens the finished app, feeds it, closes windows under it and takes pictures. Nobody has lived with it on a Mac of their own yet, so the list below is still worth working through.
 
-It needs macOS 14 or later.
+It needs macOS 14 or later and runs on Apple and Intel chips.
+
+## Opening it the first time
+
+Blot is not signed with a paid Apple account, so macOS stops it once. Drag it into Applications and try to open it. Then go to System Settings, open Privacy & Security, scroll down and press Open Anyway. That button stays for about an hour after you tried. [Apple explains it here](https://support.apple.com/en-us/102445).
 
 ## Building it
 
@@ -19,6 +23,16 @@ To try it without touching its saved memories, give it a spare folder.
 BLOT_HOME=/tmp/blot target/Blot.app/Contents/MacOS/Blot
 ```
 
+This makes the disk image that people download, for both kinds of chip, and puts it in `out/Blot-Mac.dmg`.
+
+```
+bash crates/blot-mac/bundle.sh release
+```
+
+## Trying it on a spare Mac
+
+`trial/trial.sh` does the round described above. It moves the real pointer and changes the screen, so never run it on a Mac you are using. Start it on GitHub with `gh workflow run check.yml` and look at the pictures it leaves behind.
+
 ## Try these with files you can afford to lose
 
 Make a folder on the desktop with a few copies in it and use only those at first.
@@ -26,7 +40,7 @@ Make a folder on the desktop with a few copies in it and use only those at first
 1. Drag a file onto Blot. It should open its mouth, eat the file, and the file should be in the Trash.
 2. Click its belly within ten seconds. The file should be back where it was. This is the test that matters most, because macOS guards the Trash and may refuse to let an app move something out of it.
 3. If it refuses, the file is still safe in the Trash. The menu will say so. Write down what the menu said.
-4. Eat a file from Downloads, one from Documents and one from iCloud Drive. macOS may ask for permission the first time.
+4. Eat a file from Downloads, one from Documents and one from iCloud Drive. macOS may ask for permission the first time. Then try one that iCloud Drive shows with a little cloud. Blot should refuse it, because it is not on the Mac.
 5. Drop a folder. It should ask, and eat it only the second time.
 6. Drop a locked file, an app from Applications, and a file from a network drive. It should refuse all three and leave them alone.
 7. Eat a file from a USB stick and give it back.
@@ -53,11 +67,13 @@ Make a folder on the desktop with a few copies in it and use only those at first
 
 ## Check the rest
 
-1. Turn on start at login, then log out and in. A copy signed only on this Mac may be turned down.
-2. Press Control Option B and look in the Blot folder inside Pictures.
-3. Turn on the sound and pet it. Join a call and check that it goes quiet.
-4. Open the app twice. The Blot that is already there should wave.
-5. Watch Activity Monitor while it walks and while it sleeps. The goal is under one percent and close to nothing.
+1. Log out and in. Blot should be there without being asked. Turn off start at login in its menu, log out and in again, and it should stay away. Then do the same with the switch in System Settings.
+2. Lock the screen, close the lid for a while and open it again. Blot should be where it was or drop in from above.
+3. Log out while it eats a big handful of files. Everything that is in the Trash should be in its menu the next day.
+4. Press Control Option B and look in the Blot folder inside Pictures.
+5. Turn on the sound and pet it. Join a call and check that it goes quiet.
+6. Open the app twice. The Blot that is already there should wave.
+7. Watch Activity Monitor while it walks and while it sleeps. The goal is under one percent and close to nothing.
 
 ## What it does without
 
@@ -67,10 +83,12 @@ macOS only tells apps with Accessibility access when a window moves. Blot looks 
 
 Passing a scroll on to another app needs the same access. Blot steps aside for a second and a half instead.
 
-It cannot tell that the screen is locked. It rests when the display goes to sleep or when another person logs in.
+It rests when the display sleeps, when the screen is locked and when another person logs in.
 
 It learns that a key was pressed from a clock that macOS keeps for everyone. That clock says when and never which key.
 
 It reads the name of the app that owns each window and never the title.
 
-Files in Google Drive, Dropbox and similar folders are refused for now, because those services keep a bin of their own and Blot could not promise to bring the file back.
+Files in Google Drive, Dropbox and similar folders are refused for now, because those services keep a bin of their own and Blot could not promise to bring the file back. Files that are only in iCloud and not on the Mac are refused as well.
+
+Names in the Trash are used again once it is emptied. Blot remembers when each file was made, so it never brings back a stranger with the same name.

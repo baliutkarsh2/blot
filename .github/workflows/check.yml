@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      macs:
+        description: Which Macs to try the app on
+        default: '["macos-15", "macos-15-intel", "xcode-27"]'
 
 permissions:
   contents: read
@@ -16,12 +20,41 @@ jobs:
       - uses: actions/checkout@v7
       - run: cargo test --release -p blot-core
 
-  # Slow, so this one is started by hand.
+  # Slow, so the Macs are started by hand.
   mac:
     if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - run: cargo build --release -p blot-mac
-      - run: cargo test --release -p blot-mac
+      - run: cargo test -p blot-mac
+      - run: bash crates/blot-mac/bundle.sh release
+      - run: bash crates/blot-mac/bundle.sh puppet && ditto -c -k --keepParent target/BlotTest.app out/BlotTest.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: blot-mac
+          path: |
+            out/Blot-Mac.dmg
+            out/BlotTest.zip
+
+  # Lives with the packaged app for a few minutes and takes pictures.
+  mac-trial:
+    needs: mac
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.macs || '["macos-15"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: blot-mac
+          path: got
+      - run: ditto -x -k got/BlotTest.zip got && bash crates/blot-mac/trial/trial.sh got/Blot-Mac.dmg got/BlotTest.app trial
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: trial-${{ matrix.os }}
+          path: trial

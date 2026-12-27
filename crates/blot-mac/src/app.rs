@@ -5,7 +5,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -22,14 +21,14 @@ use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::eyes::Eyes;
-use crate::menu::{self, Item, Pick};
+use crate::menu::{self, Item, Login, Pick};
 use crate::panel::{self, Panel};
-use crate::store::{Meal, Settings, Store};
-use crate::trash::{self, Job, Reply};
+use crate::store::{Pantry, Settings, Store};
+use crate::trash::{self, Job, Reply, Stomach};
 use crate::voice::Voice;
-use crate::{hotkey, place};
+use crate::{eyes, hotkey, place};
 
-/// How far the air around Blot catches a dragged file.
+/// How far away Blot notices that a file is coming and opens its mouth.
 const HALO: f32 = 74.0;
 
 #[derive(Debug)]
@@ -51,7 +50,6 @@ thread_local! {
     static INBOX: RefCell<VecDeque<Msg>> = const { RefCell::new(VecDeque::new()) };
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static POINTER: Cell<V2> = const { Cell::new(V2::ZERO) };
-    static IN_REACH: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Leaves a message for the next look. Safe to call from anywhere on this thread.
@@ -61,8 +59,13 @@ pub fn post(m: Msg) {
 pub fn pointer() -> V2 {
     POINTER.get()
 }
-pub fn in_reach() -> bool {
-    IN_REACH.get()
+/// Where the pointer is right now, if a file let go here would land on Blot.
+pub fn mouth() -> Option<V2> {
+    with_app(|a| {
+        let p = NSEvent::mouseLocation();
+        let p = place::flip_point(p.x, p.y, a.eyes.tall);
+        a.on_body(p).then_some(p)
+    })?
 }
 
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -98,7 +101,7 @@ define_class!(
         }
         #[unsafe(method(applicationWillTerminate:))]
         fn leaving(&self, _: &NSNotification) {
-            with_app(|a| a.save());
+            with_app(|a| a.leave());
         }
     }
 
@@ -177,17 +180,17 @@ struct Bowl {
     food: Food,
 }
 
-struct App {
+pub(crate) struct App {
     mtm: MainThreadMarker,
     keeper: Retained<Keeper>,
     timer: Retained<NSTimer>,
     link: Retained<CADisplayLink>,
     _status: Retained<NSStatusItem>,
     _lock: Option<File>,
-    blot: Blot,
-    senses: Senses,
-    eyes: Eyes,
-    store: Store,
+    pub(crate) blot: Blot,
+    pub(crate) senses: Senses,
+    pub(crate) eyes: Eyes,
+    pub(crate) store: Store,
     painter: Painter,
     canvas: Canvas,
     print_canvas: Canvas,
@@ -196,14 +199,19 @@ struct App {
     printed: Instant,
     voice: Voice,
     settings: Settings,
-    meals: Vec<Meal>,
-    jobs: Sender<Job>,
-    replies: Receiver<Reply>,
+    pantry: Pantry,
+    /// The meals in the menu that was opened last.
+    listed: Vec<u64>,
+    stomach: Stomach,
     bowl: Option<Bowl>,
-    plate: VecDeque<(Food, u64, V2)>,
+    plate: VecDeque<(u64, Food, u64, V2)>,
+    /// The meal its belly gives back when clicked.
+    tasted: Option<u64>,
+    /// What it acts out once the file is really back.
+    bringing: Option<Food>,
     /// Waiting to be dropped a second time.
     asked: Option<(Vec<PathBuf>, Instant)>,
-    note: Option<String>,
+    pub(crate) note: Option<String>,
     recorder: Recorder,
     behind: Option<u64>,
     raised: Instant,
@@ -237,7 +245,8 @@ pub fn run() {
     app.setDelegate(Some(ProtocolObject::from_ref(&*keeper)));
     watch_the_screen();
     hotkey::listen();
-    let me = App::new(mtm, keeper, store, lock);
+    let mut me = App::new(mtm, keeper, store, lock);
+    me.first_day();
     APP.with(|a| *a.borrow_mut() = Some(me));
     pulse();
     app.run();
@@ -313,7 +322,7 @@ impl App {
             run_loop.addTimer_forMode(&timer, NSRunLoopCommonModes);
             link.addToRunLoop_forMode(&run_loop, NSRunLoopCommonModes);
         }
-        let (jobs, replies) = trash::stomach();
+        let pantry = store.pantry();
         let now = Instant::now();
         App {
             mtm,
@@ -325,7 +334,9 @@ impl App {
             blot,
             senses,
             eyes,
-            meals: store.meals(),
+            stomach: Stomach::new(pantry.clone()),
+            pantry,
+            listed: Vec::new(),
             store,
             painter: Painter::default(),
             canvas: Canvas::default(),
@@ -335,10 +346,10 @@ impl App {
             printed: now,
             voice: Voice::default(),
             settings,
-            jobs,
-            replies,
             bowl: None,
             plate: VecDeque::new(),
+            tasted: None,
+            bringing: None,
             asked: None,
             note: None,
             recorder: Recorder::default(),
@@ -371,7 +382,7 @@ impl App {
         while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
             self.hear(m);
         }
-        while let Ok(r) = self.replies.try_recv() {
+        while let Some(r) = self.stomach.reply() {
             self.swallow(r);
         }
         if self.want_save && self.saved.elapsed() > Duration::from_secs(4) || self.saved.elapsed() > Duration::from_secs(300) {
@@ -380,7 +391,10 @@ impl App {
         if self.away_until.is_some_and(|t| Instant::now() > t) {
             self.away_until = None;
         }
-        if self.screen_off || self.elsewhere || self.away_until.is_some() {
+        if self.eyes.locked {
+            self.eyes.locked = eyes::locked();
+        }
+        if self.screen_off || self.elsewhere || self.eyes.locked || self.away_until.is_some() {
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -388,6 +402,8 @@ impl App {
             _ => None,
         };
         self.eyes.look(&mut self.senses, on, self.blot.asleep());
+        #[cfg(feature = "puppet")]
+        crate::puppet::act(self);
         if self.eyes.busy {
             return self.vanish(700);
         }
@@ -407,8 +423,8 @@ impl App {
                 Event::Sound(_) => {}
                 Event::Save => self.want_save = true,
                 Event::Restore => {
-                    if let Some(m) = self.meals.pop() {
-                        self.give_back(m);
+                    if let Some(when) = self.tasted.take() {
+                        self.stomach.send(Job::Return { when });
                     }
                 }
             }
@@ -436,22 +452,32 @@ impl App {
             self.held = false;
             self.blot.button_up();
         }
-        if self.smelling && !self.eyes.dragging && self.bowl.is_none() {
-            // The drag ended elsewhere and nobody said so.
+        let coming = self.eyes.dragging && p.dist(self.blot.position()) < HALO;
+        if self.smelling && !coming && self.bowl.is_none() {
+            // The drag went elsewhere and nobody said so.
             self.smelling = false;
             self.blot.food_near(None);
         }
         if self.aside_until.is_some_and(|t| Instant::now() > t) {
             self.aside_until = None;
         }
+        // The mouth opens for a file that is still on its way. Only on Blot itself
+        // does the panel take the drag from whatever is below.
         let near = p.dist(self.blot.position()) < HALO;
-        let feeding = self.eyes.dragging && near && !self.held;
+        let feeding = self.eyes.dragging && near && !self.held && self.on_body(p);
+        if near && !feeding && !self.held && self.bowl.is_none() && self.eyes.dragging_files() {
+            self.smelling = true;
+            self.blot.food_near(Some((p, Food::Other)));
+        }
         let touching = self.blot.touches(p) && self.aside_until.is_none();
         POINTER.set(p);
-        IN_REACH.set(near);
         // A button already down over something else belongs to that something.
         let free = !self.senses.button;
         self.skin.catch(self.held || feeding || touching && free);
+    }
+
+    pub(crate) fn on_body(&self, p: V2) -> bool {
+        place::on_body(p, |q| self.blot.touches(q))
     }
 
     /// Keeps it in front of everything, or tucked just behind one window.
@@ -525,21 +551,27 @@ impl App {
         self.store.save_mind(&self.blot.mind);
     }
 
+    /// Finishes the file in hand, so that nothing goes to the Trash unrecorded.
+    fn leave(&mut self) {
+        self.stomach.finish(Duration::from_secs(5));
+        self.save();
+    }
+
     // Eating.
 
-    fn chew(&mut self, at: V2, paths: Vec<PathBuf>) {
+    pub(crate) fn chew(&mut self, at: V2, paths: Vec<PathBuf>) {
         let sure = self.asked.take().is_some_and(|(p, t)| p == paths && t.elapsed() < Duration::from_secs(30));
         let food = trash::taste(&paths);
         self.blot.food_near(Some((at, food)));
         self.bowl = Some(Bowl { at, food });
-        let _ = self.jobs.send(Job::Eat { paths, sure, when: self.now() });
+        self.stomach.send(Job::Eat { paths, sure, when: self.now() });
     }
 
     fn swallow(&mut self, r: Reply) {
         let bowl = self.bowl.take();
         match r {
             Reply::Refused(why) => {
-                self.note = Some(format!("It left that alone, {why}"));
+                self.note = Some(why);
                 self.blot.refuse();
             }
             Reply::Ask(paths) => {
@@ -547,21 +579,24 @@ impl App {
                 self.asked = Some((paths, Instant::now()));
                 self.blot.hesitate();
             }
-            Reply::Eaten { meal, left } => {
-                self.note = (left > 0).then(|| format!("It could not eat {left} of those, so they are still there"));
+            Reply::Eaten { when, food, bytes, note } => {
+                self.note = note;
                 let at = bowl.map_or(self.blot.position(), |b| b.at);
-                self.plate.push_back((meal.food, meal.bytes, at));
-                self.meals.push(meal);
-                self.store.save_meals(&self.meals);
+                self.plate.push_back((when, food, bytes, at));
             }
-            Reply::Returned { mut meal, still_gone } => {
-                self.note = None;
-                if !still_gone.is_empty() {
-                    self.note = Some(format!("{} could not be put back, it is still in the Trash", meal.name()));
-                    meal.bites = still_gone;
-                    self.meals.push(meal);
+            Reply::Returned(h) => {
+                self.bowl = bowl;
+                self.note = h.note;
+                match self.bringing.take() {
+                    Some(food) if h.any => self.blot.burp(food),
+                    None if h.any => {}
+                    _ => self.blot.refuse(),
                 }
-                self.store.save_meals(&self.meals);
+                // It is not where the person would look, so Finder shows them.
+                let show: Vec<_> = h.show.iter().filter_map(NSURL::from_file_path).collect();
+                if !show.is_empty() {
+                    NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&NSArray::from_retained_slice(&show));
+                }
             }
         }
     }
@@ -572,35 +607,36 @@ impl App {
             self.blot.food_near(Some((b.at, b.food)));
         }
         if !matches!(self.blot.act, Act::Eat { .. } | Act::Burp) {
-            if let Some((food, bytes, at)) = self.plate.pop_front() {
+            if let Some((when, food, bytes, at)) = self.plate.pop_front() {
+                self.tasted = Some(when);
                 self.blot.eat(food, bytes, at);
             }
         }
     }
 
-    fn give_back(&mut self, m: Meal) {
-        let _ = self.jobs.send(Job::Return(m));
-    }
-
     // The menu.
 
     fn now(&self) -> u64 {
-        (self.senses.unix * 1000.0) as u64
+        (eyes::wall() * 1000.0) as u64
     }
 
-    fn items(&mut self) -> Vec<Item> {
-        let before = self.meals.len();
-        self.meals.retain(|m| !m.bites.iter().all(trash::gone));
-        if self.meals.len() != before {
-            self.store.save_meals(&self.meals);
-        }
+    pub(crate) fn items(&mut self) -> Vec<Item> {
+        self.pantry.cross_out(trash::gone);
+        let mut meals = self.pantry.all();
+        // Those on a disk that is not plugged in are kept, but there is no point in showing them.
+        meals.retain(|m| !m.bites.iter().all(trash::away));
+        self.listed = meals.iter().map(|m| m.when).collect();
         menu::items(&menu::State {
             note: self.note.as_deref(),
-            meals: &self.meals,
+            meals: &meals,
             now: self.now(),
             calm: self.settings.calm,
             sound: self.settings.sound,
-            login: unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled,
+            login: match unsafe { SMAppService::mainAppService().status() } {
+                SMAppServiceStatus::Enabled => Login::On,
+                _ if trash::at_home() => Login::Off,
+                _ => Login::Homeless,
+            },
             away: self.away_until.is_some(),
             shape: self.settings.shape,
         })
@@ -639,10 +675,11 @@ impl App {
                 let block = RcBlock::new(move || NSApplication::sharedApplication(mtm).terminate(None::<&AnyObject>));
                 unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
             }
-            Pick::Meal(n) if n < self.meals.len() => {
-                let m = self.meals.remove(n);
-                self.blot.burp(m.food);
-                self.give_back(m);
+            Pick::Meal(n) => {
+                if let Some(m) = self.listed.get(n).and_then(|when| self.pantry.find(*when)) {
+                    self.bringing = Some(m.food);
+                    self.stomach.send(Job::Return { when: m.when });
+                }
             }
             Pick::Shape(n) => {
                 if let Some(s) = shapes::all().get(n) {
@@ -651,15 +688,36 @@ impl App {
                     self.blot.turn_into(s);
                 }
             }
-            Pick::Meal(_) => {}
+        }
+    }
+
+    /// Starts with the Mac from the first day. Only once, so whoever turns it off
+    /// here or in System Settings has the last word.
+    fn first_day(&mut self) {
+        let test = std::env::var_os("BLOT_HOME").is_some();
+        if self.settings.settled || test || trash::bundle().extension().is_none() || !trash::at_home() {
+            return;
+        }
+        let me = unsafe { SMAppService::mainAppService() };
+        let on = || unsafe { me.status() } == SMAppServiceStatus::Enabled;
+        if on() || unsafe { me.registerAndReturnError() }.is_ok() {
+            self.settings.settled = true;
+            self.store.save_settings(self.settings);
         }
     }
 
     fn toggle_login(&mut self) {
+        self.settings.settled = true;
+        self.store.save_settings(self.settings);
         let r = unsafe {
             let me = SMAppService::mainAppService();
             match me.status() {
                 SMAppServiceStatus::Enabled => me.unregisterAndReturnError(),
+                // It was turned off in System Settings, and only there can it be turned on.
+                SMAppServiceStatus::RequiresApproval => {
+                    SMAppService::openSystemSettingsLoginItems();
+                    Ok(())
+                }
                 _ => me.registerAndReturnError(),
             }
         };
