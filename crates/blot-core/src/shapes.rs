@@ -3,6 +3,7 @@
 
 use std::sync::OnceLock;
 
+use crate::mix::Recipe;
 use crate::shape::Pattern::*;
 use crate::sail::{sail, Sail};
 use crate::shape::*;
@@ -21,7 +22,11 @@ pub fn blot() -> &'static Shape {
     &all()[0]
 }
 
+/// Also finds mixed ones, whose names are their recipes.
 pub fn named(name: &str) -> Option<&'static Shape> {
+    if name.contains('+') {
+        return Recipe::parse(name).map(Recipe::shape);
+    }
     all().iter().find(|s| s.name.eq_ignore_ascii_case(name))
 }
 

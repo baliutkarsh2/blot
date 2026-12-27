@@ -9,6 +9,7 @@ pub mod limb;
 mod lines;
 pub mod math;
 pub mod mind;
+pub mod mix;
 pub mod paint;
 pub mod pose;
 pub mod sail;

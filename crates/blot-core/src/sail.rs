@@ -466,3 +466,51 @@ impl Sail {
         c
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Held {
+    Pair,
+    Trails,
+    Middle,
+    OnTail,
+}
+
+/// What the mixer needs to put one on another body.
+impl Sail {
+    pub fn held(&self) -> Held {
+        match (self.on_tail, self.pair, self.trails) {
+            (true, ..) => Held::OnTail,
+            (_, true, _) => Held::Pair,
+            (_, _, true) => Held::Trails,
+            _ => Held::Middle,
+        }
+    }
+    pub fn is_wing(&self) -> bool {
+        self.pair && !self.front && (self.flap > 0.6 || self.alpha < 1.0)
+    }
+    /// Part of the face or the clothes, or hanging under it.
+    pub fn is_own(&self) -> bool {
+        self.shy || self.hangs
+    }
+    pub fn height(&self) -> f32 {
+        self.y
+    }
+    /// How far it reaches from its root to either side.
+    pub fn span(&self) -> f32 {
+        self.outline.iter().map(|p| p.x.abs()).fold(0.0, f32::max) * self.size
+    }
+    /// At another height, with its distance from the middle and its size times these.
+    pub fn moved(mut self, y: f32, out: f32, size: f32) -> Sail {
+        (self.y, self.out, self.size) = (y, self.out * out, self.size * size);
+        self
+    }
+    pub fn dyed(mut self, dye: impl Fn(C3) -> C3) -> Sail {
+        self.colour = dye(self.colour);
+        self.spot_colour = dye(self.spot_colour);
+        self.spot_middle = self.spot_middle.map(&dye);
+        self.edge = self.edge.map(|e| (dye(e.0), e.1));
+        self.core = self.core.map(|e| (dye(e.0), e.1));
+        self.band = self.band.map(|e| (dye(e.0), e.1, e.2));
+        self
+    }
+}
