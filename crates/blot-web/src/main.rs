@@ -4,7 +4,9 @@
 //! Run `cargo run -p blot-web` and open `out/playground.html`. The first time,
 //! run `rustup target add wasm32-unknown-unknown`.
 
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::process::{exit, Command};
 
@@ -41,7 +43,28 @@ fn main() {
     fs::create_dir_all(site.join("play")).expect("the playground folder");
     fs::write(site.join("play/index.html"), &page).expect("writing the playground");
     fs::write(site.join("blot.wasm"), &wasm).expect("writing the module");
+    stamp(&site);
     println!("Built out/site");
+}
+
+/// Browsers keep files for a while. Naming the version with each one means nobody
+/// ever sees a new page with old styles.
+fn stamp(site: &Path) {
+    const KEPT: [&str; 4] = ["style.css", "site.js", "heap.js", "blot.wasm"];
+    let mut sum = DefaultHasher::new();
+    for name in KEPT {
+        fs::read(site.join(name)).expect(name).hash(&mut sum);
+    }
+    let version = format!("{:08x}", sum.finish() as u32);
+    for name in ["index.html", "site.js"] {
+        let mut text = fs::read_to_string(site.join(name)).expect(name);
+        for kept in KEPT {
+            for quote in ['"', '\''] {
+                text = text.replace(&format!("{kept}{quote}"), &format!("{kept}?v={version}{quote}"));
+            }
+        }
+        fs::write(site.join(name), text).expect(name);
+    }
 }
 
 fn copy(from: &Path, to: &Path) {
