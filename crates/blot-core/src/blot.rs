@@ -10,6 +10,9 @@ use crate::shapes;
 use crate::world::*;
 use std::collections::VecDeque;
 
+mod play;
+pub use play::Play;
+
 const GRAVITY: f32 = 1900.0;
 const MID: f32 = 24.0;
 const REACH: f32 = 560.0;
@@ -109,6 +112,7 @@ pub enum Act {
     Burp,
     Greet,
     Turn,
+    Play(Play),
 }
 
 impl Act {
@@ -117,6 +121,10 @@ impl Act {
     }
     pub fn is_calm(self) -> bool {
         matches!(self, Act::Rest { .. } | Act::Sleep | Act::Sit { .. } | Act::Yawn | Act::Wake)
+    }
+    /// Going somewhere on its feet.
+    fn on_foot(self) -> bool {
+        matches!(self, Act::Walk { .. } | Act::Cross { .. }) || matches!(self, Act::Play(p) if p.on_foot())
     }
     /// Nothing may cut these short.
     fn is_firm(self) -> bool {
@@ -277,6 +285,8 @@ pub struct Blot {
     to_be: Option<&'static Shape>,
     since_change: f32,
     focus: Option<WinId>,
+    ball: Option<crate::ball::Ball>,
+    fun: play::Fun,
 }
 
 impl Blot {
@@ -395,6 +405,8 @@ impl Blot {
             to_be: None,
             since_change: 99.0,
             focus: None,
+            ball: None,
+            fun: play::Fun::default(),
         }
     }
 
@@ -421,6 +433,9 @@ impl Blot {
 
     /// How often it needs drawing right now.
     pub fn fps(&self) -> f32 {
+        if self.ball.as_ref().is_some_and(|b| b.busy()) {
+            return 60.0;
+        }
         if self.act == Act::Sleep {
             return if self.t < 3.0 || self.body_speed() > 30.0 { 30.0 } else { 8.0 };
         }
@@ -699,7 +714,7 @@ impl Blot {
         self.t = 0.0;
         self.turn_extra = 0.0;
         self.yaw_extra = 0.0;
-        self.pace = if matches!(act, Act::Walk { .. } | Act::Cross { .. }) { self.pace } else { 0.0 };
+        self.pace = if act.on_foot() { self.pace } else { 0.0 };
         if !matches!(act, Act::Do { trick: Trick::Split, .. }) {
             self.twin = None;
         }
@@ -792,7 +807,7 @@ impl Blot {
                 | Act::Peek { .. }
                 | Act::Splat { .. }
                 | Act::Do { trick: Trick::Puddle | Trick::Split | Trick::Stomp, .. }
-        );
+        ) || matches!(self.act, Act::Play(p) if p.is_low());
         let puddle = self.act == Act::Turn && self.t < TURN_RISE;
         if down || puddle || matches!(self.on, On::Behind(_)) {
             return 0.0;
@@ -851,16 +866,19 @@ impl Blot {
         if self.run(s, &mut pose) {
             self.next(s);
         }
+        self.mind_ball(dt, s);
         self.settle(dt, s);
         self.watch(dt, s, &mut pose);
         self.age_ink(dt, s);
         if self.ghost {
             self.body.vel = self.vel;
             self.body.follow();
+            self.move_ball(dt, s);
             return;
         }
         self.body.curl_side = lerp(self.body.curl_side, -self.dir, clamp01(dt * 7.0));
         self.body.step(&pose, dt);
+        self.move_ball(dt, s);
     }
 
     fn feel(&mut self, dt: f32, s: &Senses) {
@@ -1161,7 +1179,7 @@ impl Blot {
         self.place();
         if self.body.grounded && self.alt <= 0.0 {
             let hops = self.body.shape.gait == Gait::Hop;
-            let walking = !hops && matches!(self.act, Act::Walk { .. } | Act::Cross { .. });
+            let walking = !hops && self.act.on_foot();
             let speed = if walking { self.pace } else { 0.0 };
             if let Some(j) = self.body.walk_feet(speed) {
                 if let (Act::Cross { .. }, On::Glass(win)) = (self.act, self.on) {
@@ -1182,7 +1200,7 @@ impl Blot {
         if hard > 0.3 && self.float < 4.0 {
             self.splash((hard * 7.0) as usize, 0.5 + hard * 0.6);
         }
-        let hopping = matches!(self.act, Act::Walk { .. } | Act::Cross { .. });
+        let hopping = self.act.on_foot();
         if hard > 0.12 && !hopping {
             self.say(Sound::Plop);
         }
@@ -1353,8 +1371,12 @@ impl Blot {
         let quiet = s.idle > 75.0;
         let late = !self.mind.usual_hour(s.hour) && self.attention <= 0.0;
         let drowsy = e < 0.12 || (e < 0.5 + self.quirks.lazy * 0.3 && quiet) || (late && s.idle > 30.0);
-        if away || drowsy {
+        if away || drowsy || self.worn_out() {
             self.go_to_bed(s);
+            return;
+        }
+        if self.wants_ball(s) {
+            self.plan_play(s);
             return;
         }
         if self.attention > 0.0 && !s.mic {
@@ -1584,6 +1606,9 @@ impl Blot {
     }
 
     fn go_to_bed(&mut self, s: &Senses) {
+        if self.bed_by_ball() {
+            return;
+        }
         let here = self.ledge.and_then(|l| l.win);
         let reachable = |l: &Ledge| self.anchor.y - l.y < REACH;
         let bed = s
@@ -1644,6 +1669,7 @@ impl Blot {
                 return t > 0.24;
             }
             Act::Walk { to, speed } => return self.run_walk(to, speed, s, p),
+            Act::Play(play) => return self.run_play(play, s, p),
             Act::Mount { side } => {
                 self.dir = side;
                 let k = smooth(0.0, 0.34, t);
