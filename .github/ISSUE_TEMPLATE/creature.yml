@@ -1,0 +1,25 @@
+name: Idea for a creature
+description: Somebody new that Blot could turn into
+labels: [creature]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: What it is
+      placeholder: A pangolin
+    validations:
+      required: true
+  - type: textarea
+    id: look
+    attributes:
+      label: How it looks and moves
+      description: What would make you recognise it when it is very small
+    validations:
+      required: true
+  - type: checkboxes
+    id: own
+    attributes:
+      label: Is it original
+      options:
+        - label: It is not a character from a game, a film, a show, a book or a brand
+          required: true
