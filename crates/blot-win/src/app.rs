@@ -605,6 +605,9 @@ impl App {
         }
         self.sniff();
         self.serve();
+        if self.settings.sound && !self.senses.mic && self.blot.may_speak() {
+            self.voice.ready();
+        }
         for e in self.blot.events() {
             match e {
                 Event::Sound(s) if self.settings.sound && !self.senses.mic => self.voice.say(s, self.blot.shape().pitch),

@@ -691,6 +691,13 @@ impl Blot {
         }
     }
 
+    /// Whether a noise may come any moment, so that a speaker can be woken for it.
+    pub fn may_speak(&self) -> bool {
+        let near = self.cursor.dist(self.position()) < 260.0 && self.cursor_still < 1.5;
+        let up_to_something = matches!(self.act, Act::Smell | Act::Eat { .. } | Act::Do { .. } | Act::Turn | Act::Hatch);
+        near || up_to_something || self.on == On::Air || self.food_at.is_some()
+    }
+
     /// Asks for the same thing to be dropped again before eating it.
     pub fn hesitate(&mut self) {
         self.food_at = None;

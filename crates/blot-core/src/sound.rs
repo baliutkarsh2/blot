@@ -1,7 +1,7 @@
 use crate::blot::Sound;
 use crate::math::*;
 
-const RATE: f32 = 32_000.0;
+pub const RATE: f32 = 32_000.0;
 
 fn env(t: f32, attack: f32, len: f32) -> f32 {
     if t >= len {
@@ -140,7 +140,10 @@ pub fn wav(s: Sound, seed: u64) -> Vec<u8> {
 }
 
 pub fn wav_at(s: Sound, seed: u64, pitch: f32) -> Vec<u8> {
-    let pcm = samples_at(s, seed, pitch);
+    file(&samples_at(s, seed, pitch))
+}
+
+pub fn file(pcm: &[i16]) -> Vec<u8> {
     let bytes = pcm.len() as u32 * 2;
     let mut f = Vec::with_capacity(44 + bytes as usize);
     f.extend(b"RIFF");
