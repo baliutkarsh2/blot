@@ -1,0 +1,30 @@
+name: windows trial
+
+# Uses Blot the way a person does, with a real mouse. Slow, so it is started by hand.
+on:
+  workflow_dispatch:
+  push:
+    branches: [try-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  released:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install --quiet pillow uiautomation
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe -OutFile setup.exe
+          Start-Process .\setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru | ForEach-Object { [void]$_.WaitForExit(40000) }
+          Start-Sleep 12; Get-Process Blot | Format-List Id, Path, SessionId
+      - run: python crates/blot-win/trial/trial.py shots
+        timeout-minutes: 6
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots
+          path: shots
