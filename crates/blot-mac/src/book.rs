@@ -21,7 +21,8 @@ use objc2_foundation::*;
 use objc2_quartz_core::*;
 
 use crate::app::{post, Msg};
-use crate::leaf::{self, Hand, Key, Look, Paper, Pen, Sheet, Swipe, DARK, EDGE, FEET, HIGH, KNOBS, LIGHT, PAGE_H, PAGE_W, STILL, WIDE, ZOOM};
+use crate::leaf::{self, Hand, Key, Look, Paper, Pen, Sheet, Swipe, DARK, LIGHT};
+use crate::leaf::{EDGE, FEET, HIGH, KNOBS, PAGE_H, PAGE_W, STILL, WIDE, ZOOM};
 use crate::{panel, place};
 
 thread_local!(static BOOK: RefCell<Option<Book>> = const { RefCell::new(None) });
@@ -126,13 +127,15 @@ define_class!(
         }
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _: NSRect) {
-            let (l, hot, on, down) = (self.ivars().look.get(), self.ivars().hot.get(), self.isEnabled(), self.isHighlighted());
+            let (l, hot) = (self.ivars().look.get(), self.ivars().hot.get());
+            let (on, down) = (self.isEnabled(), self.isHighlighted());
             if on {
                 let face = if down { l.margin } else if hot { l.hover } else { l.button };
                 colour(face, if hot || down || l.dark { 1.0 } else { 0.82 }).setFill();
                 self.outline().fill();
             }
-            let s = text(&self.title().to_string(), &label(self.ivars().zoom), &colour(if on { l.on_cover } else { l.faint }, 1.0));
+            let ink = colour(if on { l.on_cover } else { l.faint }, 1.0);
+            let s = text(&self.title().to_string(), &label(self.ivars().zoom), &ink);
             let (all, size) = (self.bounds().size, s.size());
             s.drawAtPoint(NSPoint::new((all.width - size.width) / 2.0, (all.height - size.height) / 2.0));
         }
@@ -165,7 +168,9 @@ impl Knob {
         unsafe {
             k.setTarget(Some(target));
             k.setAction(Some(sel!(press:)));
-            let when = NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways | NSTrackingAreaOptions::InVisibleRect;
+            let when = NSTrackingAreaOptions::MouseEnteredAndExited
+                | NSTrackingAreaOptions::ActiveAlways
+                | NSTrackingAreaOptions::InVisibleRect;
             let me: &AnyObject = &k;
             let area = NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), NSRect::ZERO, when, Some(me), None);
             k.addTrackingArea(&area);
@@ -253,8 +258,8 @@ define_class!(
         }
         #[unsafe(method(performKeyEquivalent:))]
         fn perform_key_equivalent(&self, e: &NSEvent) -> bool {
-            let kinds = NSEventModifierFlags::Command | NSEventModifierFlags::Shift | NSEventModifierFlags::Option | NSEventModifierFlags::Control;
-            let save = e.modifierFlags() & kinds == NSEventModifierFlags::Command
+            let others = NSEventModifierFlags::Shift | NSEventModifierFlags::Option | NSEventModifierFlags::Control;
+            let save = e.modifierFlags() & (others | NSEventModifierFlags::Command) == NSEventModifierFlags::Command
                 && e.charactersIgnoringModifiers().is_some_and(|s| s.to_string() == "s");
             let save = save && with(|b| !b.asking) == Some(true);
             if save {
