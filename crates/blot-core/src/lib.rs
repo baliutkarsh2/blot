@@ -6,6 +6,7 @@ pub mod ink;
 pub mod limb;
 pub mod math;
 pub mod mind;
+pub mod mix;
 pub mod paint;
 pub mod pose;
 pub mod sail;
