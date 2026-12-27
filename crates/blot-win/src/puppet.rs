@@ -15,7 +15,7 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 
-use crate::app::{post, App, Msg, SHAPES};
+use crate::app::{post, App, Msg, BALL, SHAPES};
 use crate::menu;
 
 #[derive(Default)]
@@ -104,6 +104,18 @@ pub fn orders(app: &mut App) {
                 }
             }
             "nap" => app.blot.nap(),
+            "ball" => post(Msg::Pick(BALL)),
+            "throw" => app.blot.throw_ball(v(nums[0], nums[1]), &app.senses),
+            "grab" => {
+                if let Some(p) = app.blot.ball().map(|b| b.shown()) {
+                    S.with(|s| s.borrow_mut().mouse = Some((p, true)));
+                    post(Msg::GrabBall((p.x * scale) as i32, (p.y * scale) as i32));
+                }
+            }
+            "letgo" => {
+                S.with(|s| s.borrow_mut().mouse.as_mut().map(|m| m.1 = false));
+                post(Msg::DropBall);
+            }
             "peek" => {
                 app.blot.try_peek();
             }
@@ -242,11 +254,15 @@ pub fn report(app: &App) {
     });
     if due {
         let p = app.blot.position() * app.eyes.scale;
+        let ball = app.blot.ball().map_or("none".into(), |b| {
+            let q = b.shown() * app.eyes.scale;
+            format!("{:.0} {:.0} on {:?} keeper {:?} asleep {}", q.x, q.y, b.on, b.keeper, b.asleep)
+        });
         let (load, rate, laps) = S.with(|s| (s.borrow().load, s.borrow().rate, s.borrow().laps.clone()));
         say(
             app,
             &format!(
-                "at {:.0} {:.0} as {} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {} laps {laps}",
+                "at {:.0} {:.0} as {} act {:?} on {:?} cpu {load:.2} fps {rate:.0} wins {} mic {} meals {} laps {laps} ball {ball}",
                 p.x,
                 p.y,
                 app.blot.shape().name,

@@ -62,6 +62,8 @@ pub struct Fun {
     glide: f32,
     done: bool,
     hush: f32,
+    /// How far a horn reaches above the head.
+    horn: f32,
 }
 
 impl Default for Fun {
@@ -79,6 +81,7 @@ impl Default for Fun {
             glide: 0.0,
             done: false,
             hush: 0.0,
+            horn: 0.0,
         }
     }
 }
@@ -255,9 +258,19 @@ impl Blot {
 
     /// Lies down beside the ball if it is near.
     pub(super) fn bed_by_ball(&mut self) -> bool {
-        let Some(ball) = self.ball.as_ref().filter(|b| b.asleep && !b.leaving()) else { return false };
+        let Some(ball) = self.ball.as_ref().filter(|b| !b.leaving() && b.keeper == Keeper::Nobody) else {
+            return false;
+        };
         let at = ball.pos;
-        let Some(l) = self.ledge.filter(|_| self.on_my_ledge(at) && (at.x - self.anchor.x).abs() < 700.0) else {
+        if !ball.asleep {
+            // Waits to see where it ends up, unless somebody keeps throwing it.
+            let waits = self.fun.alone > 2.0;
+            if waits {
+                self.set(Act::Look { at, dur: 0.8 });
+            }
+            return waits;
+        }
+        let Some(l) = self.ledge.filter(|_| self.on_my_ledge(at) && (at.x - self.anchor.x).abs() < 900.0) else {
             return false;
         };
         let room = self.girth() * 1.17 + SIZE + 1.0;
@@ -267,7 +280,7 @@ impl Blot {
         }
         let x = l.clamp(at.x + side * room, 14.0);
         if (x - self.anchor.x).abs() > 6.0 {
-            self.plan.push_back(Act::Walk { to: x, speed: 48.0 });
+            self.plan.push_back(Act::Walk { to: x, speed: 60.0 });
         }
         self.plan.push_back(Act::Look { at, dur: 1.1 });
         self.plan.push_back(Act::Yawn);
@@ -291,8 +304,26 @@ impl Blot {
         27.0 * self.body.shape.build.wide * self.body.size
     }
 
+    /// The top of its head, or the tip of a horn that is in the way.
     fn head(&self) -> V2 {
-        self.body.rim[0]
+        self.body.rim[0] + self.above() * self.fun.horn
+    }
+
+    fn above(&self) -> V2 {
+        self.body.up() + self.body.right() * self.body.springs.lean.x
+    }
+
+    fn feel_horn(&mut self) {
+        self.fun.horn = 0.0;
+        let shot = self.shot();
+        let limbs = limbs(&shot);
+        let (from, up) = (self.body.rim[0], self.above());
+        for i in 1..40 {
+            let p = from + up * i as f32;
+            if limbs.iter().any(|l| l.distance(p) < 0.5) {
+                self.fun.horn = i as f32;
+            }
+        }
     }
 
     // Every moment.
@@ -359,7 +390,8 @@ impl Blot {
                 }
                 Some(Hold::Head(x)) => {
                     let top = self.head() + self.body.right() * x;
-                    let dip = x * x / (self.girth() * 1.6);
+                    let round = if self.fun.horn > 6.0 { SIZE } else { self.girth() * 0.8 };
+                    let dip = x * x / (round * 2.0);
                     ball.carry(top - self.body.up() * (dip + 1.5 - SIZE), dt);
                 }
                 None if ball.keeper == Keeper::Pet => ball.let_go(s),
@@ -545,6 +577,7 @@ impl Blot {
                         let juggles = self.fun.game == Game::Juggle;
                         self.set(Act::Play(if juggles { Play::Juggle } else { Play::Bring }));
                         self.fun.heads = 0;
+                        self.feel_horn();
                         self.fun.hold = Some(Hold::Mouth);
                         return false;
                     }
@@ -593,7 +626,7 @@ impl Blot {
             Play::Juggle => return self.run_juggle(at, vel, lies, s, p),
             Play::Balance { dur } => {
                 let sway = |t: f32| (t * 2.7).sin() * (0.25 + 0.75 * smooth(0.0, dur, t));
-                let far = self.girth() * 0.36;
+                let far = if self.fun.horn > 6.0 { 3.0 } else { self.girth() * 0.36 };
                 let x = sway(t) * far;
                 let step = x - sway(t - self.dt) * far;
                 if let Some(b) = &mut self.ball {

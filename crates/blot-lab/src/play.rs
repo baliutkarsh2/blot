@@ -93,6 +93,29 @@ fn film(shape: &'static Shape, game: Game, secs: f32, dark: bool, out: &Path) {
     println!("{name}{acts}");
 }
 
+/// Tired after a short game, a picture every third of a second.
+fn tired(shape: &'static Shape, dark: bool, out: &Path) {
+    let mut f = Film::new();
+    f.s.windows.clear();
+    f.b.wear(shape);
+    f.s.cursor = v(1000.0, 200.0);
+    f.run(3.0);
+    f.b.take_out_ball(&f.s.clone());
+    let mut g = Grid::new((300, 200), 8, 8);
+    for i in 0..64 {
+        f.s.idle = 1.0;
+        for _ in 0..18 {
+            f.step();
+        }
+        if i == 18 {
+            f.b.mind.energy = 0.05;
+        }
+        let p = f.b.position();
+        g.put(i, &f.frame(1.1, 300, 200, p - v(0.0, 10.0), if dark { DARK } else { LIGHT }));
+    }
+    g.save(&out.join(format!("tired_{}.png", shape.name).to_lowercase()));
+}
+
 /// Very different bodies. Round, long, hovering, tall and wide.
 const CAST: [&str; 9] = ["Blot", "Cat", "Bee", "Ghost", "Penguin", "Frog", "Snail", "Unicorn", "Crab"];
 
@@ -109,6 +132,12 @@ pub fn run(args: &[String]) {
     if which == "names" {
         for s in shapes::all() {
             println!("{}\t{}\t{}\t{:?}", s.name, s.build.wide, s.hover, s.gait);
+        }
+    }
+    if which == "tired" {
+        for (i, name) in ["Blot", "Cat"].iter().enumerate() {
+            let shape = shapes::all().iter().find(|s| s.name == *name).unwrap();
+            tired(shape, i == 1, out);
         }
     }
     if which == "play" {

@@ -183,7 +183,7 @@ impl Ball {
     }
 
     pub fn touches(&self, p: V2) -> bool {
-        p.dist(self.shown()) <= SIZE + 0.5
+        p.dist(self.shown()) <= SIZE + 1.6
     }
 
     /// Shrinks away. `gone` says when nothing is left.
