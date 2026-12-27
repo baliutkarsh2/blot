@@ -101,7 +101,7 @@ pub(crate) fn act(app: &mut App) {
             s.said = Some(Instant::now());
             let p = app.blot.position();
             let (act, on) = (&app.blot.act, &app.blot.on);
-            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} ball {:?} note {:?}", p.x, p.y, app.blot.can_undo(), app.blot.ball().map(|b| b.shown()), app.note));
+            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} ball {:?} note {:?} says {:?} played {:?}", p.x, p.y, app.blot.can_undo(), app.blot.ball().map(|b| b.shown()), app.note, app.talk.shown().map(|l| l.text), app.voice.played));
         }
     });
 }

@@ -4,7 +4,7 @@ name: windows trial
 on:
   workflow_dispatch:
   push:
-    branches: [try-windows]
+    branches: [talk]
 
 permissions:
   contents: read
@@ -13,12 +13,24 @@ jobs:
   mouse:
     runs-on: windows-2025
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { scale: 100, step: 0, shape: Blot }
+          - { scale: 125, step: 1, shape: tiger+panda+rhino+cinder }
+          - { scale: 150, step: 2, shape: Dragon }
     steps:
       - uses: actions/checkout@v7
       - run: cargo build --release --locked -p blot-win
       - run: pip install --quiet pillow uiautomation
       - shell: pwsh
         run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, int b, IntPtr c, uint d);'
+          if (${{ matrix.step }}) { [W.U]::SystemParametersInfo(0x9F, ${{ matrix.step }}, [IntPtr]::Zero, 1); Start-Sleep 3 }
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Blot" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\Blot\settings.txt" "calm off`nshape ${{ matrix.shape }}"
           Start-Process target\release\blot.exe
           Start-Sleep 9; Get-Process blot | Format-List Id, Path, SessionId
       - run: python crates/blot-win/trial/trial.py shots
@@ -26,5 +38,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: shots
+          name: shots-${{ matrix.scale }}
           path: shots

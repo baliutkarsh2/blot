@@ -58,7 +58,7 @@ for i in range(6):
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
 win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus()
 u.MoveWindow(win.NativeWindowHandle, 60, 40, 760, 420, True); time.sleep(1.5); shot('01-explorer')
-print('screen', u.GetSystemMetrics(0), u.GetSystemMetrics(1), 'he is at', where(), flush=True)
+print('scale', u.GetDpiForSystem(), 'screen', u.GetSystemMetrics(0), u.GetSystemMetrics(1), 'he is at', where(), flush=True)
 def find(name):
     item = win.ListItemControl(Name=name)
     if not item.Exists(2): item = win.ListItemControl(Name=os.path.splitext(name)[0])

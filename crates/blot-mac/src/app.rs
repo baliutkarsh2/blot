@@ -209,7 +209,7 @@ pub(crate) struct App {
     toy: Option<Toy>,
     /// The diary, once it has been opened.
     book: Option<Retained<NSWindow>>,
-    voice: Voice,
+    pub(crate) voice: Voice,
     settings: Settings,
     pantry: Pantry,
     /// The meals in the menu that was opened last.
