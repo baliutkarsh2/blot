@@ -22,13 +22,20 @@ busy() { local a b; a=$(ps -o time= -p "$pid"); sleep "$2"; b=$(ps -o time= -p "
 # Finds him, opens his menu with the real pointer and picks the entry by its name.
 # Nothing else will do, because macOS only brings an app forward for a real hand.
 menu() {
-    local _ x=-99 y=-99 a b n
-    # He may be out for a walk or up a wall, and then he is gone before the click is there.
+    local _ x=-99 y=-99 a b n on
     for n in $(seq 60); do
         a=$x b=$y; read -r _ x y _ <<< "$(grep '^now' "$play/log.txt" | tail -1)"
-        [ $(((x - a) ** 2 + (y - b) ** 2)) -lt 16 ] && break; sleep .7
+        [ $(((x - a) ** 2 + (y - b) ** 2)) -lt 16 ] || { sleep .7; continue; }
+        on=$(grep '^now' "$play/log.txt" | tail -1)
+        "$hands" move "$x" "$y"; sleep .3; "$hands" right "$x" "$y"; sleep 1
+        "$hands" windows BlotTest | awk '$2 == 101 { found = 1 } END { exit !found }' && break
+        # He may have walked off or let go of a wall, and then a person tries again.
+        event 'key code 53'; sleep .5
+        case "$on $(grep '^now' "$play/log.txt" | tail -1)" in
+        *"on Floor act Rest"*"on Floor act Rest"*) fails=$((fails + 1)); echo "FAIL he sat there and the click did nothing, $on" ;;
+        *) echo "he was gone before the click, $on" ;;
+        esac
     done
-    "$hands" move "$x" "$y"; sleep .3; "$hands" right "$x" "$y"; sleep 1
     event 'keystroke "turn into"'; sleep .4; shot "$1"; event 'key code 36'; sleep 1.5
 }
 # One fault should be counted once, so the test goes to the mixer itself if it is somewhere else.

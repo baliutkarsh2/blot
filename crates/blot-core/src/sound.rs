@@ -87,7 +87,7 @@ pub fn samples_at(s: Sound, seed: u64, pitch: f32) -> Vec<i16> {
         let x = match s {
             Sound::Plop => {
                 let bubble = a.at(bend * (260.0 + 900.0 * smooth(0.02, 0.10, t))) * env((t - 0.02).max(0.0), 0.006, 0.10);
-                b.at(bend * (150.0 - 70.0 * clamp01(t / 0.12))) * env(t, 0.004, 0.2) * 0.8 + bubble * 0.45
+                b.at(bend * (150.0 - 70.0 * clamp01(t / 0.12))) * env(t, 0.004, 0.2) * 0.7 + bubble * 0.6
             }
             Sound::Boing => {
                 let hz = bend * (240.0 + 260.0 * smooth(0.0, 0.16, t) + (t * 210.0).sin() * 12.0);
@@ -103,7 +103,8 @@ pub fn samples_at(s: Sound, seed: u64, pitch: f32) -> Vec<i16> {
             }
             Sound::Gulp => {
                 let hz = bend * (230.0 - 130.0 * smooth(0.0, 0.1, t) + 170.0 * smooth(0.12, 0.2, t));
-                a.at(hz) * env(t, 0.01, long) * 0.8
+                // The octave above is what a small speaker has left of it.
+                (a.at(hz) + b.at(hz * 2.0) * 0.5) * env(t, 0.01, long) * 0.6
             }
             Sound::Burp => {
                 let hz = bend * (128.0 - 34.0 * t + (t * 63.0).sin() * 12.0);
