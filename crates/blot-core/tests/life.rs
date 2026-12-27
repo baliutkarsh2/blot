@@ -171,7 +171,9 @@ fn months(name: &str, seeds: &[u64], pets_per_hour: f64) -> Vec<Life> {
     });
     for (seed, l) in seeds.iter().zip(&lives) {
         l.report(&format!("{name}, seed {seed}"));
-        println!("  rude {}", l.rude.len());
+        println!("  rude {} {:?}", l.rude.len(), &l.rude[..l.rude.len().min(3)]);
+    }
+    for (seed, l) in seeds.iter().zip(&lives) {
         assert!(l.rude.is_empty(), "seed {seed}: {:?}", &l.rude[..l.rude.len().min(5)]);
         assert!(l.calm / l.present > 0.9, "seed {seed} is too busy");
     }
@@ -200,6 +202,38 @@ fn a_month_with_someone_kind() {
 #[test]
 fn a_month_of_being_ignored() {
     check_ignored(&[4, 12]);
+}
+
+/// A queued prank must not outlive the moment the person opens something new.
+#[test]
+fn a_new_window_calls_off_a_prank() {
+    let mut l = Life::new(4, 0.0);
+    (l.next_window, l.next_glance) = (f64::MAX, f64::MAX);
+    let win = |id, x: f32| Win { id, rect: Rect::new(x, 300.0, x + 600.0, 760.0), app: "notes".into(), terminal: false };
+    l.s.windows = vec![win(1, 200.0)];
+    l.s.focus = Some(1);
+    for _ in 0..400 {
+        l.step(0.05);
+    }
+    for wait in 0..60 {
+        let s = l.s.clone();
+        l.b.prank(Prank::Sit, &s);
+        for _ in 0..wait {
+            l.step(0.05);
+        }
+        let id = 100 + wait;
+        l.s.windows.insert(0, win(id, 700.0));
+        l.s.focus = Some(id);
+        for _ in 0..100 {
+            l.step(0.05);
+            assert!(!l.b.act.is_prank(), "{:?} after a new window, {wait} steps into a prank", l.b.act);
+        }
+        l.s.windows.remove(0);
+        l.s.focus = Some(1);
+        for _ in 0..200 {
+            l.step(0.05);
+        }
+    }
 }
 
 /// Slow. Run with `cargo test --release -p blot-core --test life -- --ignored`.

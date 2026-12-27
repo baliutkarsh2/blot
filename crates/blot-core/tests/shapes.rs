@@ -188,9 +188,11 @@ fn every_shape_can_fall_be_thrown_walk_climb_and_peek() {
             p.run(5.0);
         }
         p.s.windows = desk().windows;
+        p.step(DT);
         let s = p.s.clone();
         p.b.prank(Prank::Prints, &s);
-        p.run(16.0);
+        p.until(16.0, |b| matches!(b.act, Act::Cross { .. }));
+        p.run(12.0);
         // A slow computer takes big steps.
         for _ in 0..200 {
             p.step(0.1);

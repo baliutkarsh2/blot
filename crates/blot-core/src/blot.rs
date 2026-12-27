@@ -847,7 +847,12 @@ impl Blot {
         self.cursor_still = if d.len() > 0.5 && !first { 0.0 } else { self.cursor_still + dt };
 
         self.since_typed = if s.typed { 0.0 } else { self.since_typed + dt };
-        if (self.act.is_prank() || self.plan.iter().any(|a| a.is_prank())) && (s.typed || s.mic) {
+        // Someone who has just opened a window or gone to another is about to use it.
+        let changed = self.focus != s.focus || self.seen.len() != s.windows.len();
+        self.focus = s.focus;
+        self.since_change = if changed { 0.0 } else { self.since_change + dt };
+        let mischief = self.act.is_prank() || self.plan.iter().any(|a| a.is_prank());
+        if mischief && (s.typed || s.mic || changed) {
             // Work comes first, so it slips away without a scene.
             self.plan.clear();
             if matches!(self.on, On::Glass(_)) {
@@ -993,10 +998,6 @@ impl Blot {
             On::Edge(w) | On::Behind(w) | On::Glass(Some(w)) => Some(w),
             _ => None,
         };
-        // Someone who has just opened a window or gone to another is about to use it.
-        let same = self.focus == s.focus && self.seen.len() == s.windows.len();
-        self.focus = s.focus;
-        self.since_change = if same { self.since_change + dt } else { 0.0 };
         let mut hit: Option<(f32, bool)> = None;
         for w in &s.windows {
             if Some(w.id) == own {
