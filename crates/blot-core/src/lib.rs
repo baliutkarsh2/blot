@@ -8,6 +8,7 @@ pub mod math;
 pub mod mind;
 pub mod paint;
 pub mod pose;
+pub mod sail;
 pub mod shape;
 pub mod shapes;
 pub mod sound;

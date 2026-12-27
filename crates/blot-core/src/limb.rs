@@ -481,7 +481,7 @@ pub struct Field<'a> {
 }
 
 impl Field<'_> {
-    fn at(self, i: usize) -> f32 {
+    pub fn at(self, i: usize) -> f32 {
         self.d[(i / self.w + 1) * (self.w + 2) + i % self.w + 1]
     }
 }

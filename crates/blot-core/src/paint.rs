@@ -5,6 +5,7 @@ use crate::ink::*;
 use crate::limb::*;
 use crate::math::*;
 use crate::mind::Food;
+use crate::sail::*;
 use crate::shape::{Eyes, Look, Nose, Pattern, Shape, C3};
 
 const CORE: C3 = [0.040, 0.050, 0.125];
@@ -380,7 +381,9 @@ pub fn bounds(s: &Shot) -> Rect {
             r.include(v(b.x0, b.y0), 0.0);
             r.include(v(b.x1, b.y1), 0.0);
         };
-        limbs(s).iter().for_each(|l| add(l.bounds(3.0)));
+        let limbs = limbs(s);
+        limbs.iter().for_each(|l| add(l.bounds(3.0)));
+        sail_bounds(s, &limbs).into_iter().for_each(&mut add);
         s.shape.ruff.iter().for_each(|x| add(ruff_bounds(s, x)));
         s.shape.hat.iter().for_each(|x| add(hat_bounds(s, x)));
     }
@@ -665,6 +668,7 @@ impl Painter {
             if let Some(h) = &s.shape.hat {
                 paint_hat(s, h, line, scale, s.shape.gloss, out);
             }
+            paint_sails(s, &limbs, true, line, scale, &|_| false, out);
         }
     }
 
@@ -784,6 +788,7 @@ fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, body: Field, out
     let behind: Vec<&Limb> = limbs.iter().filter(|l| !l.front && !l.joined).collect();
     let tails = behind.iter().take_while(|l| l.group == 0).count();
     paint_limbs(&behind[..tails], line, scale, gloss, body, false, out);
+    paint_sails(s, limbs, false, line, scale, &|i| body.at(i) < -0.75, out);
     if let Some(r) = &s.shape.ruff {
         paint_ruff(s, r, line, scale, gloss, body, out);
     }
