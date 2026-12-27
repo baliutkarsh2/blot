@@ -43,7 +43,7 @@ impl Toy {
     }
 
     pub fn draw(&mut self, blot: &Blot, s: &Senses, scale: f32) {
-        let (Some(ball), Some(look)) = (blot.ball(), blot.ball_look()) else {
+        let Some(ball) = blot.ball() else {
             self.hide();
             return;
         };
@@ -56,6 +56,7 @@ impl Toy {
         if self.done && !ball.busy() {
             return;
         }
+        let Some(look) = blot.ball_look() else { return };
         self.done = !ball.busy();
         if look.draw_ground(scale, &mut self.canvas) {
             self.ground.show(&self.canvas);
