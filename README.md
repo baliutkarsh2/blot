@@ -24,6 +24,10 @@ cargo run --release -p blot-win
 
 `blot-win` puts it on a Windows desktop.
 
+`blot-mac` does the same for a Mac. It builds, but nobody has run it on one yet, and its own README lists what to try first.
+
+`blot-web` makes a single web page with a pretend desktop where you can play with Blot. Run `cargo run --release -p blot-web` and open `out/playground.html`. It needs the `wasm32-unknown-unknown` target.
+
 `blot-lab` draws sheets of poses and shapes so the art can be judged by eye. Try `cargo run --release -p blot-lab -- shapes` and look in the `out` folder.
 
 To add a shape, write a few lines in `crates/blot-core/src/shapes.rs`.
