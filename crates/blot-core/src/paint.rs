@@ -1,12 +1,11 @@
 use crate::blot::Shot;
 use crate::body::*;
+use crate::coat::{Coat, EyeSpot};
 use crate::ink::*;
-use crate::coat::Coat;
 use crate::limb::*;
 use crate::math::*;
 use crate::mind::Food;
-use crate::shape::{Eyes, Look, Nose, Shape, C3};
-
+use crate::shape::{Eyes, Look, Nose, Pattern, Shape, C3};
 
 const CORE: C3 = [0.040, 0.050, 0.125];
 const EDGE: C3 = [0.185, 0.225, 0.52];
@@ -413,9 +412,25 @@ impl Painter {
         let line = outline_colour(s.shape);
         let is_ink = s.shape.is_ink();
         let has_feet = s.legs > 0.02 && s.shape.feet.is_some();
+        let foot = |n: usize, p: V2| {
+            let q = s.feet[n] + s.up * (3.2 * size) - p;
+            if q.x.abs() > 16.0 || q.y.abs() > 14.0 {
+                return 9.0;
+            }
+            let toe = if n == 0 { -1.0 } else { 1.0 };
+            let grow = size * s.legs;
+            let a = v((q.dot(across) + toe * 0.8) / (7.4 * s.shape.feet_size), q.dot(s.up) / 4.4) * (1.0 / grow);
+            (a.len() - 1.0) * 4.6 * grow
+        };
+        let (curls, deep) = s.shape.fluff;
         let probe = |p: V2| -> (f32, f32) {
             let mut d = shape.distance(p);
             let mut tip = 0.0;
+            if curls > 0.0 && d.abs() < deep + 6.0 {
+                let q = p - s.frame.c;
+                let a = q.dot(right).atan2(q.dot(s.normal));
+                d -= deep * size * ((a * curls * 0.5).cos().abs().sqrt() - 0.62);
+            }
             for (l, room) in &joined {
                 if d > -9.0 && room.contains(p) {
                     d = smin(d, l.at(p).0, 3.2);
@@ -428,14 +443,12 @@ impl Painter {
                 d = smin(d, c, 9.0 * size);
             }
             let near_edge = d > -8.0;
-            for (n, f) in s.feet.iter().enumerate().filter(|_| has_feet && near_edge) {
-                let q = *f + s.up * (3.2 * size) - p;
-                if q.x.abs() < 14.0 && q.y.abs() < 14.0 {
-                    let toe = if n == 0 { -1.0 } else { 1.0 };
-                    let grow = size * s.legs;
-                    let a = v((q.dot(across) + toe * 0.8) / (7.4 * s.shape.feet_size), q.dot(s.up) / 4.4) * (1.0 / grow);
-                    let f = (a.len() - 1.0) * 4.6 * grow;
-                    d = smin(d, f, 2.6 * size);
+            if has_feet && near_edge {
+                for n in 0..2 {
+                    let f = foot(n, p);
+                    if f < 8.9 {
+                        d = smin(d, f, 2.6 * size);
+                    }
                 }
             }
             for (c, r) in &drops {
@@ -450,6 +463,22 @@ impl Painter {
             (d, tip)
         };
         self.measure(w + 2, h + 2, k, world, probe);
+        for (l, _) in &joined {
+            // Tips are too thin to be guessed from their neighbours.
+            let b = l.bounds(2.0);
+            let across = |from: f32, to: f32, at: f32, most: usize| {
+                let k = |x: f32| (x * scale - at).clamp(0.0, most as f32) as usize;
+                k(from)..k(to) + 1
+            };
+            for j in across(b.y0, b.y1, oy, h + 1) {
+                for i in across(b.x0, b.x1, ox, w + 1) {
+                    let at = j * (w + 2) + i;
+                    if (-4.0..7.0).contains(&self.field[at]) {
+                        self.field[at] = probe(world(i, j)).0;
+                    }
+                }
+            }
+        }
         let bare = page_free(s);
         if !is_ink {
             paint_behind(s, &limbs, line, scale, out);
@@ -458,14 +487,17 @@ impl Painter {
         self.soften(w + 2, h + 2, (1.7 * scale * size).round().max(1.0) as usize);
 
         let gape = clamp01(s.pose.gape);
-        let mouth_local = v(0.0, lerp(-3.0, -5.0, gape));
-        let mouth_c = s.frame.to_world(mouth_local);
         let page = s.noodle.as_ref().map(|n| page(n, s.frame.to_world(v(0.0, -7.0)), size));
         let face = Face::new(s);
         let origin = s.frame.to_local(V2::ZERO);
         let (qx, qy) = (s.frame.to_local(v(1.0, 0.0)) - origin, s.frame.to_local(v(0.0, 1.0)) - origin);
-        let coat = (!is_ink).then(|| Coat::new(s, [face.eyes[0].c, face.eyes[1].c]));
-        let sock = s.shape.feet.filter(|f| *f != s.shape.coat);
+        let coat = (!is_ink).then(|| {
+            let spot = |e: &Eye| EyeSpot { at: e.c, narrow: e.narrow, show: e.show };
+            Coat::new(s, [spot(&face.eyes[0]), spot(&face.eyes[1])], scale)
+        });
+        let shine = v(-0.52 * s.shape.half_width(13.0 * s.shape.build.tall), 14.5 * s.shape.build.tall);
+        let sock = s.shape.feet.unwrap_or(s.shape.coat);
+        let lip = if is_ink { [0.42, 0.48, 0.9] } else { s.shape.coat.map(|x| x * 0.42) };
         let light = v(-0.54, -0.84);
         let stained = if is_ink { s.stains[0].1 } else { 0.0 };
         let dw = w / 2 + 2;
@@ -525,11 +557,17 @@ impl Painter {
                     let q = origin + qx * p.x + qy * p.y;
                     let c = if let Some(coat) = &coat {
                         let mut c = coat.at(q);
-                        if let (Some(k), true) = (sock, q.y < -14.0) {
-                            let near = s.feet.iter().map(|f| (*f + s.up * (3.0 * size) - p).len()).fold(99.0, f32::min);
-                            c = mix(c, k, 1.0 - smooth(7.6 * s.shape.feet_size, 8.8 * s.shape.feet_size, near));
+                        if has_feet && q.y < -10.0 {
+                            let f = foot(0, p).min(foot(1, p));
+                            c = mix(c, sock, smooth(0.6, -0.6, f));
+                            let crease = smooth(2.4, 0.2, f) * smooth(-1.2, 0.2, f) * smooth(0.0, 2.0, depth);
+                            c = c.map(|x| x * (1.0 - 0.18 * crease));
                         }
-                        let c = lit(c, nx, ny, nz, s.shape.gloss);
+                        let c = lit(c, nx, ny, nz, 0.0);
+                        // One clean highlight, whatever grows out of the head.
+                        let g = (q - shine).rotate(-0.62);
+                        let g = 1.0 - smooth(0.55, 1.0, v(g.x / 7.4, g.y / 3.3).len());
+                        let c = mix(c, [1.0; 3], g * 0.62 * s.shape.gloss);
                         mix(c, [1.0, 0.95, 0.75], s.glow * 0.25)
                     } else {
                         let high = clamp01((q.y + 26.0) / 60.0);
@@ -571,8 +609,14 @@ impl Painter {
                     let thin = if is_ink { lerp(0.88, 1.0, smooth(0.0, 4.0, depth)) } else { 1.0 };
                     px.over(c, cov * thin);
 
+                    if !is_ink {
+                        face.muzzle(&mut px, q, cov, scale);
+                    }
                     if gape > 0.02 {
-                        self::mouth(&mut px, q, gape, s, cov, p, mouth_c);
+                        self::mouth(&mut px, q, gape, s, cov, lip);
+                    }
+                    if !is_ink {
+                        face.nose(&mut px, q, cov, scale);
                     }
                     face.paint(&mut px, q, cov, scale);
                     if let Some(t) = &s.twin {
@@ -609,12 +653,8 @@ impl Painter {
         if !s.shape.is_ink() {
             let field = &self.field;
             let body = |i: usize| field[(i / w + 1) * (w + 2) + i % w + 1];
-            for l in limbs.iter().filter(|l| l.front && !l.joined) {
-                if !l.inlay {
-                    paint_line(l, line, scale, Some(&body), out);
-                }
-                paint_limb(l, scale, s.shape.gloss, out);
-            }
+            let front: Vec<&Limb> = limbs.iter().filter(|l| l.front && !l.joined).collect();
+            paint_limbs(&front, line, scale, s.shape.gloss, Some(&body), out);
             if let Some(h) = &s.shape.hat {
                 paint_hat(s, h, line, scale, s.shape.gloss, out);
             }
@@ -724,32 +764,23 @@ fn outline_colour(shape: &Shape) -> C3 {
     }
     let c = shape.coat;
     let bright = c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1;
-    if bright > 0.42 {
+    if bright > 0.38 {
         c.map(|x| x * x * 0.42)
     } else {
         c.map(|x| 0.62 + x * 0.38)
     }
 }
 
+/// The tail is always furthest back, then the collar, then ears and wings.
 fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, out: &mut Canvas) {
-    let behind = |l: &&Limb| !l.front && !l.joined;
     let gloss = s.shape.gloss;
-    for l in limbs.iter().filter(behind).filter(|l| !l.inlay) {
-        paint_line(l, line, scale, None, out);
-    }
-    // The tail is always first and furthest back, then the collar, then ears.
-    let mut rest = limbs.iter().filter(behind).peekable();
-    if s.shape.tail.is_some() {
-        if let Some(l) = rest.next() {
-            paint_limb(l, scale, gloss, out);
-        }
-    }
+    let behind: Vec<&Limb> = limbs.iter().filter(|l| !l.front && !l.joined).collect();
+    let tails = behind.iter().take_while(|l| l.group == 0).count();
+    paint_limbs(&behind[..tails], line, scale, gloss, None, out);
     if let Some(r) = &s.shape.ruff {
         paint_ruff(s, r, line, scale, gloss, out);
     }
-    for l in rest {
-        paint_limb(l, scale, gloss, out);
-    }
+    paint_limbs(&behind[tails..], line, scale, gloss, None, out);
 }
 
 /// Nothing is drawn away from the body itself.
@@ -794,6 +825,8 @@ struct Eye {
     rx: f32,
     ry: f32,
     side: f32,
+    /// How much narrower it looks when it is round the side.
+    narrow: f32,
     show: f32,
 }
 
@@ -809,11 +842,16 @@ struct Face {
     mouth: V2,
     alpha: f32,
     gape: f32,
-    /// How squarely the middle of the face is turned towards you.
-    square: f32,
+    /// The middle of the face. How far round it is, how narrow it looks and how
+    /// much of it can be seen.
     side: f32,
+    narrow: f32,
+    show: f32,
+    /// Keeps the nose its own shape when the body is squashed.
+    keep: V2,
     has: Look,
     ink: C3,
+    lash: C3,
 }
 
 impl Face {
@@ -833,14 +871,27 @@ impl Face {
         let eye = |side: f32| {
             let b = a + if one { 0.0 } else { side * 0.42 * has.eye_gap };
             let show = smooth(0.02, 0.4, b.cos());
+            let narrow = lerp(0.35, 1.0, clamp01(b.cos() * 1.15));
+            let rx = 6.4 * big * p.eye * keep(sx) * narrow;
+            let mut x = b.sin() * reach * lerp(1.0, 1.1, gape) + p.look_x * 1.8;
+            if !s.shape.is_ink() {
+                // Eyes stay whole on a round head and slide along its edge.
+                let room = (s.shape.half_width(y.min(12.0)) - rx - 1.2).max(2.0);
+                x = x.clamp(-room, room);
+            }
             Eye {
-                c: v(b.sin() * reach * lerp(1.0, 1.1, gape) + p.look_x * 1.8, y),
-                rx: 6.4 * big * p.eye * keep(sx) * lerp(0.35, 1.0, clamp01(b.cos() * 1.15)),
+                c: v(x, y),
+                rx,
+                narrow,
                 ry: 7.9 * big * p.eye * keep(sy) * lerp(1.0, 0.8, gape),
                 side: if one { 0.0 } else { side },
                 show: if one && side > 0.0 { 0.0 } else { show },
             }
         };
+        let show = smooth(0.0, 0.3, a.cos());
+        let fangs = has.teeth.is_some_and(|n| !(0.7..0.95).contains(&n));
+        let beak = s.shape.parts.iter().any(|p| p.forward && p.turn == 0.0 && p.y < 6.0);
+        let (ink, lash) = face_lines(s.shape);
         Face {
             eyes: [eye(-1.0), eye(1.0)],
             look: v(p.look_x, p.look_y),
@@ -848,15 +899,18 @@ impl Face {
             open: p.open.clamp(0.0, 1.1),
             squint: clamp01(p.squint),
             brow: p.brow,
-            line: clamp01(p.mouth) * (1.0 - smooth(0.02, 0.09, gape)),
+            line: if beak { 0.0 } else { clamp01(p.mouth).max(if fangs { 0.85 } else { 0.0 }) * (1.0 - smooth(0.02, 0.09, gape)) * if s.shape.is_ink() { 1.0 } else { show } },
             smile: p.smile,
             mouth: v(a.sin() * 19.0 + p.look_x * 1.5, -6.5 + p.face_y + p.look_y - if has.muzzle.is_some() { 1.2 } else { 0.0 }),
             alpha: s.face,
             gape,
-            square: smooth(0.05, 0.5, a.cos()),
             side: a.sin(),
+            narrow: lerp(0.4, 1.0, a.cos().max(0.0)),
+            show,
+            keep: v(keep(sx), keep(sy)),
             has,
-            ink: line_ink(s.shape),
+            ink,
+            lash,
         }
     }
 
@@ -865,7 +919,6 @@ impl Face {
             return;
         }
         let aa = scale.max(0.6);
-        self.snout(px, q, cov, aa);
         for e in &self.eyes {
             if e.show <= 0.0 {
                 continue;
@@ -895,7 +948,7 @@ impl Face {
                 let line = ((n.y - y) * e.ry).abs() - 0.85;
                 let end = (n.x.abs() - 0.86) * e.rx;
                 let a = clamp01(0.5 - line.max(end) * aa) * cov * self.alpha * e.show;
-                px.over(self.ink, a * 0.92);
+                px.over(self.lash, a * 0.92);
                 continue;
             }
             if a <= 0.0 {
@@ -912,7 +965,7 @@ impl Face {
             let pc = v(self.look.x * (6.4 - pr * 0.72), self.look.y * (7.9 - pr * 0.9));
             let pd = v(n.x * 6.4, n.y * 7.9) - pc;
             let pupil = match self.has.eyes {
-                Eyes::Slit(_) => (v(pd.x * 2.1, pd.y * 0.78).len() - pr) * 0.6,
+                Eyes::Slit(_) if !self.has.round => (v(pd.x * 2.1, pd.y * 0.78).len() - pr) * 0.6,
                 _ => v(pd.x, pd.y * 0.92).len() - pr,
             };
             px.over(PUPIL, clamp01(0.5 - pupil * aa) * a);
@@ -934,35 +987,45 @@ impl Face {
 }
 
 impl Face {
-    /// Everything on the face apart from the eyes and the line of the mouth.
-    fn snout(&self, px: &mut Px, q: V2, cov: f32, aa: f32) {
-        let k = cov * self.alpha * self.square;
-        if k <= 0.0 || self.gape > 0.6 {
-            return;
-        }
-        let has = &self.has;
-        let closed = 1.0 - smooth(0.05, 0.35, self.gape);
-        let squeeze = lerp(0.72, 1.0, self.square);
+    /// Cheeks and muzzle, which the mouth opens in.
+    fn muzzle(&self, px: &mut Px, q: V2, cov: f32, scale: f32) {
+        let (k, has, aa) = (cov * self.alpha * self.show, &self.has, scale.max(0.6));
         if let Some(c) = has.cheeks {
             for e in &self.eyes {
-                let d = q - e.c - v(e.side * 4.6, -9.6 + has.eye_lift * -0.9);
-                let l = v(d.x / 4.2, d.y / 2.8).len();
-                px.over(c, (1.0 - smooth(0.5, 1.15, l)) * 0.85 * cov * self.alpha * e.show);
+                let d = q - e.c - v(e.side * 4.6 * e.narrow, -9.6 - has.eye_lift * 0.9);
+                let l = v(d.x / (4.2 * e.narrow * self.keep.x), d.y / (2.8 * self.keep.y)).len();
+                px.over(c, (1.0 - smooth(0.5, 1.15, l)) * 0.85 * cov * self.alpha * e.show * (1.0 - smooth(0.1, 0.4, self.gape)));
             }
         }
-        let m = self.mouth + v(self.side * 2.0, 1.6);
-        if let Some(c) = has.muzzle {
-            let d = q - m;
-            let e = v(d.x / (9.6 * squeeze), d.y / 6.8);
-            let l = e.len();
-            let a = clamp01(0.5 - (l - 1.0) * 6.8 * aa) * k * closed;
+        let Some(c) = has.muzzle else { return };
+        let open = smooth(0.05, 0.6, self.gape);
+        let r = v(lerp(has.muzzle_size.x, 25.0, open) * self.narrow * self.keep.x, lerp(has.muzzle_size.y, 20.0, open) * self.keep.y);
+        let e = self.middle(q, 1.6);
+        let e = v(e.x / r.x, e.y / r.y);
+        let l = e.len();
+        let a = clamp01(0.5 - (l - 1.0) * r.x.min(r.y) * aa) * k * (1.0 - smooth(0.4, 0.8, self.gape));
+        if a > 0.0 {
             px.over(lit(c, e.x * l * 0.6, -e.y * l * 0.6, 1.0 - 0.3 * l * l, 0.0), a);
         }
-        if let Some(c) = has.whiskers {
+    }
+
+    /// From the middle of the muzzle, or this far above the mouth.
+    fn middle(&self, q: V2, up: f32) -> V2 {
+        q - self.mouth - v(self.side * 2.4, up * self.keep.y)
+    }
+
+    /// Nose, whiskers and teeth. The nose rides up on the lip when it eats.
+    fn nose(&self, px: &mut Px, q: V2, cov: f32, scale: f32) {
+        let (k, has, aa) = (cov * self.alpha * self.show, &self.has, scale.max(0.6));
+        if k <= 0.0 {
+            return;
+        }
+        let closed = 1.0 - smooth(0.05, 0.35, self.gape);
+        if let Some(c) = has.whiskers.filter(|_| closed > 0.0) {
             for side in [-1.0f32, 1.0] {
                 for tilt in [0.16f32, -0.12] {
-                    let d = q - m - v(side * 8.0, 0.4 + tilt * 8.0);
-                    let x = d.x * side;
+                    let d = self.middle(q, 1.6) - v(side * 8.0 * self.narrow, 0.4 + tilt * 8.0);
+                    let x = d.x * side / self.narrow;
                     let line = (d.y - x * tilt).abs() - 0.42;
                     let a = clamp01(0.5 - line * aa) * smooth(0.0, 1.0, x) * smooth(11.0, 9.0, x);
                     px.over(c, a * k * closed * 0.8);
@@ -970,52 +1033,79 @@ impl Face {
             }
         }
         if let Some(n) = has.teeth.filter(|_| self.gape < 0.05) {
+            let fangs = !(0.7..0.95).contains(&n);
+            let half = lerp(2.4, 5.2, self.smile.abs());
             for side in [-1.0f32, 1.0] {
-                let d = q - self.mouth - v(side * if n > 0.7 && n < 0.95 { 1.3 } else { 3.6 }, -2.4 - n * 0.4);
-                let e = v(d.x / 1.35, d.y / (2.2 * n)).len();
-                px.over([0.99, 0.98, 0.93], clamp01(0.5 - (e - 1.0) * 1.4 * aa) * k);
+                let apart = if fangs { half * 0.66 } else { 1.3 };
+                let top = if fangs { 0.2 } else { -0.4 };
+                let d = q - self.mouth - v(side * apart * self.narrow, top * self.keep.y);
+                let (long, wide) = (if fangs { 3.4 } else { 3.6 } * n * self.keep.y, 1.4 * self.narrow * self.keep.x);
+                // Fangs come to a point and front teeth are square.
+                let u = -d.y / long;
+                let at = wide * if fangs { 1.0 - u.max(0.0) * 0.8 } else { 1.0 };
+                let edge = (d.x.abs() - at).max(-d.y - long).max(d.y - 0.4);
+                px.over([0.99, 0.98, 0.93], clamp01(0.5 - edge * aa) * k);
             }
         }
-        let nose = m + v(self.side * 0.8, 3.3);
-        let d = q - nose;
+        let small = 1.0 - 0.3 * self.gape;
+        let size = self.keep * small;
+        let up = has.muzzle_size.y * 0.72;
+        // The top edge of the open mouth.
+        let lip = lerp(-2.0, 17.5, smooth(0.08, 1.0, self.gape)) - self.mouth.y;
+        let lift = lerp(up * self.keep.y, lip.max(up * self.keep.y), smooth(0.04, 0.3, self.gape));
+        let d = q - self.mouth - v(self.side * 3.4, lift);
+        if d.x.abs() > 14.0 || d.y.abs() > 14.0 {
+            return;
+        }
+        let holes = |px: &mut Px, d: V2, apart: f32, c: C3| {
+            for side in [-1.0f32, 1.0] {
+                let h = v((d.x / size.x - side * apart * self.narrow) / (1.45 * self.narrow), d.y / size.y / 2.0).len();
+                px.over(c, clamp01(0.5 - (h - 1.0) * 1.6 * aa) * k);
+            }
+        };
         let (w, c) = match has.nose {
             Nose::None => return,
             Nose::Heart(w, c) | Nose::Oval(w, c) => (w, c),
-            Nose::Snout(c, holes) => {
-                let d = q - m - v(0.0, 0.6);
-                let e = v(d.x / (8.4 * squeeze), d.y / 5.6);
+            Nose::Nostrils(c) => return holes(px, d, 3.9, c),
+            Nose::Snout(c, dark) => {
+                let d = d + v(0.0, 2.2 * (1.0 - self.gape));
+                let r = v(8.6 * self.narrow * size.x, 5.8 * size.y);
+                let e = v(d.x / r.x, d.y / r.y);
                 let l = e.len();
-                px.over(lit(c, e.x * l * 0.8, -e.y * l * 0.8, 1.0 - 0.4 * l * l, 0.5), clamp01(0.5 - (l - 1.0) * 5.6 * aa) * k * closed);
-                for side in [-1.0f32, 1.0] {
-                    let h = v((d.x - side * 3.0 * squeeze) / 1.4, (d.y - 0.3) / 2.1).len();
-                    px.over(holes, clamp01(0.5 - (h - 1.0) * 1.6 * aa) * k * closed);
-                }
-                return;
+                let edge = (l - 1.0) * r.x.min(r.y);
+                px.over(c.map(|x| x * 0.6), clamp01(1.4 - edge.max(0.0)) * 0.35 * k);
+                px.over(lit(c, e.x * l * 0.8, -e.y * l * 0.8, 1.0 - 0.4 * l * l, 0.5), clamp01(0.5 - edge * aa) * k);
+                return holes(px, d - v(0.0, 0.3), 3.0, dark);
             }
         };
-        let tall = w * has.nose_tall;
+        let (wide, tall) = (w * self.narrow * size.x, w * has.nose_tall * size.y);
         let y = d.y / tall;
         // A heart is an oval that narrows towards the bottom.
         let narrow = if matches!(has.nose, Nose::Heart(..)) { lerp(0.45, 1.12, smooth(-1.0, 0.5, y)) } else { 1.0 };
-        let e = v(d.x / (w * narrow * squeeze), y);
-        let a = clamp01(0.5 - (e.len() - 1.0) * tall * aa) * k * closed;
+        let a = clamp01(0.5 - (v(d.x / (wide * narrow), y).len() - 1.0) * wide.min(tall) * aa) * k;
         px.over(c, a);
-        let glint = v((d.x + w * 0.3) / (w * 0.36), (d.y - tall * 0.42) / (tall * 0.26)).len();
+        let glint = v((d.x + wide * 0.3) / (wide * 0.36), (d.y - tall * 0.42) / (tall * 0.26)).len();
         px.over([1.0; 3], (1.0 - smooth(0.6, 1.2, glint)) * a * 0.6);
     }
 }
 
-/// Lines on the face are pale on dark coats and dark on pale ones.
-fn line_ink(shape: &'static Shape) -> C3 {
-    let at = shape.look.muzzle.unwrap_or_else(|| Coat::plain(shape, v(0.0, -6.0)));
-    if at[0] * 0.3 + at[1] * 0.6 + at[2] * 0.1 > 0.36 {
-        at.map(|x| x * 0.26)
-    } else {
-        [0.80, 0.84, 1.0]
+/// Colours for the mouth and for a closed eye. Pale on dark coats and dark on
+/// pale ones.
+fn face_lines(shape: &'static Shape) -> (C3, C3) {
+    const PALE: C3 = [0.80, 0.84, 1.0];
+    if shape.is_ink() {
+        return (PALE, [0.74, 0.79, 0.98]);
     }
+    let on = |c: C3| if c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1 > 0.36 { c.map(|x| x * 0.26) } else { PALE };
+    let around = shape.patterns.iter().rev().find_map(|p| match p {
+        Pattern::Patch(c, ..) | Pattern::Bars(c, _) => Some(*c),
+        _ => None,
+    });
+    let cheek = |x: f32, y: f32| Coat::plain(shape, v(x, y));
+    (on(shape.look.muzzle.unwrap_or_else(|| cheek(0.0, -6.0))), on(around.unwrap_or_else(|| cheek(9.6, 5.0))))
 }
 
-fn mouth(px: &mut Px, q: V2, gape: f32, s: &Shot, cov: f32, _p: V2, _c: V2) {
+fn mouth(px: &mut Px, q: V2, gape: f32, s: &Shot, cov: f32, lip: C3) {
     let small = gape < 0.12;
     let rx = if small { 2.0 + gape * 26.0 } else { lerp(4.6, 27.5, smooth(0.08, 0.95, gape)) };
     let ry = if small { 2.0 + gape * 26.0 } else { lerp(4.4, 21.0, smooth(0.08, 1.0, gape)) };
@@ -1025,8 +1115,7 @@ fn mouth(px: &mut Px, q: V2, gape: f32, s: &Shot, cov: f32, _p: V2, _c: V2) {
     let l = (n.x.abs().powf(2.4) + n.y.abs().powf(2.2)).powf(1.0 / 2.3);
     let e = (l - 1.0) * rx.min(ry);
     let a = clamp01(0.5 - e * 1.1) * cov;
-    let lip = clamp01(1.3 - (e - 0.3).abs()) * cov;
-    px.over([0.42, 0.48, 0.9], lip * 0.5);
+    px.over(lip, clamp01(1.3 - (e - 0.3).abs()) * cov * 0.5);
     if a <= 0.0 {
         return;
     }

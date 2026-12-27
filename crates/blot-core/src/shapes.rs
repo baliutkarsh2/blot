@@ -36,8 +36,13 @@ fn floppy_ears(colour: u32, len: f32) -> Part {
 fn horns(colour: u32, len: f32, r: f32, curve: f32) -> Part {
     part(0.95, 19.0, 0.55, len, r, 0.8).curve(curve).colour(colour).rings(5.0).loose(0.0)
 }
+/// A cone pointing out of the face and a little down.
 fn beak(colour: u32, len: f32, r: f32) -> Part {
-    part(0.0, -2.5, 2.5, len, r, r * 0.45).colour(colour).out(0.92).loose(0.0).layer(Layer::Front)
+    part(0.0, -2.5, 2.05, len, r, r * 0.4).colour(colour).out(0.92).forward()
+}
+/// Held against the sides, and spread in the air.
+fn folded_wings(colour: u32, tip: u32) -> Part {
+    part(1.42, 4.0, 2.72, 20.0, 6.0, 2.0).bulge(1.8).curve(0.2).colour(colour).tip(tip, 0.62).loose(0.3).flap(0.45).rise(1.35).out(0.86)
 }
 fn wings(colour: u32, tip: u32, k: f32) -> [Part; 3] {
     let w = |y: f32, tilt: f32, len: f32| {
@@ -66,12 +71,12 @@ fn arms(colour: u32) -> Part {
 fn feelers(colour: u32, tip: u32, len: f32) -> Part {
     part(0.5, 21.0, 0.35, len, 1.1, 1.0).curve(0.7).colour(colour).tip(tip, 0.78).loose(0.9).mood(0.9).out(0.7)
 }
-fn antlers(colour: u32) -> [Part; 3] {
-    [
-        part(0.85, 19.5, 0.42, 19.0, 2.0, 1.1).curve(0.5).colour(colour).loose(0.0),
-        part(0.95, 27.0, 0.05, 8.0, 1.5, 0.9).out(1.35).colour(colour).loose(0.0),
-        part(1.0, 25.0, 1.25, 8.0, 1.5, 0.9).out(1.25).colour(colour).loose(0.0),
-    ]
+fn antlers(colour: u32) -> [Part; 1] {
+    [part(0.62, 20.0, 0.72, 21.0, 2.3, 1.2)
+        .curve(-0.95)
+        .colour(colour)
+        .loose(0.0)
+        .tines(&[(0.26, -0.75, 7.5), (0.52, 0.85, 7.5), (0.72, -0.9, 6.5)])]
 }
 /// Locks of hair over the crown and down one side.
 fn mane(colours: &[u32]) -> Vec<Part> {
@@ -133,11 +138,13 @@ fn make() -> Vec<Shape> {
     a.push(
         cat("Calico cat", WHITE)
             .ring(0x9b8c86)
-            .mark(Patches(rgb(0xeb9a4b), 0.46, 19.0))
-            .mark(Patches(rgb(0x3a3038), 0.30, 15.0))
-            .mark(Front(rgb(WHITE), 0.62, -11.0, 17.0))
+            .mark(Spot(rgb(0xeb9a4b), -0.95, 15.0, 15.5))
+            .mark(Spot(rgb(0x3a3038), 1.0, 14.0, 15.0))
+            .mark(Spot(rgb(0xeb9a4b), 1.9, -7.0, 13.0))
+            .mark(Spot(rgb(0x3a3038), -2.0, -4.0, 14.0))
+            .mark(Spot(rgb(0xeb9a4b), 3.0, 8.0, 13.0))
             .part(cat_ears(PINK))
-            .tail(tail(36.0, 4.4, 3.6, WHITE).tip(0x3a3038, 0.55)),
+            .tail(tail(36.0, 4.4, 3.6, WHITE).rings(0xeb9a4b, 2.0).tip(0x3a3038, 0.7)),
     );
     a.push(
         cat("Siamese cat", 0xf1e2cb)
@@ -145,17 +152,19 @@ fn make() -> Vec<Shape> {
             .eyes(Eyes::Slit(rgb(0x8fd0f5)))
             .mark(Front(rgb(0x6d4c3f), 0.62, 0.0, 12.5))
             .feet(0x6d4c3f)
-            .part(part(1.25, 15.5, 0.30, 13.0, 7.6, 1.5).colour(0x6d4c3f).inner(0xb98a7c).mood(0.75))
+            .part(cat_ears(0xb98a7c).dipped(0x6d4c3f))
             .tail(tail(38.0, 3.6, 3.0, 0x6d4c3f)),
     );
     a.push(
-        Shape::new(Home, "Puppy", 0xd9a066)
+        Shape::new(Home, "Puppy", 0xdba569)
             .belly(CREAM)
-            .muzzle(CREAM)
-            .big_nose(3.6, INK)
             .mark(Patch(rgb(0x9c6236), 1.05, 0.2))
-            .part(floppy_ears(0x9c6236, 15.0))
-            .tail(tail(21.0, 4.6, 3.0, 0xd9a066).tip(CREAM, 0.65).hook(0.8))
+            .mark(Blaze(rgb(CREAM), 0.14))
+            .muzzle(CREAM)
+            .muzzle_size(10.6, 7.8)
+            .big_nose(3.8, INK)
+            .part(floppy_ears(0x8f5830, 16.0))
+            .tail(tail(21.0, 4.6, 3.0, 0xdba569).tip(CREAM, 0.65).hook(0.8))
             .pitch(0.95),
     );
     a.push(
@@ -169,24 +178,32 @@ fn make() -> Vec<Shape> {
             .pitch(0.9),
     );
     a.push(
-        Shape::new(Home, "Husky", 0x7b8794)
-            .mark(Front(rgb(WHITE), 0.78, -8.0, 15.5))
-            .mark(Blaze(rgb(0x7b8794), 0.13))
-            .eyes(Eyes::Slit(rgb(0xbfe6ff)))
-            .big_nose(3.5, INK)
-            .part(part(1.2, 15.5, 0.22, 13.0, 6.8, 1.6).inner(0xe9dede).mood(0.7))
-            .tail(tail(27.0, 5.0, 3.4, 0x7b8794).bushy(4.2, 0.55).tip(WHITE, 0.72).hook(1.35))
+        Shape::new(Home, "Husky", 0x5f6c7b)
+            .mark(Front(rgb(WHITE), 0.95, -11.0, 15.0))
+            .mark(Patch(rgb(WHITE), 1.22, 0.35))
+            .mark(Blaze(rgb(0x5f6c7b), 0.13))
+            .eyes(Eyes::Slit(rgb(0xa9dcff)))
+            .ring(0x3b4552)
+            .muzzle(0xffffff)
+            .muzzle_size(10.0, 7.4)
+            .big_nose(3.7, INK)
+            .feet(WHITE)
+            .part(part(1.1, 15.5, 0.16, 14.0, 7.2, 1.6).inner(0xf0dfe0).mood(0.7))
+            .tail(tail(29.0, 5.4, 4.0, 0x5f6c7b).bushy(4.6, 0.55).tip(WHITE, 0.66).hook(1.55))
             .pitch(0.85),
     );
     a.push(
-        Shape::new(Home, "Hamster", 0xf0b877)
-            .build(1.1, 0.88, 0.12)
-            .belly(CREAM)
-            .cheeks(0xffd9ad)
-            .muzzle(CREAM)
-            .nose(1.8, 0xe08a8a)
+        Shape::new(Home, "Hamster", 0xf0ab62)
+            .build(1.12, 0.86, 0.14)
+            .mark(Front(rgb(CREAM), 0.95, -12.0, 11.5))
+            .mark(Blaze(rgb(CREAM), 0.12))
+            .muzzle(0xfffaf0)
+            .muzzle_size(13.0, 7.4)
+            .cheeks(0xffb9a0)
+            .nose(2.0, 0xe07f86)
             .teeth(0.8)
-            .part(round_ears(5.4, 0xf0b877, PINK))
+            .part(round_ears(5.8, 0xf0ab62, PINK))
+            .part(part(0.5, -12.0, 2.2, 5.0, 2.8, 2.6).colour(0xf7c9a0).out(0.95).layer(Layer::Front))
             .pitch(1.6),
     );
     a.push(
@@ -204,22 +221,26 @@ fn make() -> Vec<Shape> {
         Shape::new(Home, "Mouse", 0xa9a6b4)
             .build(0.92, 0.9, 0.05)
             .belly(0xe4dfe8)
-            .nose(1.8, 0xe88c9a)
-            .whiskers(0x8b8794)
-            .part(round_ears(8.6, 0xa9a6b4, PINK))
+            .muzzle(0xe4dfe8)
+            .muzzle_size(7.4, 5.4)
+            .cheeks(0xf0a9b8)
+            .nose(2.2, 0xe8748a)
+            .whiskers(0x6f6b7c)
+            .part(round_ears(9.4, 0xa9a6b4, PINK))
             .tail(tail(38.0, 1.8, 0.9, 0xe7a3ad))
             .pitch(1.8),
     );
     a.push(
         Shape::new(Home, "Parrot", 0x2fae5b)
-            .mark(Front(rgb(0xf6d44b), 0.7, -14.0, 12.0))
+            .mark(Front(rgb(0xf6d44b), 0.8, -15.0, 13.0))
             .mark(Patch(rgb(WHITE), 1.12, 0.0))
             .feet(0x6b6470)
-            .part(beak(0x3a3440, 8.0, 5.0))
-            .part(part(0.0, 22.0, -0.5, 12.0, 3.4, 1.4).curve(-0.7).colour(0xe8503f).loose(0.6).mood(-0.6))
-            .part(part(0.0, 23.0, -0.1, 10.0, 3.0, 1.2).curve(-0.7).colour(0xf08b3a).loose(0.6).mood(-0.6))
-            .parts(wings(0x1f8f8f, 0x2c5fc4, 0.92))
-            .tail(tail(25.0, 4.0, 2.6, 0xe8503f).hook(-0.25))
+            .part(part(0.0, 0.0, 1.8, 13.0, 6.2, 1.2).curve(1.25).colour(0x3a3440).out(0.9).forward())
+            .part(part(0.0, 21.0, -0.75, 13.0, 3.4, 1.2).curve(-0.8).colour(0xe8503f).loose(0.6).mood(-0.6))
+            .part(part(0.0, 22.5, -0.35, 13.0, 3.4, 1.2).curve(-0.8).colour(0xf08b3a).loose(0.6).mood(-0.6))
+            .part(part(0.0, 23.0, 0.1, 11.0, 3.2, 1.2).curve(-0.8).colour(0xf6d44b).loose(0.6).mood(-0.6))
+            .part(folded_wings(0x1f8f8f, 0x2c5fc4))
+            .tail(tail(27.0, 4.0, 2.6, 0xe8503f).tip(0x2c5fc4, 0.6).hook(-0.25))
             .gait(Gait::Hop)
             .pitch(1.5),
     );
@@ -229,10 +250,15 @@ fn make() -> Vec<Shape> {
         Shape::new(Farm, "Cow", WHITE)
             .ring(0x9a8f8f)
             .build(1.08, 0.98, 0.1)
-            .mark(Patches(rgb(0x3b3035), 0.42, 21.0))
+            .mark(Spot(rgb(0x3b3035), -0.62, 9.0, 13.0))
+            .mark(Spot(rgb(0x3b3035), 1.25, -7.0, 12.5))
+            .mark(Spot(rgb(0x3b3035), 1.55, 17.0, 9.0))
+            .mark(Spot(rgb(0x3b3035), 2.9, 4.0, 14.0))
+            .mark(Spot(rgb(0x3b3035), -1.8, -8.0, 12.0))
             .snout(0xf3b3ae, 0xb9716f)
-            .part(horns(0xe8dcc0, 8.0, 2.8, -0.7))
-            .part(part(1.4, 14.0, 1.45, 10.0, 3.6, 3.0).bulge(1.4).colour(0x3b3035).inner(PINK).mood(0.4))
+            .feet(0x5b4a4c)
+            .part(horns(0xe8dcc0, 9.0, 3.0, -0.9))
+            .part(part(1.4, 14.0, 1.5, 12.0, 3.6, 3.0).bulge(1.6).colour(0x3b3035).inner(PINK).mood(0.4))
             .tail(tail(30.0, 1.7, 1.4, WHITE).bushy(3.2, 0.94).tip(0x3b3035, 0.8).hook(0.7))
             .pitch(0.6),
     );
@@ -240,82 +266,104 @@ fn make() -> Vec<Shape> {
         Shape::new(Farm, "Pig", 0xf6aeb6)
             .ring(0xd07f8c)
             .build(1.1, 0.92, 0.12)
-            .snout(0xee8f9c, 0xb65a69)
-            .part(part(1.15, 16.0, 0.65, 10.0, 6.0, 1.8).curve(0.9).inner(0xe98896).loose(0.4).mood(0.4))
+            .cheeks(0xee8296)
+            .snout(0xf08c9c, 0xa94a5c)
+            .feet(0xd9798a)
+            .part(part(1.1, 16.5, 0.72, 12.0, 6.2, 1.8).curve(1.1).colour(0xee98a4).inner(0xdb7486).loose(0.4).mood(0.4))
             .tail(tail(21.0, 1.9, 1.5, 0xee8f9c).hook(2.7))
             .pitch(0.8),
     );
     a.push(
-        Shape::new(Farm, "Sheep", 0xf4efe6)
-            .fluff(15.0, 2.4)
-            .mark(Front(rgb(0x4a4048), 0.60, -1.0, 13.5))
+        Shape::new(Farm, "Sheep", 0xf6f1e8)
+            .ring(0x2e272c)
+            .build(1.06, 0.96, 0.05)
+            .fluff(13.0, 3.0)
+            .gloss(0.15)
+            .mark(Wool(rgb(0xcbbfb2), 11.0))
+            .mark(Front(rgb(0x4a4048), 0.62, -1.5, 14.0))
+            .nose(2.2, 0xe39aa0)
             .feet(0x4a4048)
-            .part(part(1.2, 11.0, 1.6, 9.5, 3.4, 2.8).colour(0x4a4048).loose(0.5).mood(0.5))
-            .part(part(0.0, 19.0, 0.0, 5.0, 8.5, 7.0).colour(0xfaf6ee).loose(0.1).layer(Layer::Front))
-            .part(part(0.42, 18.0, 0.8, 5.0, 7.0, 6.0).colour(0xfaf6ee).loose(0.1).layer(Layer::Front))
-            .tail(tail(7.0, 6.0, 6.0, 0xf4efe6).hook(0.2))
+            .part(part(1.3, 6.0, 1.8, 11.0, 3.8, 3.0).out(1.02).colour(0x4a4048).inner(0xc98f95).loose(0.5).mood(0.5).layer(Layer::Front))
+            .part(part(0.5, 18.0, 0.9, 5.0, 7.0, 6.4).colour(0xfaf6ee).loose(0.1).layer(Layer::Front))
+            .part(part(0.0, 19.0, 0.0, 5.0, 8.6, 7.4).colour(0xfaf6ee).loose(0.1).layer(Layer::Front))
+            .tail(tail(7.0, 6.0, 6.0, 0xf6f1e8).hook(0.2))
             .pitch(0.9),
     );
     a.push(
         Shape::new(Farm, "Chick", 0xffd94f)
             .ring(0xd89b1f)
             .build(0.98, 0.88, 0.05)
-            .cheeks(0xffb46b)
+            .cheeks(0xff9f5c)
             .feet(0xf08a2c)
-            .part(beak(0xf08a2c, 5.0, 3.8))
-            .part(part(0.0, 21.0, -0.35, 7.0, 2.2, 1.0).curve(-0.9).colour(0xffd94f).loose(1.0))
-            .part(part(0.0, 21.5, 0.25, 8.0, 2.2, 1.0).curve(0.9).colour(0xffd94f).loose(1.0))
-            .part(arms(0xf7c935))
+            .part(beak(0xf08a2c, 6.0, 4.0))
+            .part(part(0.0, 20.5, -0.55, 8.0, 2.2, 1.0).curve(-0.9).colour(0xf7c935).loose(1.0))
+            .part(part(0.0, 21.5, 0.0, 9.0, 2.4, 1.0).colour(0xffd94f).loose(1.0))
+            .part(part(0.0, 20.5, 0.55, 8.0, 2.2, 1.0).curve(0.9).colour(0xf7c935).loose(1.0))
+            .part(part(1.42, 1.0, 2.2, 11.0, 5.0, 2.4).colour(0xf7c935).loose(0.4).flap(0.5).rise(1.0).mood(-0.3).out(0.88))
+            .tail(tail(8.0, 4.0, 1.4, 0xf7c935).hook(0.6))
             .gait(Gait::Hop)
             .pitch(2.0),
     );
     a.push(
-        Shape::new(Farm, "Duck", WHITE)
-            .ring(0xa7a3ab)
+        Shape::new(Farm, "Duck", 0xd9d3c8)
+            .mark(Front(rgb(0x9a5a3c), 1.5, -11.0, 13.0))
+            .mark(Cap(rgb(0x1f7a58), -2.5, -3.5))
+            .mark(Belt(rgb(WHITE), -5.4, 1.7))
             .feet(0xf39a2d)
             .feet_wide(1.25)
-            .part(beak(0xf39a2d, 8.5, 4.8))
-            .part(arms(0xe9e6e6).loose(0.3))
-            .tail(tail(12.0, 5.0, 2.0, WHITE).hook(1.6))
+            .part(part(0.0, -2.2, 1.85, 9.5, 2.7, 4.0).colour(0xf7b733).out(0.9).bill(6.4))
+            .part(folded_wings(0xb9b0a3, 0x4a6cb8).tip(0x4a6cb8, 0.78))
+            .tail(tail(15.0, 4.6, 1.6, 0x39343c).hook(1.9))
             .gait(Gait::Waddle)
             .pitch(1.3),
     );
     a.push(
         Shape::new(Farm, "Horse", 0xa9683c)
-            .build(0.96, 1.08, 0.0)
+            .build(0.94, 1.12, 0.0)
+            .eye_gap(1.18)
             .mark(Blaze(rgb(WHITE), 0.15))
-            .muzzle(0xd9b08d)
-            .feet(0x4a3027)
-            .part(part(1.0, 18.0, 0.18, 11.0, 4.4, 1.6).inner(0xd9a58a).mood(0.8))
-            .parts(mane(&[0x3b2620, 0x4a3027, 0x3b2620]))
-            .part(part(0.0, 21.0, 0.6, 11.0, 4.6, 2.0).curve(1.6).colour(0x3b2620).loose(0.6).layer(Layer::Front))
-            .tail(tail(30.0, 4.5, 2.0, 0x3b2620).bushy(3.0, 0.5).hook(0.25))
+            .muzzle(0xe3bd9c)
+            .muzzle_size(11.6, 9.8)
+            .nostrils(0x5b3526)
+            .feet(0x3b2620)
+            .part(part(0.95, 21.0, 0.1, 15.0, 5.2, 1.4).bulge(0.8).inner(0xe0a58c).mood(0.8))
+            .parts([(23.0, 0.85), (15.0, 1.25), (6.0, 1.6), (-3.0, 1.9)].map(|(y, tilt)| {
+                part(0.0, y, tilt, 13.0, 6.4, 1.6).curve(0.7).colour(0x3b2620).loose(0.6).out(0.78).trail()
+            }))
+            .part(part(0.0, 27.0, 0.7, 14.0, 4.4, 1.4).curve(1.9).colour(0x4d3126).loose(0.6).out(0.4).layer(Layer::Front))
+            .part(part(0.0, 27.0, -0.5, 10.0, 4.0, 1.4).curve(-1.9).colour(0x3b2620).loose(0.6).out(0.4).layer(Layer::Front))
+            .tail(tail(32.0, 4.5, 2.0, 0x3b2620).bushy(3.4, 0.5).hook(0.3))
             .pitch(0.75),
     );
     a.push(
         Shape::new(Farm, "Goat", 0xe9e2d6)
             .ring(0x95887c)
             .eyes(Eyes::Slit(rgb(0xf5dd8a)))
+            .mark(Patch(rgb(0xb79a7c), 1.05, 0.3))
             .muzzle(0xffffff)
-            .nose(2.4, 0xc98d8a)
-            .part(horns(0x8f8172, 20.0, 3.2, -1.2).out(0.7))
-            .part(part(1.35, 13.0, 1.7, 11.0, 3.4, 2.4).inner(PINK).loose(0.5).mood(0.4))
-            .part(part(0.0, -13.0, 3.1, 9.0, 3.4, 0.9).colour(0xd8cdbd).loose(0.8).layer(Layer::Front))
+            .muzzle_size(9.2, 7.4)
+            .nose(2.6, 0xc9827f)
+            .feet(0x6d5f55)
+            .part(horns(0x8f8172, 20.0, 3.4, -1.2).out(0.7))
+            .part(part(1.35, 11.0, 1.7, 13.0, 3.8, 2.4).out(1.0).colour(0xcbb79e).inner(PINK).loose(0.5).mood(0.4).layer(Layer::Front))
+            .part(part(0.0, -12.5, 3.1, 12.0, 4.2, 0.9).colour(0xcfc3b2).loose(0.8).layer(Layer::Front))
             .tail(tail(9.0, 4.4, 2.6, 0xe9e2d6).hook(1.4))
             .pitch(1.05),
     );
     a.push(
-        Shape::new(Farm, "Rooster", 0xf2e7d4)
-            .ring(0xa98f73)
-            .mark(Dip(rgb(0xb5522f), -9.0))
+        Shape::new(Farm, "Rooster", 0xb84a26)
+            .mark(Cap(rgb(0xf3b14a), -3.0, -4.0))
             .feet(0xf0a32c)
-            .part(beak(0xf0a32c, 7.0, 3.8))
-            .part(part(0.0, 21.0, -0.55, 8.0, 3.6, 3.0).colour(0xd8322f).loose(0.4))
-            .part(part(0.0, 23.0, 0.0, 9.0, 3.6, 3.0).colour(0xe23c37).loose(0.4))
-            .part(part(0.0, 21.0, 0.55, 8.0, 3.6, 3.0).colour(0xd8322f).loose(0.4))
-            .part(part(0.0, -7.0, 3.1, 6.0, 2.4, 3.4).colour(0xe23c37).loose(0.7).layer(Layer::Front))
-            .part(arms(0xb5522f))
-            .tail(tail(30.0, 5.0, 2.0, 0x1f5f58).bushy(3.4, 0.5).hook(1.5))
+            .part(beak(0xf7d06a, 7.5, 4.0))
+            .part(part(0.0, 21.0, -0.6, 9.0, 3.6, 2.8).colour(0xe23c37).loose(0.4))
+            .part(part(0.0, 21.0, 0.6, 9.0, 3.6, 2.8).colour(0xe23c37).loose(0.4))
+            .part(part(0.0, 22.5, 0.0, 10.0, 3.8, 3.0).colour(0xe23c37).loose(0.4))
+            .part(part(0.14, -7.5, 3.0, 6.0, 2.2, 3.2).colour(0xe23c37).loose(0.7).layer(Layer::Front))
+            .part(folded_wings(0x8f3a20, 0x1f5f58).tip(0x1f5f58, 0.78))
+            .parts([(-1.0, 0.25, 0x17463f), (-5.0, 0.6, 0x1f6a5c), (-9.0, 0.95, 0x17463f)].map(|(y, tilt, c)| {
+                part(0.0, y, tilt, 31.0, 4.8, 1.3).curve(2.1).colour(c).loose(0.4).trail()
+            }))
+            .tail(tail(28.0, 4.8, 1.3, 0x2c8a72).hook(-0.35))
             .gait(Gait::Waddle)
             .pitch(1.15),
     );
@@ -332,70 +380,85 @@ fn make() -> Vec<Shape> {
             .pitch(1.15),
     );
     a.push(
-        Shape::new(Woods, "Wolf", 0x5d6572)
-            .mark(Front(rgb(0xc9ccd3), 0.72, -11.0, 13.5))
+        Shape::new(Woods, "Wolf", 0x565e6b)
+            .mark(Front(rgb(0xc9ccd3), 0.85, -12.0, 14.0))
             .eyes(Eyes::Slit(rgb(0xf4cf62)))
-            .big_nose(3.5, INK)
-            .part(part(1.15, 15.0, 0.20, 16.0, 7.0, 1.3).inner(0x8c8590).mood(0.8))
-            .tail(tail(31.0, 4.0, 2.2, 0x5d6572).bushy(5.4, 0.55).tip(0x363b45, 0.75).hook(0.45))
+            .muzzle(0xdfe1e6)
+            .muzzle_size(10.2, 7.6)
+            .big_nose(3.8, INK)
+            .feet(0x8d95a1)
+            .part(part(1.15, 15.0, 0.18, 17.0, 7.2, 1.3).inner(0x99909a).mood(0.8))
+            .tail(tail(33.0, 4.4, 2.2, 0x565e6b).bushy(6.4, 0.55).tip(0x2f343d, 0.75).hook(0.45))
             .pitch(0.65),
     );
     a.push(
-        Shape::new(Woods, "Bear", 0x8a5a3a)
-            .build(1.1, 1.0, 0.08)
-            .belly(0xb98459)
-            .muzzle(0xd8ab7c)
-            .big_nose(4.2, INK)
-            .part(round_ears(6.4, 0x8a5a3a, 0xc08c66))
+        Shape::new(Woods, "Bear", 0x8f5d3b)
+            .build(1.12, 1.0, 0.1)
+            .belly(0xc08c60)
+            .muzzle(0xe0b588)
+            .muzzle_size(10.6, 8.2)
+            .big_nose(4.4, INK)
+            .part(round_ears(7.0, 0x8f5d3b, 0xc99772))
             .part(arms(0x7d5033))
             .pitch(0.55),
     );
     a.push(
-        Shape::new(Woods, "Deer", 0xc08350)
-            .belly(0xf3dfc2)
-            .mark(Dots(rgb(0xf7e7cf), 1.5, 9.0))
-            .mark(Front(rgb(0xc08350), 0.75, 4.0, 13.0))
-            .mark(Front(rgb(0xf3dfc2), 0.62, -16.0, 10.0))
-            .muzzle(0xf3dfc2)
-            .big_nose(3.2, INK)
+        Shape::new(Woods, "Deer", 0xbf7d48)
+            .build(0.96, 1.02, 0.02)
+            .mark(Dots(rgb(0xf7e7cf), 1.7, 9.0))
+            .mark(Front(rgb(0xbf7d48), 1.15, 3.0, 17.0))
+            .mark(Front(rgb(0xf3dfc2), 0.72, -16.0, 11.0))
+            .muzzle(0xf7e9d3)
+            .muzzle_size(9.0, 7.0)
+            .big_nose(3.8, INK)
+            .cheeks(0xe79a78)
             .feet(0x4b332a)
-            .part(part(1.35, 14.0, 1.25, 13.0, 3.6, 1.6).bulge(2.0).inner(PINK).mood(0.6))
-            .parts(antlers(0x8a6a4c))
-            .tail(tail(8.0, 4.6, 3.4, 0xf7efe2).hook(1.2))
+            .part(part(1.35, 15.0, 1.12, 15.0, 3.6, 1.4).bulge(2.4).colour(0xb06f3e).inner(PINK).mood(0.6))
+            .parts(antlers(0x7d5c40))
+            .tail(tail(9.0, 4.8, 3.4, 0xf7efe2).hook(1.2))
             .pitch(1.1),
     );
     a.push(
         Shape::new(Woods, "Raccoon", 0x8b8d98)
-            .mark(Front(rgb(0xe9e8ec), 0.92, 4.0, 12.0))
+            .mark(Front(rgb(0xe9e8ec), 0.95, 1.0, 11.0))
             .mark(Patch(rgb(0x35333d), 1.12, 0.85))
-            .mark(Blaze(rgb(0x8b8d98), 0.13))
+            .mark(Blaze(rgb(0x8b8d98), 0.09))
             .muzzle(0xf4f2f4)
             .big_nose(3.2, INK)
             .feet(0x35333d)
-            .part(part(1.2, 16.0, 0.4, 9.0, 6.6, 3.0).inner(0xe9e8ec).mood(0.6))
+            .part(part(1.2, 16.0, 0.4, 9.5, 7.0, 3.2).inner(0x3f3d48).mood(0.6))
             .tail(tail(35.0, 4.6, 3.4, 0x8b8d98).bushy(4.0, 0.55).rings(0x35333d, 5.0))
             .pitch(1.2),
     );
     a.push(
-        Shape::new(Woods, "Hedgehog", 0xe9c9a0)
-            .build(1.06, 0.9, 0.08)
-            .muzzle(0xf5dfc0)
-            .big_nose(3.2, INK)
-            .cheeks(0xf0a48c)
-            .ruff(ruff(0x6b4f3f, 0xc9ab86, 1.0, 26.0).lumps(26.0, 9.0, 1.0))
-            .part(round_ears(4.4, 0xd9b286, 0xb98a68).layer(Layer::Front))
+        Shape::new(Woods, "Hedgehog", 0x6a4c3a)
+            .build(1.08, 0.9, 0.08)
+            .gloss(0.2)
+            .mark(Quills(rgb(0xc9a886), 5.2))
+            .mark(Front(rgb(0xf3d9b4), 0.92, -7.0, 17.0))
+            .muzzle(0xfae8cc)
+            .muzzle_size(7.6, 5.8)
+            .big_nose(3.6, INK)
+            .cheeks(0xf0a08a)
+            .feet(0xc99a74)
+            .ruff(ruff(0x6a4c3a, 0xd9bd98, 1.0, 25.0).lumps(30.0, 10.0, 1.0).open(1.0))
+            .part(part(0.95, 12.0, 0.9, 3.0, 4.6, 4.4).colour(0xd9ad82).inner(0xe79a8c).mood(0.4).layer(Layer::Front))
             .pitch(1.45),
     );
     a.push(
-        Shape::new(Woods, "Owl", 0x94704f)
-            .build(1.02, 1.0, 0.0)
-            .mark(Dots(rgb(0xc9a67c), 2.0, 7.0))
-            .mark(Patch(rgb(0xeedcc0), 1.55, 0.0))
-            .eye_size(1.25)
+        Shape::new(Woods, "Owl", 0x8c6748)
+            .build(1.02, 1.04, 0.0)
+            .mark(Front(rgb(0xe6cfa9), 0.9, -15.0, 14.0))
+            .mark(Dots(rgb(0x7a563a), 1.9, 7.5))
+            .mark(Patch(rgb(0xf3e3c6), 1.5, 0.0))
+            .eyes(Eyes::Slit(rgb(0xffd257)))
+            .round_pupils()
+            .eye_size(1.22)
             .feet(0xe7a13d)
-            .part(beak(0xe7a13d, 5.5, 3.2))
-            .part(part(1.0, 17.0, 0.55, 12.0, 5.0, 1.2).colour(0x7a5a3d).mood(0.6))
-            .parts(wings(0x7a5a3d, 0x5b422d, 0.85))
+            .part(part(0.0, -0.5, 2.25, 8.0, 3.4, 1.0).colour(0xe7a13d).out(0.9).forward())
+            .part(part(0.95, 18.0, 0.62, 13.0, 5.0, 1.0).colour(0x6b4c33).mood(0.6).loose(0.1))
+            .part(folded_wings(0x6f4f35, 0x553a27))
+            .tail(tail(13.0, 5.0, 3.0, 0x6f4f35).hook(0.1))
             .gait(Gait::Waddle)
             .pitch(0.85),
     );
@@ -413,35 +476,36 @@ fn make() -> Vec<Shape> {
     );
     a.push(
         Shape::new(Woods, "Skunk", 0x2c2a33)
-            .mark(Blaze(rgb(WHITE), 0.17))
-            .nose(2.4, 0xe58c9b)
-            .part(round_ears(4.8, 0x2c2a33, 0x6a5560))
+            .mark(Blaze(rgb(WHITE), 0.15))
+            .mark(Saddle(rgb(WHITE), 0.36))
+            .nose(2.6, 0xe58c9b)
+            .cheeks(0x7d5566)
+            .part(round_ears(5.4, 0x2c2a33, 0x8a6a78))
             .tail(tail(46.0, 5.0, 4.0, WHITE).bushy(8.4, 0.62).tip(0x2c2a33, 0.86).hook(1.05))
             .pitch(1.15),
     );
     a.push(
-        Shape::new(Woods, "Badger", 0x6f7079)
-            .build(1.1, 0.88, 0.1)
-            .mark(Front(rgb(WHITE), 1.0, 6.0, 15.0))
-            .mark(Patch(rgb(0x2c2a33), 1.0, 0.25))
-            .big_nose(3.6, INK)
+        Shape::new(Woods, "Badger", 0x74757f)
+            .build(1.12, 0.9, 0.1)
+            .mark(Dip(rgb(0x2c2a33), -15.0))
+            .mark(Front(rgb(WHITE), 1.2, 6.0, 21.0))
+            .mark(Bars(rgb(0x2c2a33), 5.0))
+            .big_nose(4.0, INK)
             .feet(0x2c2a33)
-            .part(round_ears(4.4, 0x2c2a33, WHITE))
-            .tail(tail(11.0, 5.0, 3.0, 0x6f7079).hook(0.6))
+            .part(part(1.2, 15.0, 0.75, 4.0, 4.8, 4.6).colour(0x2c2a33).tip(WHITE, 0.6).mood(0.45).layer(Layer::Back))
+            .part(arms(0x2c2a33))
+            .tail(tail(12.0, 5.4, 3.0, 0x74757f).tip(WHITE, 0.7).hook(0.6))
             .pitch(0.8),
     );
     a.push(
-        Shape::new(Woods, "Bat", 0x5b4a78)
-            .build(0.94, 0.86, 0.0)
-            .belly(0x8a76ab)
-            .nose(2.0, 0xe58c9b)
-            .teeth(0.45)
-            .part(part(0.95, 15.0, 0.25, 19.0, 8.0, 1.4).inner(0xe0a3bf).mood(0.6))
-            .parts([
-                part(1.5, 6.0, 0.95, 28.0, 3.4, 1.0).curve(0.3).bulge(3.4).colour(0x44375c).flap(0.6).out(0.7).layer(Layer::Back),
-                part(1.5, 2.0, 1.45, 25.0, 4.0, 1.0).curve(0.3).bulge(4.0).colour(0x4d3f68).flap(0.55).out(0.7).layer(Layer::Back),
-                part(1.5, -3.0, 1.95, 18.0, 4.0, 1.0).curve(0.3).bulge(3.4).colour(0x44375c).flap(0.5).out(0.7).layer(Layer::Back),
-            ])
+        Shape::new(Woods, "Bat", 0x64518a)
+            .build(0.9, 0.84, 0.0)
+            .mark(Front(rgb(0x9c86c4), 0.75, -13.0, 11.0))
+            .cheeks(0xc98ab8)
+            .nose(2.2, 0xf09aae)
+            .teeth(0.6)
+            .part(part(0.85, 13.0, 0.28, 18.0, 8.4, 1.4).inner(0xf0a9c4).mood(0.6))
+            .part(part(1.45, 4.0, 1.28, 36.0, 1.0, 1.0).colour(0x46386a).flap(0.42).web().out(0.72).layer(Layer::Back))
             .no_feet()
             .hover(17.0)
             .pitch(1.9),

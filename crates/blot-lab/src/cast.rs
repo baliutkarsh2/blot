@@ -12,12 +12,17 @@ fn film(shape: &'static Shape) -> Film {
     f
 }
 
-/// `shapes` draws everyone. `shapes fox tiger` draws those in many moments.
+/// `shapes` draws everyone, `shapes farm` one pack from close up, and
+/// `shapes fox tiger` draws those in many moments.
 pub fn run(names: &[String]) {
     let out = Path::new("out");
     std::fs::create_dir_all(out).unwrap();
     if names.is_empty() {
         everyone(&out.join("shapes.png"));
+        return;
+    }
+    if let Some(pack) = PACKS.iter().find(|p| p.name().eq_ignore_ascii_case(&names[0])) {
+        close_up(*pack, &out.join("pack.png"));
         return;
     }
     let picked: Vec<_> = names.iter().map(|n| shapes::named(n).unwrap_or_else(|| panic!("no shape called {n}"))).collect();
@@ -39,6 +44,20 @@ fn everyone(path: &Path) {
         let at = f.b.position() + v(0.0, -9.0);
         let back = if (n / cols + n) % 2 == 0 { LIGHT } else { DARK };
         let tile = f.frame(1.5, 176, 176, at, back);
+        g.put(n, &tile);
+    }
+    g.save(path);
+}
+
+fn close_up(pack: Pack, path: &Path) {
+    let all: Vec<_> = shapes::all().iter().filter(|s| s.pack == pack).collect();
+    let mut g = Grid::new((300, 280), 6, all.len().div_ceil(6));
+    for (n, shape) in all.iter().enumerate() {
+        let mut f = film(shape);
+        f.s.cursor = f.b.position() + v(if n % 3 == 0 { 2.0 } else { -40.0 }, -14.0);
+        f.run(0.6);
+        let at = f.b.position() + v(0.0, -8.0);
+        let tile = f.frame(2.6, 300, 280, at, if (n / 6 + n) % 2 == 0 { LIGHT } else { DARK });
         g.put(n, &tile);
     }
     g.save(path);

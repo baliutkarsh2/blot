@@ -30,12 +30,18 @@ pub enum Pattern {
     Front(C3, f32, f32, f32),
     /// Around each eye. Size, and how far it slants down and out.
     Patch(C3, f32, f32),
-    /// A line down the middle of the forehead.
+    /// Down the face through both eyes, this wide.
+    Bars(C3, f32),
+    /// From the crown down the middle of the forehead to the nose.
     Blaze(C3, f32),
+    /// Down the middle of the back.
+    Saddle(C3, f32),
     /// Everything above a height, dipping by some amount at the front.
     Cap(C3, f32, f32),
     /// Everything below a height.
     Dip(C3, f32),
+    /// A collar at a height, this thick each way.
+    Belt(C3, f32, f32),
     /// Tapering in from the sides.
     Tiger(C3, f32),
     /// Up and down.
@@ -48,8 +54,14 @@ pub enum Pattern {
     Rosettes(C3, C3, f32),
     /// Big soft patches covering this share.
     Patches(C3, f32, f32),
+    /// One uneven patch. How far round, how high, how big.
+    Spot(C3, f32, f32, f32),
     /// Tiles with pale gaps, like a giraffe.
     Tiles(C3, f32),
+    /// Curls of wool, with this colour between them.
+    Wool(C3, f32),
+    /// Pale ends of spines.
+    Quills(C3, f32),
     /// Slow ribs from top to bottom.
     Ribs(C3, f32),
     /// Twinkling specks.
@@ -80,6 +92,8 @@ pub enum Nose {
     Oval(f32, C3),
     /// Pig style, with its colour and the colour of the holes.
     Snout(C3, C3),
+    /// Just two holes, for a long face.
+    Nostrils(C3),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,10 +104,14 @@ pub struct Look {
     pub eye_size: f32,
     pub eye_gap: f32,
     pub eye_lift: f32,
+    /// Coloured eyes with round pupils instead of slits.
+    pub round: bool,
     /// Nose height compared to its width.
     pub nose_tall: f32,
     pub nose: Nose,
     pub muzzle: Option<C3>,
+    /// Half its width and half its height.
+    pub muzzle_size: V2,
     pub cheeks: Option<C3>,
     pub whiskers: Option<C3>,
     pub teeth: Option<f32>,
@@ -120,11 +138,25 @@ pub struct Part {
     pub rings: f32,
     /// Smaller copy in front, like the inside of an ear.
     pub inner: Option<C3>,
+    /// The end is this colour and it melts into the coat at the root.
+    pub dipped: Option<C3>,
     /// How much it lags and flops.
     pub loose: f32,
     /// How much it lifts and drops with the mood.
     pub mood: f32,
     pub flap: f32,
+    /// How far it swings up when in the air.
+    pub rise: f32,
+    /// Points out of the face, towards you.
+    pub forward: bool,
+    /// Half the width of a flat bill. 0 makes it a plain cone.
+    pub wide: f32,
+    /// Skin stretched between long fingers.
+    pub web: bool,
+    /// Grows where the tail does and follows it round.
+    pub trail: bool,
+    /// Smaller points growing out of it. How far along, the angle and the length.
+    pub tines: &'static [(f32, f32, f32)],
     pub pair: bool,
     pub layer: Layer,
 }
@@ -174,6 +206,8 @@ pub struct Ruff {
     pub deep: f32,
     /// 0 is round lumps, 1 is points.
     pub sharp: f32,
+    /// How much shorter it is under the chin.
+    pub open: f32,
     /// Pushed towards the tail end, like a shell.
     pub back: f32,
     pub swirl: bool,
@@ -275,9 +309,11 @@ impl Shape {
                 eye_size: 1.0,
                 eye_gap: 1.0,
                 eye_lift: 0.0,
+                round: false,
                 nose_tall: 0.72,
                 nose: Nose::None,
                 muzzle: None,
+                muzzle_size: v(9.6, 6.8),
                 cheeks: None,
                 whiskers: None,
                 teeth: None,
@@ -346,6 +382,10 @@ impl Shape {
         self.look.eyes = e;
         self
     }
+    pub fn round_pupils(mut self) -> Shape {
+        self.look.round = true;
+        self
+    }
     pub fn eye_size(mut self, k: f32) -> Shape {
         self.look.eye_size = k;
         self
@@ -372,6 +412,14 @@ impl Shape {
     }
     pub fn muzzle(mut self, c: u32) -> Shape {
         self.look.muzzle = Some(rgb(c));
+        self
+    }
+    pub fn muzzle_size(mut self, wide: f32, tall: f32) -> Shape {
+        self.look.muzzle_size = v(wide, tall);
+        self
+    }
+    pub fn nostrils(mut self, c: u32) -> Shape {
+        self.look.nose = Nose::Nostrils(rgb(c));
         self
     }
     pub fn cheeks(mut self, c: u32) -> Shape {
@@ -451,9 +499,16 @@ pub fn part(turn: f32, y: f32, tilt: f32, len: f32, r0: f32, r1: f32) -> Part {
         tip: None,
         rings: 0.0,
         inner: None,
+        dipped: None,
         loose: 0.15,
         mood: 0.0,
         flap: 0.0,
+        rise: 0.0,
+        forward: false,
+        wide: 0.0,
+        web: false,
+        trail: false,
+        tines: &[],
         pair: turn != 0.0,
         layer: Layer::Turn,
     }
@@ -470,6 +525,10 @@ impl Part {
     }
     pub fn inner(mut self, c: u32) -> Part {
         self.inner = Some(rgb(c));
+        self
+    }
+    pub fn dipped(mut self, c: u32) -> Part {
+        self.dipped = Some(rgb(c));
         self
     }
     pub fn curve(mut self, k: f32) -> Part {
@@ -496,6 +555,30 @@ impl Part {
         self.flap = k;
         self
     }
+    pub fn rise(mut self, k: f32) -> Part {
+        self.rise = k;
+        self
+    }
+    pub fn forward(mut self) -> Part {
+        (self.forward, self.loose, self.layer) = (true, 0.0, Layer::Front);
+        self
+    }
+    pub fn bill(mut self, half: f32) -> Part {
+        self.wide = half;
+        self.forward()
+    }
+    pub fn web(mut self) -> Part {
+        self.web = true;
+        self
+    }
+    pub fn trail(mut self) -> Part {
+        (self.trail, self.pair, self.layer) = (true, false, Layer::Back);
+        self
+    }
+    pub fn tines(mut self, t: &'static [(f32, f32, f32)]) -> Part {
+        self.tines = t;
+        self
+    }
     pub fn out(mut self, k: f32) -> Part {
         self.out = k;
         self
@@ -511,10 +594,14 @@ impl Part {
 }
 
 pub fn ruff(colour: u32, edge: u32, y: f32, r: f32) -> Ruff {
-    Ruff { colour: rgb(colour), edge: rgb(edge), y, r, lumps: 0.0, deep: 0.0, sharp: 0.0, back: 0.0, swirl: false }
+    Ruff { colour: rgb(colour), edge: rgb(edge), y, r, lumps: 0.0, deep: 0.0, sharp: 0.0, open: 0.0, back: 0.0, swirl: false }
 }
 
 impl Ruff {
+    pub fn open(mut self, k: f32) -> Ruff {
+        self.open = k;
+        self
+    }
     pub fn lumps(mut self, n: f32, deep: f32, sharp: f32) -> Ruff {
         (self.lumps, self.deep, self.sharp) = (n, deep, sharp);
         self
