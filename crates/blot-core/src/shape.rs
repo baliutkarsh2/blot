@@ -214,16 +214,6 @@ pub struct Ruff {
     pub swirl: bool,
 }
 
-/// Sits over the top of the head.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Hat {
-    pub colour: C3,
-    pub spots: Option<C3>,
-    pub y: f32,
-    pub wide: f32,
-    pub tall: f32,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gait {
     Step,
@@ -282,7 +272,6 @@ pub struct Shape {
     pub sails: Vec<Sail>,
     pub tail: Option<Tail>,
     pub ruff: Option<Ruff>,
-    pub hat: Option<Hat>,
     pub gait: Gait,
     pub hover: f32,
     /// Higher is squeakier.
@@ -324,7 +313,6 @@ impl Shape {
             sails: Vec::new(),
             tail: None,
             ruff: None,
-            hat: None,
             gait: Gait::Step,
             hover: 0.0,
             pitch: 1.0,
@@ -463,10 +451,6 @@ impl Shape {
     }
     pub fn ruff(mut self, r: Ruff) -> Shape {
         self.ruff = Some(r);
-        self
-    }
-    pub fn hat(mut self, h: Hat) -> Shape {
-        self.hat = Some(h);
         self
     }
     pub fn gait(mut self, g: Gait) -> Shape {

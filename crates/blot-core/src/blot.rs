@@ -463,14 +463,13 @@ impl Blot {
         // Small things are hard to hit, so they reach a little past their edge.
         let grip = 2.5;
         let feet = shape.feet.is_some() && self.body.feet.iter().any(|f| f.pos.dist(p) < 6.0 * shape.feet_size + grip);
-        let hat = shape.hat.as_ref().is_some_and(|h| q.y > h.y - h.tall * 0.24 && round(0.0, h.y, h.wide + grip, h.tall + grip));
         let ruff = shape.ruff.as_ref().is_some_and(|r| {
             let r1 = r.r + r.deep * 0.85;
             round(r.back * self.body.curl_side * 15.0, r.y, r1, r1)
         });
         let shot = self.shot();
         let limbs = limbs(&shot);
-        feet || hat || ruff || limbs.iter().any(|l| l.distance(p) < grip) || touches_sail(&shot, &limbs, p, grip)
+        feet || ruff || limbs.iter().any(|l| l.distance(p) < grip) || touches_sail(&shot, &limbs, p, grip)
     }
 
     pub fn button_down(&mut self, p: V2) {

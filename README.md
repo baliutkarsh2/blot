@@ -6,6 +6,12 @@ Drag a file onto it and it eats the file. That only moves the file to the Recycl
 
 Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and many others. It stays the same pet with the same memories whichever shape it wears.
 
+## Living with it
+
+Stroke it with the mouse and it is happy. Do that right after a trick, three times, and it learns the trick. You can also pick it up and throw it.
+
+Right click it to choose another shape, get an older meal back, turn on calm mode or sound, or make it start with Windows. Press Ctrl+Alt+B to save its last fifteen seconds as a clip in your Pictures folder.
+
 ## What it will never do
 
 It touches only the files you drop on it. It never moves your mouse or your windows, never takes the keyboard and never goes online. It knows that you are typing but never what you type.
