@@ -487,11 +487,8 @@ impl Host {
 /// Opens it close to him, or brings the one that is open to the front. Everything
 /// here counts down from the top of the first screen, which is `tall` points high.
 pub fn open(mtm: MainThreadMarker, worn: &'static Shape, near: V2, work: Rect, tall: f64) {
-    let app = NSApplication::sharedApplication(mtm);
     if let Some(p) = with(|o| o.parts.clone()) {
-        app.activate();
-        p.win.makeKeyAndOrderFront(None);
-        return;
+        return come_forward(&p);
     }
     let size = sheet::size(work);
     let style = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable;
@@ -588,9 +585,15 @@ pub fn open(mtm: MainThreadMarker, worn: &'static Shape, near: V2, work: Rect, t
     let at = sheet::beside(near, whole.width as f32, whole.height as f32, work);
     let (x, y, ..) = place::unflip(Rect::new(at.x, at.y, at.x + whole.width as f32, at.y + whole.height as f32), tall);
     parts.win.setFrameOrigin(NSPoint::new(x, y));
-    app.activate();
-    parts.win.makeKeyAndOrderFront(None);
+    come_forward(&parts);
     wake();
+}
+
+/// macOS may leave the keyboard where it was, but nobody should have to look for the window.
+fn come_forward(p: &Parts) {
+    NSApplication::sharedApplication(p.win.mtm()).activate();
+    p.win.makeKeyAndOrderFront(None);
+    p.win.orderFrontRegardless();
 }
 
 /// Somebody else has decided what he is.

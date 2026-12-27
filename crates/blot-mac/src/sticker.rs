@@ -34,6 +34,8 @@ pub struct Sticker {
     calm: f32,
     /// It has not found its balance yet.
     fresh: bool,
+    /// The last trick somebody asked for.
+    asked: Option<Trick>,
     /// The picture somebody has of it is still right.
     pub made: bool,
 }
@@ -50,7 +52,7 @@ impl Sticker {
         let mut blot = Blot::wake(Mind::new(seed, senses.unix), &senses);
         blot.wear(shape);
         blot.act = FOREVER;
-        Sticker { shape, blot, pop: 1.0, pop_v: 0.0, zoom: 1.0, tall: 0.0, low: 0.0, fits: false, calm: 0.0, fresh: true, made: false }
+        Sticker { shape, blot, pop: 1.0, pop_v: 0.0, zoom: 1.0, tall: 0.0, low: 0.0, fits: false, calm: 0.0, fresh: true, asked: None, made: false }
     }
 
     fn settle(&mut self) {
@@ -73,11 +75,21 @@ impl Sticker {
     }
 
     pub fn perform(&mut self, trick: Trick) {
+        self.asked = Some(trick);
         self.blot.perform(trick);
     }
 
     pub fn push(&mut self, k: f32) {
         self.pop_v += k;
+    }
+
+    /// Whoever is stroked thinks of tricks. There is no room to jump, or for a second one.
+    fn may(&self) -> bool {
+        match self.blot.act {
+            Act::Do { trick: Trick::Hop, mini: true } | Act::Pet | Act::Rest { .. } => true,
+            Act::Do { trick, .. } => self.asked == Some(trick) || matches!(trick, Trick::Spin | Trick::Wave | Trick::Bow),
+            _ => false,
+        }
     }
 
     /// Says whether it moved enough to be worth painting.
@@ -87,7 +99,7 @@ impl Sticker {
         let springy = (goal - self.pop).abs() > 0.003 || self.pop_v.abs() > 0.03;
         self.blot.tick(dt, &Senses { cursor, unix, ..stage() });
         self.blot.events();
-        if !matches!(self.blot.act, Act::Do { .. } | Act::Pet | Act::Rest { .. }) {
+        if !self.may() {
             self.blot.act = FOREVER;
         }
         let lively = springy || !matches!(self.blot.act, Act::Rest { .. });
@@ -253,6 +265,22 @@ mod tests {
                 assert!(n < 600, "{} never stops", shape.name);
             }
             assert!(s.shot().pose.open > 0.6, "{}", shape.name);
+        }
+    }
+
+    #[test]
+    fn it_never_thinks_of_a_trick_that_needs_more_room() {
+        for (seed, shape) in shapes::all().iter().enumerate().step_by(3) {
+            let mut s = Sticker::new(shape, seed as u64 + 1);
+            s.hop();
+            for n in 0..1800 {
+                // A pointer that strokes it now and then.
+                let cursor = if n % 400 < 150 { v((n as f32 * 0.2).sin() * 20.0, -30.0) } else { AHEAD };
+                s.live(1.0 / 60.0, 1.0, cursor, 1.0e9 + n as f64 / 60.0);
+                let shot = s.shot();
+                assert!(shot.twin.is_none(), "{} split in two", shape.name);
+                assert!(shot.base.y > -40.0, "{} jumped off the page", shape.name);
+            }
         }
     }
 

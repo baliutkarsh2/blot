@@ -50,6 +50,7 @@ fn place(o: &Open, spot: Spot) -> Option<String> {
     let p = &o.parts;
     let (board, r): (&NSView, NSRect) = match spot {
         Spot::Model => (&p.bench, ns(o.sheet.places().model)),
+        Spot::Step(n, more) if n < 4 => (&p.bench, ns(sheet::arrows(o.sheet.places().reels[n])[more as usize])),
         Spot::Back | Spot::Mix | Spot::Surprise => return Some("in the toolbar".into()),
         spot => {
             let (page, r) = o.around(spot)?;

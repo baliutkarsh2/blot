@@ -797,11 +797,12 @@ impl Sheet {
         self.wear_in.is_some() || self.note.is_some()
     }
 
-    /// The part of the page where this one is drawn.
+    /// The part of the page where this one is drawn. The large one may have been larger
+    /// a moment ago, so it gets everything above the words.
     pub fn room(&self, i: usize) -> Option<Rect> {
         match i.wrapping_sub(reel(0)) {
             _ if i < reel(0) => self.rect(i),
-            4 => Some(self.places().model),
+            4 => Some(Rect::new(0.0, 0.0, self.size.x, self.places().words.y0)),
             n => Some(self.places().reels[n]),
         }
     }
@@ -1065,5 +1066,18 @@ mod tests {
             println!("{n} pictures in {:?}", start.elapsed());
             assert_eq!(n, if s.page == Page::Mix { 5 } else { shapes::all().len() });
         }
+    }
+
+    #[test]
+    fn nothing_of_the_large_one_stays_behind() {
+        let mut desk = Desk::default();
+        let mut s = open("Fox", PHONE);
+        s.act(Spot::Mix);
+        let k = s.paint(reel(4), 1.0, false, &mut desk);
+        let feet = s.feet(reel(4)).y + (desk.out.y + desk.out.h as i32) as f32 / k;
+        s.resize(LEAST.x, LEAST);
+        let (over, at) = (s.room(reel(4)).unwrap(), s.places());
+        assert!(feet > at.model.y1, "the test shows nothing");
+        assert!(over.y1 >= feet.min(at.words.y0) && over.y0 <= 0.0 && over.x0 <= 0.0 && over.x1 >= LEAST.x);
     }
 }
