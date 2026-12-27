@@ -12,17 +12,22 @@ use objc2_foundation::NSData;
 pub struct Voice {
     made: HashMap<(Sound, u64), Option<Retained<NSSound>>>,
     turn: u64,
+    pitch: f32,
 }
 
 impl Voice {
-    pub fn say(&mut self, s: Sound) {
+    pub fn say(&mut self, s: Sound, pitch: f32) {
         self.turn = (self.turn + 1) % 4;
         let turn = self.turn;
         if self.made.values().flatten().any(|n| n.isPlaying()) {
             return;
         }
+        if pitch != self.pitch {
+            self.made.clear();
+            self.pitch = pitch;
+        }
         let made = self.made.entry((s, turn)).or_insert_with(|| {
-            let wav = NSData::with_bytes(&sound::wav(s, turn * 7919 + 1));
+            let wav = NSData::with_bytes(&sound::wav_at(s, turn * 7919 + 1, pitch));
             NSSound::initWithData(NSSound::alloc(), &wav)
         });
         if let Some(n) = made {

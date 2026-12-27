@@ -369,7 +369,7 @@ const FILES = [
   { name: 'in use.log', food: 'Text', bytes: 4e4, locked: true },
 ];
 const meals = [];
-let coming = null, asked = null;
+let asked = null;
 
 function icon(f) {
   const c = `rgb(${foods.find(x => x.name === f.food).colour})`;
@@ -454,16 +454,13 @@ function feed(f, x = me.x + 60, y = me.y - 50) {
 }
 
 function giveBack(f) {
-  const i = meals.indexOf(f);
-  if (i < 0) return;
-  coming = f;
+  if (!meals.includes(f)) return;
   blot.burp(foods.findIndex(k => k.name === f.food));
+  returned(f);
 }
 
-/** The creature has just opened its mouth to hand something back. */
-function returned() {
-  const f = coming || meals[meals.length - 1];
-  coming = null;
+/** Flies a file home, starting as the mouth opens. */
+function returned(f) {
   if (!f) return;
   meals.splice(meals.indexOf(f), 1);
   listMeals();
@@ -474,7 +471,7 @@ function returned() {
   f.el.animate(Array.from({ length: 13 }, (_, n) => {
     const k = n / 12, up = Math.sin(k * Math.PI) * 130;
     return { transform: `translate(${x + (a - x) * k}px, ${y + (b - y) * k - up}px) scale(${.3 + .7 * Math.min(1, k * 2)})` };
-  }), { duration: 720, easing: 'ease-out' });
+  }), { duration: 720, delay: 340, fill: 'backwards', easing: 'ease-out' });
 }
 
 function listMeals() {
@@ -830,7 +827,7 @@ function step(now) {
   const fps = blot.tick(dt);
   ask();
   for (let e; (e = blot.next_event());) {
-    if (e === 1) returned();
+    if (e === 1) returned(meals[meals.length - 1]);
     else if (e === 2) wantSave = true;
     else play(e - 10);
   }
