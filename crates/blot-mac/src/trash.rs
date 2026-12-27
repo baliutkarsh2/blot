@@ -6,7 +6,7 @@ use std::io::{Error, ErrorKind};
 use std::os::macos::fs::MetadataExt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
@@ -80,7 +80,7 @@ impl Stomach {
                 let reply = match next {
                     Ok(job) => autoreleasepool(|_| match job {
                         Job::Eat { paths, sure, when } => digest(paths, sure, when, &pantry, &mut belly, &stop),
-                        Job::Return { when } => bring_back(when, &pantry, &mut belly),
+                        Job::Return { when } => bring_back(when, &pantry, &mut belly, &stop),
                     }),
                     Err(RecvTimeoutError::Timeout) => {
                         belly.forget(|_, until| until <= Instant::now());
@@ -153,6 +153,8 @@ fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, belly: 
         let done = recycle(p);
         match (&done, copy) {
             (Ok(Some(bite)), Some(copy)) => belly.hold(bite, copy),
+            // macOS said no and the thing is gone all the same, so it gets its copy back.
+            (Err(_), Some(copy)) if missing(p) && move_to_free(&copy, p).is_ok() => {}
             (_, Some(copy)) => belly::clear(&copy),
             _ => {}
         }
@@ -297,7 +299,7 @@ enum Stuck {
     Held(String),
 }
 
-fn bring_back(when: u64, pantry: &Pantry, belly: &mut Belly) -> Reply {
+fn bring_back(when: u64, pantry: &Pantry, belly: &mut Belly, stop: &AtomicBool) -> Reply {
     let mut h = Homecoming::default();
     let Some(meal) = pantry.find(when) else {
         h.note = Some("That is no longer in the Trash".into());
@@ -305,7 +307,7 @@ fn bring_back(when: u64, pantry: &Pantry, belly: &mut Belly) -> Reply {
     };
     let mut say = Vec::new();
     for b in &meal.bites {
-        let done = restore(b, belly);
+        let done = restore(b, belly, stop);
         if !matches!(done, Err(Stuck::Held(_))) {
             // Written down at once, like everything that happens to a file.
             pantry.cross_out(|x| x == b);
@@ -339,7 +341,7 @@ fn bring_back(when: u64, pantry: &Pantry, belly: &mut Belly) -> Reply {
 
 /// Puts something back where it came from. If the name has been taken since, it
 /// gets a number, and nothing is ever replaced. True if a copy stays in the Trash.
-fn restore(b: &Bite, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
+fn restore(b: &Bite, belly: &Belly, stop: &AtomicBool) -> Result<(PathBuf, bool), Stuck> {
     let held = |why: &str| Stuck::Held(why.into());
     match still_there(b) {
         Some(true) | None => {}
@@ -353,7 +355,7 @@ fn restore(b: &Bite, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
         match move_to_free(&b.bin, &to) {
             Ok(()) => return Ok((to, false)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => return way_round(b, dir, old, belly),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return way_round(b, dir, old, belly, stop),
             Err(_) => return Err(held("because it could not be moved")),
         }
     }
@@ -361,7 +363,7 @@ fn restore(b: &Bite, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
 }
 
 /// For when macOS will not let Blot take it out of the Trash himself.
-fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
+fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly, stop: &AtomicBool) -> Result<(PathBuf, bool), Stuck> {
     let stuck = || Stuck::Held("because macOS did not let Blot take it out. Right click it there and press Put Back".into());
     let free = |name: &str| rules::names(name).map(|n| dir.join(n)).find(|p| missing(p)).ok_or_else(stuck);
     let to = free(old)?;
@@ -374,7 +376,7 @@ fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly) -> Result<(PathBuf,
     if !straight {
         std::fs::create_dir(&place).map_err(|_| stuck())?;
     }
-    let said = ask_finder(&name(&b.bin), &place);
+    let said = ask_finder(&name(&b.bin), &place, stop);
     let got = place.join(name(&b.bin));
     let unknown = said.is_err_and(|why| why.contains("(-1728)"));
     let done = match still_there(&Bite { bin: got.clone(), ..b.clone() }) {
@@ -391,7 +393,8 @@ fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly) -> Result<(PathBuf,
     done
 }
 
-// Finder needs a moment to notice what has just been thrown away.
+// Finder needs a moment to notice what has just been thrown away. It shows the Trash
+// of every disk as one, so a name in there can mean two different things.
 const PUT_BACK: &str = r#"on run {thing, place}
     with timeout of 100 seconds
         tell application "Finder"
@@ -399,17 +402,28 @@ const PUT_BACK: &str = r#"on run {thing, place}
                 if exists item thing of trash then exit repeat
                 delay 0.3
             end repeat
+            if (count (items of trash whose name is thing)) > 1 then error "More than one of these" number 9001
             move item thing of trash to (POSIX file place as alias)
         end tell
     end timeout
 end run"#;
 
 /// Finder may always open the Trash. The first time, macOS asks whether Blot may
-/// talk to it, which can take as long as the person likes.
-fn ask_finder(thing: &str, place: &Path) -> Result<(), String> {
+/// talk to it. Nobody has to answer, so this does not wait for ever.
+fn ask_finder(thing: &str, place: &Path, stop: &AtomicBool) -> Result<(), String> {
+    let sad = |e: Error| e.to_string();
+    let mut ask = Command::new("/usr/bin/osascript");
     // What is a colon on the disk is a slash in Finder.
-    let r = Command::new("/usr/bin/osascript").args(["-e", PUT_BACK, "--", &thing.replace(':', "/")]).arg(place).output();
-    let r = r.map_err(|e| e.to_string())?;
+    ask.args(["-e", PUT_BACK, "--", &thing.replace(':', "/")]).arg(place);
+    let mut asked = ask.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(sad)?;
+    let end = Instant::now() + Duration::from_secs(150);
+    while asked.try_wait().map_err(sad)?.is_none() {
+        if stop.load(Ordering::SeqCst) || Instant::now() > end {
+            let _ = asked.kill();
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    let r = asked.wait_with_output().map_err(sad)?;
     r.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&r.stderr).into())
 }
 

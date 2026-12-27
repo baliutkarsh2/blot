@@ -15,6 +15,7 @@ pub const NOT_A_FILE: &str = "i only eat files";
 pub const MISSED: &str = "so close. let go right on me";
 pub const TWICE: &str = "that’s a lot. drop it again if you mean it";
 pub const BACK: &str = "here you go";
+pub const WAIT: &str = "one sec, i’m still getting your other file back";
 pub const UNDO: &str = "yum. click me to get it back";
 pub const TIME_IS_UP: &str = "time’s up. go stretch";
 pub const CLIP: &str = "saved. it’s with your pictures";
@@ -89,6 +90,12 @@ impl Talk {
     pub fn skip(&mut self) {
         self.line = self.next.pop_front();
         self.up = 0.0;
+    }
+
+    /// Whether the bubble is the one that gives the file back. A click on any
+    /// other only means that it has been read.
+    pub fn offers(&self) -> bool {
+        self.shown().is_some_and(|s| s.time.is_some())
     }
 
     pub fn tick(&mut self, dt: f32, blot: &Blot, s: &Senses) {
@@ -175,19 +182,21 @@ pub fn outline(c: &Canvas) -> Option<Rect> {
     r
 }
 
-/// Where the bubble points. He breathes and bobs, and words that did the same
-/// could not be read.
+/// Where he is, for the bubble. He breathes and bobs, and words that did the
+/// same could not be read.
 #[derive(Default)]
-pub struct Spot(Option<(V2, f32)>);
+pub struct Spot(Option<Rect>);
 
 impl Spot {
-    /// Gives the point above him and the height just below him.
-    pub fn follow(&mut self, him: Rect, k: f32) -> (V2, f32) {
-        let want = (v(him.center().x, him.y0 - 3.0 * k), him.y1 + 3.0 * k);
+    pub fn follow(&mut self, him: Rect, k: f32) -> Rect {
+        let top = |r: Rect| v(r.center().x, r.y0);
         let now = match self.0 {
-            Some((p, low)) if p.dist(want.0) < 5.0 * k => (p, low),
-            Some((p, low)) if p.dist(want.0) < 160.0 * k => (p.lerp(want.0, 0.35), lerp(low, want.1, 0.35)),
-            _ => want,
+            Some(r) if top(r).dist(top(him)) < 5.0 * k => r,
+            Some(r) if top(r).dist(top(him)) < 160.0 * k => {
+                let to = |a: f32, b: f32| lerp(a, b, 0.35);
+                Rect::new(to(r.x0, him.x0), to(r.y0, him.y0), to(r.x1, him.x1), to(r.y1, him.y1))
+            }
+            _ => him,
         };
         self.0 = Some(now);
         now
@@ -208,24 +217,35 @@ const EDGE: V3 = (24.0, 24.0, 36.0);
 const TIME: V3 = (58.0, 134.0, 255.0);
 type V3 = (f32, f32, f32);
 
-/// Draws the bubble so that its point is at `tip`, inside `room`. All in pixels.
-/// It hangs below him when there is no space above, so `low` is where that starts.
-pub fn draw(words: &Words, shown: &Shown, tip: V2, low: f32, room: Rect, k: f32, out: &mut Canvas) {
-    let (pad, tail, soft) = (v(13.0, 8.0) * k, 8.0 * k, 5.0 * k);
+/// Draws the bubble above `him`, inside `room`. All in pixels. With no space
+/// above it goes beside him, because below him is somebody's title bar.
+pub fn draw(words: &Words, shown: &Shown, him: Rect, room: Rect, k: f32, out: &mut Canvas) {
+    let (pad, tail, soft, gap) = (v(13.0, 8.0) * k, 8.0 * k, 5.0 * k, 3.0 * k);
     let bar = if shown.time.is_some() { 7.0 * k } else { 0.0 };
     let (w, h) = (words.w as f32 + pad.x * 2.0, words.h as f32 + pad.y * 2.0 + bar);
-    let under = tip.y - tail - h - soft < room.y0;
     let rise = (1.0 - shown.up) * 6.0 * k;
-    let point = if under { v(tip.x, low + rise) } else { v(tip.x, tip.y + rise) };
-    let x0 = (tip.x - w * 0.5).min(room.x1 - w - soft).max(room.x0 + soft);
-    let y0 = if under { point.y + tail } else { point.y - tail - h };
-    let (left, top) = ((x0 - soft).floor(), (y0 - tail - soft).floor());
-    out.reset(left as i32, top as i32, (w + soft * 2.0) as usize + 2, (h + (tail + soft) * 2.0) as usize + 2);
+    let beside = him.y0 - gap - tail - h - soft < room.y0;
+    let way = if room.x1 - him.x1 >= him.x0 - room.x0 { 1.0 } else { -1.0 };
+    let point = match (beside, way > 0.0) {
+        (false, _) => v(him.center().x, him.y0 - gap + rise),
+        (true, true) => v(him.x1 + gap - rise, him.center().y),
+        (true, false) => v(him.x0 - gap + rise, him.center().y),
+    };
+    let (x0, y0) = match (beside, way > 0.0) {
+        (false, _) => (point.x - w * 0.5, point.y - tail - h),
+        (true, true) => (point.x + tail, him.y1 - gap - h),
+        (true, false) => (point.x - tail - w, him.y1 - gap - h),
+    };
+    let (x0, y0) = (x0.min(room.x1 - w - soft).max(room.x0 + soft), y0.min(room.y1 - h - soft).max(room.y0 + soft));
+    let (left, top) = ((x0 - tail - soft).floor(), (y0 - tail - soft).floor());
+    out.reset(left as i32, top as i32, (w + (tail + soft) * 2.0) as usize + 2, (h + (tail + soft) * 2.0) as usize + 2);
 
     let round = (h * 0.5).min(14.0 * k);
     let mid = v(x0 + w * 0.5, y0 + h * 0.5);
     let half = v(w * 0.5 - round, h * 0.5 - round);
-    let base = point.x.clamp(x0 + round + tail, (x0 + w - round - tail).max(x0 + round + tail));
+    let (aim, middle, slack) = if beside { (point.y, mid.y, half.y) } else { (point.x, mid.x, half.x) };
+    let slack = (slack - if beside { 0.0 } else { tail }).max(0.0);
+    let base = aim.clamp(middle - slack, middle + slack);
     let line = 1.4 * k;
     let (tx, ty) = ((x0 + pad.x).round(), (y0 + pad.y).round());
     let track = Rect::new(x0 + pad.x, y0 + h - pad.y - 1.0 * k, x0 + w - pad.x, y0 + h - pad.y + 2.0 * k);
@@ -235,9 +255,9 @@ pub fn draw(words: &Words, shown: &Shown, tip: V2, low: f32, room: Rect, k: f32,
             let q = v((p.x - mid.x).abs() - half.x, (p.y - mid.y).abs() - half.y);
             let card = v(q.x.max(0.0), q.y.max(0.0)).len() + q.x.max(q.y).min(0.0) - round;
             // The point narrows towards him and starts a little inside the card.
-            let along = if under { p.y - point.y } else { point.y - p.y };
-            let lean = lerp(point.x, base, clamp01(along / tail));
-            let beak = ((p.x - lean).abs() - along * 0.8).max(-along).max(along - tail - 6.0 * k);
+            let (along, across) = if beside { ((p.x - point.x) * way, p.y) } else { (point.y - p.y, p.x) };
+            let lean = lerp(aim, base, clamp01(along / tail));
+            let beak = ((across - lean).abs() - along * 0.8).max(-along).max(along - tail - 6.0 * k);
             let d = card.min(beak);
             let body = clamp01(0.5 - d);
             let shade = clamp01(1.0 - (d - 1.0 * k).max(0.0) / soft).powi(2) * 0.16;

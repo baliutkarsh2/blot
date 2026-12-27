@@ -170,6 +170,9 @@ impl Blot {
 
     /// Dances to a tune in his own head, music or not.
     pub fn boogie(&mut self) {
+        if !self.free_for(Wish::Dance) {
+            return;
+        }
         if !matches!(self.on, On::Floor | On::Edge(_)) || !self.steady() || self.act.is_firm() {
             self.perform(Trick::Spin);
             return;

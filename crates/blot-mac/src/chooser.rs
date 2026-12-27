@@ -73,6 +73,11 @@ struct Open {
     cost: strings::Cost,
 }
 
+thread_local! {
+    /// When the window was asked to come forward, and how often since.
+    static CALLED: Cell<Option<(Instant, u64)>> = const { Cell::new(None) };
+}
+
 fn with<R>(f: impl FnOnce(&mut Open) -> R) -> Option<R> {
     OPEN.with(|o| o.try_borrow_mut().ok()?.as_mut().map(f))
 }
@@ -600,9 +605,26 @@ pub fn open(mtm: MainThreadMarker, worn: &'static Shape, near: V2, work: Rect, t
 
 /// macOS may leave the keyboard where it was, but nobody should have to look for the window.
 fn come_forward(p: &Parts) {
+    CALLED.set(Some((Instant::now(), 0)));
     NSApplication::sharedApplication(p.win.mtm()).activate();
     p.win.makeKeyAndOrderFront(None);
     p.win.orderFrontRegardless();
+}
+
+/// Right after a menu macOS sometimes forgets who was meant to have the keyboard,
+/// so it is asked again, but not for long.
+pub fn insist() {
+    let Some((since, asked)) = CALLED.get() else { return };
+    let Some(p) = with(|o| o.parts.clone()) else { return CALLED.set(None) };
+    let app = NSApplication::sharedApplication(p.win.mtm());
+    if app.isActive() && p.win.isKeyWindow() || asked == 4 {
+        CALLED.set(None);
+    } else if since.elapsed() > Duration::from_millis(200 + 250 * asked) {
+        CALLED.set(Some((since, asked + 1)));
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+        p.win.makeKeyAndOrderFront(None);
+    }
 }
 
 /// Somebody else has decided what he is.

@@ -44,7 +44,7 @@ impl Desk {
         }
     }
     fn back(&self, when: u64) -> Homecoming {
-        match bring_back(when, &self.pantry, &mut self.belly.borrow_mut()) {
+        match bring_back(when, &self.pantry, &mut self.belly.borrow_mut(), &self.go) {
             Reply::Returned(h) => h,
             _ => unreachable!(),
         }

@@ -171,6 +171,16 @@ impl Act {
     }
 }
 
+/// Something he was asked for when he could not do it yet.
+#[derive(Clone, Copy, Debug)]
+enum Wish {
+    Trick(Trick),
+    Prank(Prank),
+    Nap,
+    Climb,
+    Dance,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Gaze {
     Free,
@@ -313,6 +323,7 @@ pub struct Blot {
     focus: Option<WinId>,
     ball: Option<crate::ball::Ball>,
     fun: play::Fun,
+    wish: Option<Wish>,
     groove: dance::Groove,
     keys: keys::Keys,
     table: focus::Table,
@@ -438,6 +449,7 @@ impl Blot {
             ball: None,
             fun: play::Fun::default(),
             groove: Default::default(),
+            wish: None,
             keys: Default::default(),
             table: Default::default(),
         }
@@ -673,7 +685,37 @@ impl Blot {
     }
 
     pub fn perform(&mut self, trick: Trick) {
-        self.interrupt(Act::Do { trick, mini: false });
+        if self.free_for(Wish::Trick(trick)) {
+            self.interrupt(Act::Do { trick, mini: false });
+        }
+    }
+
+    /// Nobody can start something in the air, on a wall, with a full mouth or
+    /// before he has hatched. It is remembered and done as soon as he can.
+    fn free_for(&mut self, wish: Wish) -> bool {
+        let busy = matches!(self.act, Act::Hatch | Act::Held | Act::Eat { .. } | Act::Burp | Act::Spit);
+        let hanging = matches!(self.on, On::Wall(_) | On::Roof) && !matches!(wish, Wish::Climb);
+        self.wish = (busy || hanging || self.on == On::Air).then_some(wish);
+        self.wish.is_none()
+    }
+
+    fn grant(&mut self, s: &Senses) {
+        if self.wish.is_none() || self.act.is_firm() || self.on == On::Air {
+            return;
+        }
+        if let On::Wall(_) | On::Roof = self.on {
+            self.plan.clear();
+            self.set(Act::LetGo);
+        } else if self.steady() {
+            match self.wish.take() {
+                Some(Wish::Trick(t)) => self.perform(t),
+                Some(Wish::Prank(p)) => self.prank(p, s),
+                Some(Wish::Nap) => self.nap(),
+                Some(Wish::Climb) => self.climb(s),
+                Some(Wish::Dance) => self.boogie(),
+                None => {}
+            }
+        }
     }
 
     /// For a drawing of it, which does as it is told.
@@ -683,8 +725,10 @@ impl Blot {
     }
 
     pub fn prank(&mut self, p: Prank, s: &Senses) {
-        self.interrupt(Act::Plot);
-        self.plan_prank(p, s);
+        if self.free_for(Wish::Prank(p)) {
+            self.interrupt(Act::Plot);
+            self.plan_prank(p, s);
+        }
     }
 
     /// Takes on a shape at once.
@@ -724,8 +768,10 @@ impl Blot {
     }
 
     pub fn nap(&mut self) {
-        self.interrupt(Act::Yawn);
-        self.plan.push_back(Act::Sleep);
+        if self.free_for(Wish::Nap) {
+            self.interrupt(Act::Yawn);
+            self.plan.push_back(Act::Sleep);
+        }
     }
 
     /// Whatever is making it fall right now is nobody's fault.
@@ -750,7 +796,7 @@ impl Blot {
 
     pub fn try_peek(&mut self) -> bool {
         let long = self.ledge.is_some_and(|l| l.len() > 130.0);
-        if long && matches!(self.on, On::Edge(_)) {
+        if long && matches!(self.on, On::Edge(_)) && self.act != Act::Hatch {
             let shift = self.rng.range(40.0, 160.0) * self.rng.sign();
             self.interrupt(Act::Peek { shift });
         }
@@ -758,9 +804,11 @@ impl Blot {
     }
 
     pub fn climb(&mut self, s: &Senses) {
-        self.plan.clear();
-        self.plan_climb(s);
-        self.next(s);
+        if self.free_for(Wish::Climb) {
+            self.plan.clear();
+            self.plan_climb(s);
+            self.next(s);
+        }
     }
 
     pub fn walk_to(&mut self, x: f32) {
@@ -789,6 +837,11 @@ impl Blot {
     // Plumbing for actions.
 
     fn set(&mut self, act: Act) {
+        if self.act == Act::Hatch && act != Act::Hatch && !self.hatched {
+            // He was not left alone until the end, so the rest of him comes now.
+            (self.hatched, self.fade, self.body.size) = (true, 1.0, 1.0);
+            self.events.push(Event::Save);
+        }
         if let Act::Do { .. } = act {
             self.pet_open = true;
         }
@@ -1046,6 +1099,7 @@ impl Blot {
 
         self.feel_stroke(d, dt, s);
         self.feel_windows(dt, s);
+        self.grant(s);
 
         if self.act.is_prank() && !matches!(self.act, Act::Plot) {
             let near = self.cursor.dist(self.position()) < 92.0;

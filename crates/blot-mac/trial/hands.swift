@@ -129,6 +129,7 @@ case "wheel":
         CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: num(1) < 0 ? -3 : 3, wheel2: 0, wheel3: 0)?.post(tap: .cghidEventTap)
         usleep(40_000)
     }
+case "drags": print(NSPasteboard(name: .drag).changeCount)
 case "button":
     print(CGEventSource.buttonState(.combinedSessionState, button: .left) ? "the button is down" : "the button is up")
 case "session":

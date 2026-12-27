@@ -20,7 +20,7 @@ pub struct Bubble {
     /// What the words were written from.
     of: (String, f32),
     spot: Spot,
-    drawn: Option<(V2, f32, i32)>,
+    drawn: Option<(Rect, f32, i32)>,
     /// Where it is, in points.
     pub place: Option<Rect>,
 }
@@ -46,13 +46,13 @@ impl Bubble {
             self.of = (shown.text.into(), k);
             self.drawn = None;
         }
-        let (tip, low) = self.spot.follow(him, k);
-        let now = (tip, shown.up, shown.time.map_or(-1, |t| (t * 200.0) as i32));
+        let him = self.spot.follow(him, k);
+        let now = (him, shown.up, shown.time.map_or(-1, |t| (t * 200.0) as i32));
         if self.drawn == Some(now) {
             return;
         }
         self.drawn = Some(now);
-        talk::draw(&self.words, &shown, tip, low, room, k, &mut self.canvas);
+        talk::draw(&self.words, &shown, him, room, k, &mut self.canvas);
         self.panel.show(&self.canvas, k, tall);
         self.place = talk::outline(&self.canvas).map(|r| Rect::new(r.x0 / k, r.y0 / k, r.x1 / k, r.y1 / k));
     }

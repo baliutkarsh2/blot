@@ -111,7 +111,12 @@ side=$(ask -e 'tell application "Finder" to get sidebar width of front window');
 fx=$((60 + ${side:-155} + 66)) fy=157 n=0
 for hold in .1 .7 1.6 bubble; do
     n=$((n + 1)); fresh "finder $n.txt"
-    "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
+    # A busy Mac does not always notice that somebody wants to drag this.
+    for _ in 1 2 3 4; do
+        was=$("$hands" drags); "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
+        sleep .3; [ "$("$hands" drags)" != "$was" ] && break
+        echo "Finder did not pick up finder $n.txt"; "$hands" up $((fx + 30)) $((fy + 20)); sleep 1.5
+    done
     at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; shot "08-from-finder-$n"; "$hands" up $((x + (n % 2) * 18)) "$y"
     sleep 4.5; grep -q "finder $n.txt" "$home/meals.txt" 2>/dev/null || { echo "FAIL finder $n.txt was not eaten, it is at $(ls "$one/finder $n.txt" "$HOME/Desktop/finder $n.txt" 2>/dev/null)"; shot "08-not-eaten-$n"; rm -f "$HOME/Desktop/finder $n.txt"; continue; }
     shot "08-fed-$n"; at

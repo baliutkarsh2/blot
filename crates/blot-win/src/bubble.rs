@@ -2,7 +2,7 @@
 
 use blot_core::paint::Canvas;
 use blot_core::talk::{self, Shown, Spot, Words};
-use blot_core::{Rect, V2};
+use blot_core::Rect;
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -17,7 +17,7 @@ pub struct Bubble {
     words: Words,
     /// What the words were written from.
     of: (String, f32),
-    drawn: Option<(V2, f32, i32)>,
+    drawn: Option<(Rect, f32, i32)>,
     spot: Spot,
     through: bool,
 }
@@ -49,13 +49,13 @@ impl Bubble {
             self.of = (shown.text.into(), k);
             self.drawn = None;
         }
-        let (tip, low) = self.spot.follow(him, k);
-        let now = (tip, shown.up, shown.time.map_or(-1, |t| (t * 200.0) as i32));
+        let him = self.spot.follow(him, k);
+        let now = (him, shown.up, shown.time.map_or(-1, |t| (t * 200.0) as i32));
         if self.drawn == Some(now) && self.sprite.visible {
             return;
         }
         self.drawn = Some(now);
-        talk::draw(&self.words, &shown, tip, low, room, k, &mut self.canvas);
+        talk::draw(&self.words, &shown, him, room, k, &mut self.canvas);
         self.sprite.show(&self.canvas);
     }
 
@@ -70,6 +70,10 @@ impl Bubble {
     pub fn hide(&mut self) {
         self.sprite.hide();
         (self.spot, self.drawn) = (Spot::default(), None);
+    }
+
+    pub fn visible(&self) -> bool {
+        self.sprite.visible
     }
 
     pub fn look_again(&mut self) {

@@ -243,6 +243,8 @@ pub(crate) struct App {
     tasted: Option<u64>,
     /// What it acts out once the file is really back.
     bringing: Option<Food>,
+    /// Something is on its way out of the Trash. Finder may be asking about it.
+    fetching: bool,
     /// Waiting to be dropped a second time.
     asked: Option<(Vec<PathBuf>, Instant)>,
     pub(crate) note: Option<String>,
@@ -401,6 +403,7 @@ impl App {
             plate: VecDeque::new(),
             tasted: None,
             bringing: None,
+            fetching: false,
             asked: None,
             note: None,
             recorder: Recorder::default(),
@@ -458,7 +461,7 @@ impl App {
         }
         if self.screen_off || self.elsewhere || self.eyes.locked || self.away_until.is_some() {
             self.eyes.clocks(&mut self.senses);
-            self.ring();
+            self.ring(false);
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -470,7 +473,7 @@ impl App {
         self.senses.music = self.ears.music(wanted, self.senses.up);
         #[cfg(feature = "puppet")]
         crate::puppet::act(self);
-        self.ring();
+        self.ring(!self.eyes.busy);
         if self.eyes.busy {
             return self.vanish(700);
         }
@@ -485,6 +488,7 @@ impl App {
             left -= dt;
         }
         self.meet();
+        chooser::insist();
         if let Some((_, p)) = self.mischief.take_if(|m| Instant::now() > m.0) {
             self.blot.prank(p, &self.senses);
         }
@@ -496,6 +500,7 @@ impl App {
                 Event::Save => self.want_save = true,
                 Event::Restore => {
                     if let Some(when) = self.tasted.take() {
+                        self.fetching = true;
                         self.stomach.send(Job::Return { when });
                     }
                 }
@@ -510,10 +515,12 @@ impl App {
     }
 
     /// Says that the time to focus is over, also when Blot cannot be seen.
-    fn ring(&mut self) {
+    fn ring(&mut self, seen: bool) {
         if self.blot.rings(&self.senses) {
             self.note = Some("Time’s up. Nice. Go stretch for a bit".into());
-            self.talk.tell(talk::TIME_IS_UP);
+            if seen {
+                self.talk.tell(talk::TIME_IS_UP);
+            }
             self.rang = Some(Instant::now());
             self.sign(Some("Time’s up"));
         }
@@ -536,6 +543,8 @@ impl App {
         if let Some(t) = &mut self.toy {
             t.hide();
         }
+        // His copy of the last meal does not wait, so neither does the offer.
+        self.blot.allow_undo((self.blot.undo_left() - self.last.elapsed().as_secs_f32()).max(0.0));
         self.last = Instant::now();
         Duration::from_millis(ms)
     }
@@ -585,14 +594,15 @@ impl App {
         // A button already down over something else belongs to that something.
         let free = !self.senses.button;
         // The panel has to be ready before the file is here, because a flick crosses
-        // the last stretch between two looks.
-        let flick = !free && !busy && away < CLOSE + self.rush.follow(p, Instant::now()) * 0.12;
+        // the last stretch between two looks. A tab or a bit of text is none of his business.
+        let other = self.eyes.dragging && !self.offered;
+        let flick = !free && !busy && away < CLOSE + self.rush.follow(p, Instant::now()) * 0.12 && !other;
         // The drop arrives a moment after the button came up.
         self.skin.catch(self.held || feeding || flick || self.let_go.is_some() || touching && free);
         if let Some(t) = &mut self.toy {
             t.catch(&self.blot, p, self.senses.button);
         }
-        self.bubble.catch(p, self.senses.button);
+        self.bubble.catch(p, self.senses.button || self.aside_until.is_some());
     }
 
     pub(crate) fn on_body(&self, p: V2) -> bool {
@@ -682,7 +692,7 @@ impl App {
                 self.chew(p, paths)
             }
             Msg::Press(p) if self.bubble.touches(p) => {
-                if self.blot.can_undo() {
+                if self.talk.offers() {
                     self.blot.tapped();
                 } else {
                     self.talk.skip();
@@ -752,7 +762,12 @@ impl App {
     // Eating.
 
     pub(crate) fn chew(&mut self, at: V2, paths: Vec<PathBuf>) {
-        let sure = self.asked.take().is_some_and(|(p, t)| p == paths && t.elapsed() < Duration::from_secs(30));
+        if self.fetching {
+            // Eaten later, it would go to the Trash when nobody expects that any more.
+            self.talk.tell(talk::WAIT);
+            return self.blot.refuse();
+        }
+        let sure = self.asked.take().is_some_and(|(p, t)| p == sorted(&paths) && t.elapsed() < Duration::from_secs(30));
         let food = trash::taste(&paths);
         self.blot.food_near(Some((at, food)));
         self.bowl = Some(Bowl { at, food });
@@ -773,7 +788,7 @@ impl App {
             Reply::Ask(paths) => {
                 self.note = Some("Drop it once more if you are sure".into());
                 self.talk.tell(talk::TWICE);
-                self.asked = Some((paths, Instant::now()));
+                self.asked = Some((sorted(&paths), Instant::now()));
                 self.blot.hesitate();
             }
             Reply::Eaten { when, food, bytes, note } => {
@@ -782,6 +797,7 @@ impl App {
                 self.plate.push_back((when, food, bytes, at));
             }
             Reply::Returned(h) => {
+                self.fetching = false;
                 self.bowl = bowl;
                 self.note = h.note;
                 if h.any {
@@ -914,6 +930,7 @@ impl App {
             Pick::Meal(n) => {
                 if let Some(m) = self.listed.get(n).and_then(|when| self.pantry.find(*when)) {
                     self.bringing = Some(m.food);
+                    self.fetching = true;
                     self.stomach.send(Job::Return { when: m.when });
                 }
             }
@@ -1014,4 +1031,12 @@ impl App {
             }
         });
     }
+}
+
+/// The same things can be dropped again in another order, because the one under
+/// the pointer comes first.
+fn sorted(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut p = paths.to_vec();
+    p.sort();
+    p
 }

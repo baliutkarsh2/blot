@@ -29,11 +29,22 @@ echo "older" > "$box/older.txt"; say "drop 0 0 $box/older.txt" 68
 ok "after a minute the copy is gone" '[ ! -e "$box/older.txt" ] && [ "$(held)" = 0 ]'
 say menu; say "pick 100" 5; shot 24-may-he-ask-finder
 if [ ! -e "$box/older.txt" ]; then
+    echo busy > "$box/busy.txt"; say "drop 0 0 $box/busy.txt" 2; shot 24-one-sec
+    ok "he eats nothing while Finder is asking" '[ -e "$box/busy.txt" ]'
     for name in OK Allow; do ask -e "tell application \"System Events\" to tell process \"UserNotificationCenter\" to click button \"$name\" of window 1" >/dev/null; done; sleep 4
 fi
 ok "Finder brings back an older meal" '[ "$(cat "$box/older.txt" 2>/dev/null)" = older ]'
 echo "again" > "$box/again.txt"; say "drop 0 0 $box/again.txt" 68; say menu; say "pick 100" 5
 ok "and the next time nobody is asked" '[ "$(cat "$box/again.txt" 2>/dev/null)" = again ]'; shot 24-second-time
+# Finder shows the Trash of every disk as one, and must not hand over the wrong one.
+hdiutil create -quiet -size 4m -fs HFS+ -volname Twin "$play/twin.dmg" && hdiutil attach -quiet -nobrowse "$play/twin.dmg"
+echo disk > /Volumes/Twin/twin.txt; echo home > "$box/twin.txt"
+ask -e 'tell application "Finder" to delete (POSIX file "/Volumes/Twin/twin.txt" as alias)' >/dev/null
+say "drop 0 0 $box/twin.txt" 68; ls -A /Volumes/Twin/.Trashes/* "$HOME/.Trash" | grep twin
+say menu; say "pick 100" 6
+ok "two with one name stay where they are" '[ ! -e "$box/twin.txt" ] && [ "$(cat "$HOME/.Trash/twin.txt")" = home ] && ls -d "$box"/Back* 2>/dev/null | wc -l | grep -q 0'
+hdiutil detach -quiet -force /Volumes/Twin
+say menu; say "pick 100" 6; ok "and alone it comes back" '[ "$(cat "$box/twin.txt" 2>/dev/null)" = home ]'
 ask -e 'tell application "BlotTest" to quit' >/dev/null || pkill -x BlotTest
 sleep 1.5; pkill -x BlotTest; cp "$play/log.txt" "$out/guard-log.txt"
-echo "guard.sh, $fails of 8 checks failed"; [ "$fails" = 0 ]
+echo "guard.sh, $fails checks failed"; [ "$fails" = 0 ]

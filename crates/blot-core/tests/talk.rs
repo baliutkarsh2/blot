@@ -141,8 +141,16 @@ fn every_trick_can_be_asked_for_at_any_time() {
         d.b.eat(Food::Pdf, 1000, d.b.position());
         d.run(3.0);
         d.b.perform(t);
+        let does = |d: &Desk| matches!(d.b.act, Act::Do { trick, .. } if trick == t);
+        let waited = (0..240).find(|_| {
+            d.run(DT * 1.5);
+            does(&d)
+        });
+        assert!(waited.is_some(), "{t:?} {:?}", d.b.act);
+        d.run(3.5);
+        d.b.perform(t);
         d.run(0.1);
-        assert!(matches!(d.b.act, Act::Do { trick, .. } if trick == t), "{t:?} {:?}", d.b.act);
+        assert!(does(&d), "{t:?} at once when his mouth is empty, {:?}", d.b.act);
     }
 }
 
@@ -166,9 +174,13 @@ fn the_bubble_stays_on_the_screen() {
     let room = Rect::new(0.0, 0.0, 1920.0, 1080.0);
     let shown = talk::Shown { text: "", up: 1.0, time: Some(0.5) };
     for tip in [v(960.0, 700.0), v(3.0, 500.0), v(1918.0, 500.0), v(900.0, 12.0), v(4.0, 3.0)] {
+        let him = Rect::new(tip.x - 45.0, tip.y, tip.x + 45.0, tip.y + 90.0);
         let mut c = Canvas::default();
-        talk::draw(&words, &shown, tip, tip.y + 90.0, room, 1.25, &mut c);
+        talk::draw(&words, &shown, him, room, 1.25, &mut c);
         assert!(c.px.iter().any(|p| p >> 24 == 255));
+        let solid = talk::outline(&c).unwrap();
+        assert!(solid.y1 <= him.y1 + 1.0, "{tip:?} covers what he stands on");
+        assert!(solid.y1 <= him.y0 || solid.x0 >= him.x1 || solid.x1 <= him.x0, "{tip:?} covers him");
         for (i, p) in c.px.iter().enumerate() {
             let (x, y) = (c.x + (i % c.w) as i32, c.y + (i / c.w) as i32);
             let a = p >> 24;

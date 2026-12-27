@@ -564,7 +564,7 @@ impl App {
         }
         if self.awake.nobody_there() || self.away_until.is_some() {
             eyes::clocks(&mut self.senses);
-            self.ring();
+            self.ring(false);
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -575,7 +575,7 @@ impl App {
         lap(Some(0));
         #[cfg(feature = "puppet")]
         crate::puppet::senses(self);
-        self.ring();
+        self.ring(!self.eyes.busy);
         if self.eyes.busy {
             return self.vanish(700);
         }
@@ -633,11 +633,13 @@ impl App {
     }
 
     /// Says once that the time to focus is over, also when it cannot be seen.
-    fn ring(&mut self) {
+    fn ring(&mut self, seen: bool) {
         if self.blot.rings(&self.senses) {
             self.told = None;
             self.tray.tell("Time’s up. Nice. Go stretch for a bit.");
-            self.talk.tell(talk::TIME_IS_UP);
+            if seen {
+                self.talk.tell(talk::TIME_IS_UP);
+            }
         }
     }
 
@@ -727,6 +729,10 @@ impl App {
 
     fn speak(&mut self, him: Option<Rect>, k: f32) {
         let Some(b) = &mut self.bubble else { return };
+        if self.menu_open && !b.visible() {
+            // It would come up on top of his own menu.
+            return;
+        }
         let Some(him) = him else { return b.hide() };
         let c = him.center() * (1.0 / k);
         let near = |s: &&blot_core::Screen| v(c.x.clamp(s.full.x0, s.full.x1), c.y.clamp(s.full.y0, s.full.y1)).dist(c);
@@ -829,7 +835,7 @@ impl App {
                 self.blot.press_on(p);
             }
             Msg::Release => self.blot.button_up(),
-            Msg::Read if self.blot.can_undo() => self.blot.tapped(),
+            Msg::Read if self.talk.offers() => self.blot.tapped(),
             Msg::Read => self.talk.skip(),
             Msg::GrabBall(x, y) => {
                 let p = self.world(x, y);
@@ -948,7 +954,7 @@ impl App {
 
     fn taste(&mut self, at: V2, paths: Vec<PathBuf>) {
         self.nose.dropped();
-        let sure = self.asked.take().is_some_and(|(p, t)| p == paths && t.elapsed() < Duration::from_secs(30));
+        let sure = self.asked.take().is_some_and(|(p, t)| p == sorted(&paths) && t.elapsed() < Duration::from_secs(30));
         let food = paths.first().map_or(Food::Other, |p| Food::from_name(&p.to_string_lossy()));
         let when = self.meals.moment((self.senses.unix * 1000.0) as u64);
         self.blot.food_near(Some((at, food)));
@@ -989,7 +995,7 @@ impl App {
                 self.empty_bowl(when);
                 self.note = Some("Drop it once more if you are sure".into());
                 self.talk.tell(talk::TWICE);
-                self.asked = Some((paths, Instant::now()));
+                self.asked = Some((sorted(&paths), Instant::now()));
                 self.drop_undo();
                 self.blot.hesitate();
             }
@@ -1313,6 +1319,14 @@ fn ago(secs: u64) -> String {
         5400..=129_599 => format!("{} hours ago", (secs + 1800) / 3600),
         _ => format!("{} days ago", (secs + 43_200) / 86_400),
     }
+}
+
+/// The same things can be dropped again in another order, because the one under
+/// the pointer comes first.
+fn sorted(paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut p = paths.to_vec();
+    p.sort();
+    p
 }
 
 #[cfg(test)]
