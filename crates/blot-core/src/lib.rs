@@ -23,7 +23,7 @@ pub mod vigil;
 pub mod world;
 
 pub use beat::{Ear, Music};
-pub use blot::{Act, Blot, Event, On, Play, Prank, Shot, Sound};
+pub use blot::{Act, Blot, Event, On, Play, Prank, Shot, Sound, PRANKS};
 pub use diary::{Diary, Note, Page, Scene};
 pub use math::{v, Rect, V2};
 pub use mind::{Food, Game, Mind, Trick, FOODS, TRICKS};

@@ -1,7 +1,7 @@
 //! What the menu says. The same menu opens from the menu bar and from a right
 //! click on Blot.
 
-use blot_core::{shapes, On, Shape, PACKS, TRICKS};
+use blot_core::{shapes, On, Shape, PACKS, PRANKS, TRICKS};
 
 use crate::store::Meal;
 
@@ -27,6 +27,7 @@ pub enum Pick {
     Dance,
     Climb,
     Peek,
+    Prank(usize),
     Trick(usize),
     /// One from the list that was shown.
     Meal(usize),
@@ -36,6 +37,7 @@ pub enum Pick {
 /// Meals listed before the rest go into a menu of their own.
 const RECENT: usize = 15;
 
+const PRANK: isize = 20;
 const TRICK: isize = 50;
 const MEAL: isize = 100;
 const SHAPE: isize = 1000;
@@ -63,6 +65,7 @@ impl Pick {
             Pick::Dance => 17,
             Pick::Climb => 18,
             Pick::Peek => 19,
+            Pick::Prank(n) => PRANK + n as isize,
             Pick::Trick(n) => TRICK + n as isize,
             Pick::Meal(n) => MEAL + n as isize,
             Pick::Shape(n) => SHAPE + n as isize,
@@ -92,6 +95,7 @@ impl Pick {
             SHAPE.. => Pick::Shape((t - SHAPE) as usize),
             MEAL.. => Pick::Meal((t - MEAL) as usize),
             TRICK.. => Pick::Trick((t - TRICK) as usize),
+            PRANK.. => Pick::Prank((t - PRANK) as usize),
             _ => return None,
         })
     }
@@ -125,6 +129,9 @@ pub struct State<'a> {
     /// Something is using the microphone, so he is quiet.
     pub mic: bool,
     pub on: On,
+    pub feeling: &'static str,
+    /// Which tricks he has learned.
+    pub knows: [bool; TRICKS.len()],
     pub login: Login,
     pub away: bool,
     pub shape: &'static Shape,
@@ -139,7 +146,7 @@ pub struct State<'a> {
 }
 
 pub fn items(s: &State) -> Vec<Item> {
-    let mut out = Vec::new();
+    let mut out = vec![Item::Note(s.feeling.into()), Item::Line];
     if let Some(n) = s.note {
         out.extend([Item::Note(n.into()), Item::Line]);
     }
@@ -167,7 +174,7 @@ pub fn items(s: &State) -> Vec<Item> {
     }
     out.extend([
         Item::Line,
-        tricks(s.on),
+        tricks(s),
         Item::More("Turn into".into(), wardrobe(s.shape)),
         Item::Line,
         Item::Do(Pick::Diary, format!("Read {}'s diary", s.who)),
@@ -198,14 +205,17 @@ pub fn items(s: &State) -> Vec<Item> {
     out
 }
 
-fn tricks(on: On) -> Item {
-    let mut all: Vec<Item> = TRICKS.iter().enumerate().map(|(i, t)| Item::Do(Pick::Trick(i), format!("{t:?}"))).collect();
+fn tricks(s: &State) -> Item {
+    let mut all: Vec<Item> = TRICKS.iter().enumerate().map(|(i, t)| Item::Check(Pick::Trick(i), format!("{t:?}"), s.knows[i])).collect();
+    all.push(Item::Note("Pet him right after one, 3 times, and he learns it".into()));
     all.extend([Item::Line, Item::Do(Pick::Dance, "Dance".into()), Item::Do(Pick::Nap, "Take a nap".into())]);
-    match on {
+    match s.on {
         On::Floor => all.push(Item::Do(Pick::Climb, "Climb something".into())),
         On::Edge(_) => all.push(Item::Do(Pick::Peek, "Hide behind the window".into())),
         _ => {}
     }
+    let naughty = PRANKS.iter().enumerate().map(|(i, (_, name))| Item::Do(Pick::Prank(i), (*name).into())).collect();
+    all.extend([Item::Line, Item::More("Misbehave".into(), naughty)]);
     Item::More("Tricks".into(), all)
 }
 
@@ -270,6 +280,8 @@ mod tests {
             talk: true,
             mic: false,
             on: On::Floor,
+            feeling: "He loves you",
+            knows: [false; TRICKS.len()],
             login: Login::Off,
             away: false,
             shape: shapes::blot(),
@@ -284,7 +296,7 @@ mod tests {
     #[test]
     fn every_choice_survives_being_a_number() {
         use Pick::*;
-        for p in [Clip, Clips, Calm, Sound, Login, Break, Quit, Talk, Nap, Dance, Climb, Peek, Trick(0), Trick(10), Meal(0), Meal(59), Shape(0), Shape(400)] {
+        for p in [Clip, Clips, Calm, Sound, Login, Break, Quit, Talk, Nap, Dance, Climb, Peek, Prank(0), Prank(3), Trick(0), Trick(10), Meal(0), Meal(59), Shape(0), Shape(400)] {
             assert_eq!(Pick::from_tag(p.tag()), Some(p));
         }
         assert_eq!(Pick::from_tag(0), None);
@@ -317,18 +329,18 @@ mod tests {
             bites: vec![Bite { from: format!("/a/{n}").into(), bin: "/t".into(), made: 0 }],
         };
         let meals = [meal(1000, "old.txt"), meal(199_000, "new.txt")];
-        let all = items(&state(&meals));
+        let all = &items(&state(&meals))[2..];
         assert_eq!(all[0], Item::Do(Pick::Meal(1), "Give back new.txt".into()));
         assert_eq!(all[1], Item::More("Give back something else".into(), vec![Item::Do(Pick::Meal(0), "old.txt, 3 minutes ago".into())]));
-        assert_eq!(items(&state(&meals[..1]))[1], Item::Line);
-        assert_eq!(items(&state(&[]))[0], Item::Note("His belly is empty".into()));
+        assert_eq!(items(&state(&meals[..1]))[3], Item::Line);
+        assert_eq!(items(&state(&[]))[2], Item::Note("His belly is empty".into()));
     }
 
     #[test]
     fn every_meal_can_be_reached() {
         let bite = || Bite { from: "/a/b".into(), bin: "/t".into(), made: 0 };
         let meals: Vec<_> = (0..60).map(|when| Meal { when, food: Food::Text, bytes: 1, bites: vec![bite()] }).collect();
-        let Item::More(_, inner) = &items(&state(&meals))[1] else { panic!() };
+        let Item::More(_, inner) = &items(&state(&meals))[3] else { panic!() };
         let Some(Item::More(_, older)) = inner.last() else { panic!() };
         assert_eq!((inner.len(), older.len()), (15, 45));
         assert!(matches!(older.last(), Some(Item::Do(Pick::Meal(0), _))));
@@ -344,7 +356,7 @@ mod tests {
     fn it_talks_about_the_day_and_the_one_it_belongs_to() {
         let s = State { who: "Pip", named: true, occasion: Some("Pip is one week old today".into()), focus: Some(61.0), ..state(&[]) };
         let all = items(&s);
-        assert_eq!(all[0], Item::Note("Pip is one week old today".into()));
+        assert_eq!(all[2], Item::Note("Pip is one week old today".into()));
         for (pick, text) in [(Pick::Diary, "Read Pip's diary"), (Pick::Name, "Change his name"), (Pick::Unfocus, "Stop focusing, 2 minutes left")] {
             assert!(all.contains(&Item::Do(pick, text.into())), "{text}");
             assert_eq!(Pick::from_tag(pick.tag()), Some(pick));

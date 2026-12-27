@@ -13,7 +13,7 @@ use block2::RcBlock;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::mix::Recipe;
-use blot_core::{shapes, talk, v, Act, Blot, Event, Food, On, Rect, Senses, Shape, Sound, Talk, Trick, TRICKS, V2};
+use blot_core::{shapes, talk, v, Act, Blot, Event, Food, On, Rect, Senses, Prank, Shape, Sound, Talk, Trick, PRANKS, TRICKS, V2};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
@@ -240,6 +240,8 @@ pub(crate) struct App {
     /// Scrolling over Blot belongs to the page below, so it steps aside.
     aside_until: Option<Instant>,
     away_until: Option<Instant>,
+    /// Asked for from the menu. The window in front comes back first.
+    mischief: Option<(Instant, Prank)>,
     screen_off: bool,
     elsewhere: bool,
 }
@@ -390,6 +392,7 @@ impl App {
             smelling: false,
             aside_until: None,
             away_until: None,
+            mischief: None,
             screen_off: false,
             elsewhere: false,
         }
@@ -456,6 +459,9 @@ impl App {
             left -= dt;
         }
         self.meet();
+        if let Some((_, p)) = self.mischief.take_if(|m| Instant::now() > m.0) {
+            self.blot.prank(p, &self.senses);
+        }
         self.serve();
         for e in self.blot.events() {
             match e {
@@ -611,7 +617,7 @@ impl App {
             return;
         }
         if self.old_friend {
-            self.talk.news();
+            self.talk.news(!self.settings.sound);
         } else {
             self.talk.hello();
         }
@@ -779,6 +785,8 @@ impl App {
             talk: self.settings.talk,
             mic: self.senses.mic,
             on: self.blot.on,
+            feeling: self.blot.feeling(),
+            knows: TRICKS.map(|t| self.blot.mind.knows(t)),
             login: match unsafe { SMAppService::mainAppService().status() } {
                 SMAppServiceStatus::Enabled => Login::On,
                 _ if trash::at_home() => Login::Off,
@@ -816,6 +824,10 @@ impl App {
                     self.talk.tell(if self.senses.mic { talk::MIC } else { talk::LOUD });
                     self.voice.say(Sound::Aha, self.blot.shape().pitch);
                 }
+            }
+            Pick::Prank(n) => {
+                self.away_until = None;
+                self.mischief = PRANKS.get(n).map(|p| (Instant::now() + Duration::from_millis(600), p.0));
             }
             Pick::Talk => {
                 self.settings.talk = !self.settings.talk;

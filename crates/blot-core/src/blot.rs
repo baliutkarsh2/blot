@@ -72,6 +72,10 @@ pub enum On {
     Glass(Option<WinId>),
 }
 
+/// What he does when he is asked to misbehave.
+pub const PRANKS: [(Prank, &str); 4] =
+    [(Prank::Stare, "Stare at me"), (Prank::Tap, "Tap the glass"), (Prank::Prints, "Leave footprints"), (Prank::Sit, "Sit on the window")];
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Prank {
     Stare,
@@ -650,6 +654,18 @@ impl Blot {
     /// something else must not cut short.
     pub fn allow_undo(&mut self, secs: f32) {
         self.undo = secs;
+    }
+
+    /// How he is doing, in a few words.
+    pub fn feeling(&self) -> &'static str {
+        match (self.mind.joy, self.mind.energy) {
+            _ if self.asleep() => "He’s asleep",
+            (_, e) if e < 0.15 => "He needs a nap",
+            (j, _) if j > 0.8 => "He loves you",
+            (j, _) if j > 0.5 => "He’s in a good mood",
+            (j, _) if j > 0.22 => "He wants attention",
+            _ => "He’s a bit sad, go pet him",
+        }
     }
 
     pub fn perform(&mut self, trick: Trick) {

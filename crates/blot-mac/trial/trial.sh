@@ -180,6 +180,7 @@ say "drop 0 0 $scrap/b.txt" 5; echo new > "$scrap/b.txt"; say menu; say "pick 10
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 for n in $(seq 50 60); do say "pick $n" .5; last | sed -nE 's/.*(act [A-Z][^u]*) undo.*/trick '$n' \1/p'; [ $n = 55 ] && shot 18-wave; sleep 1.6; done
 say "pick 17" 3; last | sed -E 's/ undo.*//'; shot 18-dance; sleep 18; say "pick 18" 1; last | sed -E 's/ undo.*//'; sleep 9; last | sed -E 's/ undo.*//'
+say "pick 21" 2.5; last | sed -E 's/ undo.*//'; say "pick 23" 4; last | sed -E 's/ undo.*//'; shot 18-sits-on-it; say "pick 50" 3
 say "pick 16" 4; last | sed -E 's/ undo.*//'; say "pick 50" 2
 say "pick 4" 1; say "pick 4" .5; last | sed -E 's/.*says/sound says/'; shot 18-sound; sleep 1
 say "name Pip"; say "pick 14" 4; shot 18-surprise; grep shape "$play/settings.txt"; say "wear Blot" 3
