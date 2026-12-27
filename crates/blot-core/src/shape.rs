@@ -5,6 +5,7 @@
 //! the right, and a height, where 0 is its middle and up is positive.
 
 use crate::math::*;
+use crate::sail::Sail;
 
 pub type C3 = [f32; 3];
 
@@ -94,6 +95,7 @@ pub struct Look {
     pub nose_tall: f32,
     pub nose: Nose,
     pub muzzle: Option<C3>,
+    pub muzzle_size: f32,
     pub cheeks: Option<C3>,
     pub whiskers: Option<C3>,
     pub teeth: Option<f32>,
@@ -244,6 +246,7 @@ pub struct Shape {
     pub feet_size: f32,
     pub look: Look,
     pub parts: Vec<Part>,
+    pub sails: Vec<Sail>,
     pub tail: Option<Tail>,
     pub ruff: Option<Ruff>,
     pub hat: Option<Hat>,
@@ -278,11 +281,13 @@ impl Shape {
                 nose_tall: 0.72,
                 nose: Nose::None,
                 muzzle: None,
+                muzzle_size: 1.0,
                 cheeks: None,
                 whiskers: None,
                 teeth: None,
             },
             parts: Vec::new(),
+            sails: Vec::new(),
             tail: None,
             ruff: None,
             hat: None,
@@ -331,7 +336,7 @@ impl Shape {
     }
     /// Bulging up over the top of the head, like a frog.
     pub fn eyes_on_top(mut self) -> Shape {
-        (self.look.eye_lift, self.look.eye_gap) = (11.0, 1.15);
+        (self.look.eye_lift, self.look.eye_gap) = (11.0, 1.0);
         self.part(part(0.5, 14.0, 0.1, 2.0, 9.4, 9.4).out(0.62).loose(0.0))
     }
     pub fn gloss(mut self, k: f32) -> Shape {
@@ -374,6 +379,14 @@ impl Shape {
         self.look.muzzle = Some(rgb(c));
         self
     }
+    pub fn muzzle_size(mut self, k: f32) -> Shape {
+        self.look.muzzle_size = k;
+        self
+    }
+    pub fn eye_lift(mut self, k: f32) -> Shape {
+        self.look.eye_lift = k;
+        self
+    }
     pub fn cheeks(mut self, c: u32) -> Shape {
         self.look.cheeks = Some(rgb(c));
         self
@@ -392,6 +405,14 @@ impl Shape {
     }
     pub fn parts(mut self, p: impl IntoIterator<Item = Part>) -> Shape {
         self.parts.extend(p);
+        self
+    }
+    pub fn sail(mut self, s: Sail) -> Shape {
+        self.sails.push(s);
+        self
+    }
+    pub fn sails(mut self, s: impl IntoIterator<Item = Sail>) -> Shape {
+        self.sails.extend(s);
         self
     }
     pub fn tail(mut self, t: Tail) -> Shape {

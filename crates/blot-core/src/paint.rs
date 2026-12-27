@@ -5,6 +5,7 @@ use crate::coat::Coat;
 use crate::limb::*;
 use crate::math::*;
 use crate::mind::Food;
+use crate::sail::*;
 use crate::shape::{Eyes, Look, Nose, Shape, C3};
 
 
@@ -374,7 +375,9 @@ pub fn bounds(s: &Shot) -> Rect {
             r.include(v(b.x0, b.y0), 0.0);
             r.include(v(b.x1, b.y1), 0.0);
         };
-        limbs(s).iter().for_each(|l| add(l.bounds(3.0)));
+        let limbs = limbs(s);
+        limbs.iter().for_each(|l| add(l.bounds(3.0)));
+        sail_bounds(s, &limbs).into_iter().for_each(&mut add);
         s.shape.ruff.iter().for_each(|x| add(ruff_bounds(s, x)));
         s.shape.hat.iter().for_each(|x| add(hat_bounds(s, x)));
     }
@@ -452,7 +455,8 @@ impl Painter {
         self.measure(w + 2, h + 2, k, world, probe);
         let bare = page_free(s);
         if !is_ink {
-            paint_behind(s, &limbs, line, scale, out);
+            let field = &self.field;
+            paint_behind(s, &limbs, line, scale, &|i| field[(i / w + 1) * (w + 2) + i % w + 1] < -2.0, out);
         }
 
         self.soften(w + 2, h + 2, (1.7 * scale * size).round().max(1.0) as usize);
@@ -618,6 +622,7 @@ impl Painter {
             if let Some(h) = &s.shape.hat {
                 paint_hat(s, h, line, scale, s.shape.gloss, out);
             }
+            paint_sails(s, &limbs, true, line, scale, &|_| false, out);
         }
     }
 
@@ -731,7 +736,7 @@ fn outline_colour(shape: &Shape) -> C3 {
     }
 }
 
-fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, out: &mut Canvas) {
+fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
     let behind = |l: &&Limb| !l.front && !l.joined;
     let gloss = s.shape.gloss;
     for l in limbs.iter().filter(behind).filter(|l| !l.inlay) {
@@ -744,6 +749,7 @@ fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, out: &mut Canvas
             paint_limb(l, scale, gloss, out);
         }
     }
+    paint_sails(s, limbs, false, line, scale, hidden, out);
     if let Some(r) = &s.shape.ruff {
         paint_ruff(s, r, line, scale, gloss, out);
     }
@@ -953,7 +959,7 @@ impl Face {
         let m = self.mouth + v(self.side * 2.0, 1.6);
         if let Some(c) = has.muzzle {
             let d = q - m;
-            let e = v(d.x / (9.6 * squeeze), d.y / 6.8);
+            let e = v(d.x / (9.6 * squeeze * has.muzzle_size), d.y / (6.8 * has.muzzle_size));
             let l = e.len();
             let a = clamp01(0.5 - (l - 1.0) * 6.8 * aa) * k * closed;
             px.over(lit(c, e.x * l * 0.6, -e.y * l * 0.6, 1.0 - 0.3 * l * l, 0.0), a);
