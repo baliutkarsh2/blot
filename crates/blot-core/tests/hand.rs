@@ -127,3 +127,23 @@ fn a_hand_that_comes_while_he_is_up_still_gets_him() {
         assert!(late > 4, "{act:?}, he was never up, so this proves nothing");
     }
 }
+
+#[test]
+fn he_does_not_walk_away_from_his_menu() {
+    let (mut b, mut s) = awake();
+    for to in [900.0, 80.0] {
+        b.strike(Act::Walk { to, speed: 160.0 });
+        (0..30).for_each(|_| tick(&mut b, &mut s));
+        b.stay();
+        (0..20).for_each(|_| tick(&mut b, &mut s));
+        let at = b.position();
+        (0..600).for_each(|_| tick(&mut b, &mut s));
+        assert!((b.position().x - at.x).abs() < 6.0, "{at:?} and then {:?}", b.position());
+    }
+    for act in [Act::Sleep, Act::Do { trick: Trick::Flip, mini: false }] {
+        b.strike(act);
+        (0..10).for_each(|_| tick(&mut b, &mut s));
+        b.stay();
+        assert_eq!(b.act, act, "a menu doesn't stop that");
+    }
+}

@@ -361,7 +361,10 @@ fn live() {
             let mut a = a.borrow_mut();
             let a = a.as_mut().unwrap();
             let wait = a.step();
-            let menu = std::mem::take(&mut a.want_menu).then(|| a.menu());
+            let menu = std::mem::take(&mut a.want_menu).then(|| {
+                a.blot.stay();
+                a.menu()
+            });
             a.menu_open = menu.is_some();
             (wait, menu, a.tray_owner(), a.quit)
         });

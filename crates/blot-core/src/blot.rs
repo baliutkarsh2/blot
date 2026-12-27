@@ -681,6 +681,16 @@ impl Blot {
         self.interrupt(Act::Refuse);
     }
 
+    /// His menu is open, so he doesn't stroll away from it.
+    pub fn stay(&mut self) {
+        self.attend();
+        let strolling = self.act.on_foot() || matches!(self.act, Act::Rest { .. } | Act::Look { .. } | Act::Lean { .. });
+        if strolling && matches!(self.on, On::Floor | On::Edge(_)) {
+            self.plan.clear();
+            self.set(Act::Rest { dur: 12.0 });
+        }
+    }
+
     /// Asks for the same thing to be dropped again before eating it.
     pub fn hesitate(&mut self) {
         self.food_at = None;

@@ -66,7 +66,13 @@ print('scale', u.GetDpiForSystem(), 'screen', u.GetSystemMetrics(0), u.GetSystem
 def find(name):
     item = win.ListItemControl(Name=name)
     if not item.Exists(2): item = win.ListItemControl(Name=os.path.splitext(name)[0])
-    return item if item.Exists(3) else None
+    if not item.Exists(3): return None
+    # A list that has scrolled leaves its heading where the file was.
+    for _ in range(12):
+        top = win.HeaderControl().BoundingRectangle.bottom if win.HeaderControl().Exists(1) else 0; r = item.BoundingRectangle
+        if r.top >= top and r.bottom <= win.BoundingRectangle.bottom - 60: break
+        move((r.left + r.right) / 2, win.BoundingRectangle.bottom - 120); u.mouse_event(0x800, 0, 0, 120 if r.top < top else -120, 0); time.sleep(.5)
+    return item
 
 HOLD, SHAKE, OFF = [.1, .6, 1.0, 1.8, .3, .1], [0, 3, 6, 10, 4, 0], [(0, 0), (22, 0), (-24, -6), (0, -30), (12, 18), (0, 0)]
 for i in range(13):

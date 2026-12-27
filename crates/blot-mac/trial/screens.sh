@@ -30,7 +30,7 @@ still() { local n was; for n in $(seq 40); do at; was=$x,$y; sleep .7; at; [ "$x
 on() { at; [ "$x" -ge "$1" ] && [ "$x" -le $(($1 + $3)) ] && [ "$y" -ge "$2" ] && [ "$y" -le $(($2 + $4)) ]; }
 carry() {
     local n from; for n in 1 2 3; do
-        still; from=$(wc -l < "$play/log.txt"); "$hands" move "$x" "$y"; sleep .3; "$hands" down "$x" "$y"; sleep .25; "$hands" drag "$1" "$2" 1.2; sleep .3
+        still; from=$(($(wc -l < "$play/log.txt"))); "$hands" move "$x" "$y"; sleep .3; "$hands" down "$x" "$y"; sleep .25; "$hands" drag "$1" "$2" 1.2; sleep .3
         [ "${3:-}" ] && shot "$3"; "$hands" up "$1" "$2"
         tail -n +"$from" "$play/log.txt" | grep -q "act Held" && return
         fails=$((fails + 1)); echo "FAIL the hand reached for him at $x $y and missed"; tail -n +"$from" "$play/log.txt" | cut -c1-90

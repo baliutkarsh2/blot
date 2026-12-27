@@ -191,7 +191,11 @@ fn fill(m: &NSMenu, items: &[Item], keeper: &Keeper) {
 /// The menu for a right click on Blot. It blocks until it closes, so nothing may
 /// be borrowed here. Timers keep running and Blot stays alive behind it.
 pub fn open_menu() {
-    let Some((items, keeper)) = with_app(|a| (a.items(), a.keeper.clone())) else { return };
+    let ready = |a: &mut App| {
+        a.blot.stay();
+        (a.items(), a.keeper.clone())
+    };
+    let Some((items, keeper)) = with_app(ready) else { return };
     let m = NSMenu::new(keeper.mtm());
     m.setAutoenablesItems(false);
     fill(&m, &items, &keeper);
