@@ -16,6 +16,9 @@ say() { printf '%s\n' "$1" > "$play/o"; mv "$play/o" "$play/orders.txt"; sleep "
 now() { grep '^now' "$play/log.txt" | tail -1; }
 act() { now | sed -E 's/.* act (.*) undo.* (music .*)/\1, \2/'; }
 book() { say book .5; grep '^book' "$play/log.txt" | tail -1; }
+# Puts him in the mood until he dances, for as long as it takes him to get back from a walk.
+dances() { local n; for n in 1 2 3 4 5 6 7 8; do act | grep -q '^Dance' && break; say mood 1.8; done; act; }
+ears() { say ears; grep '^ears' "$play/log.txt" | tail -1; }
 dark() { ask -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"; sleep 1.5; }
 wait_for() { local n=0; until eval "$2"; do sleep .25; n=$((n + 1)); [ $n -lt $(($1 * 4)) ] || return 1; done; }
 tall=$("$hands" screens | head -1 | sed -E 's/^\(([^)]*)\).*/\1/' | awk -F', ' '{ print int($4) }')
@@ -54,6 +57,9 @@ tap 54 30 .9; book; shot 32-earlier; tap 54 30; tap 131 30; book
 "$tunes" swipe 160 0; sleep .5; book; "$tunes" swipe -160 0; sleep .5; book; "$tunes" swipe 10 -300; sleep .4; echo "scrolled down, $(book)"
 tap 276 70 .45; shot 32-poked
 
+t "What VoiceOver finds"
+ask -e "tell application \"System Events\" to tell process \"$(basename "$app" .app)\" to get {role, title, value, description, enabled} of UI elements of window 1"
+
 t "Saving a page"
 key 115; key 124; key 124 1; shot 33-long
 ask -e 'tell application "System Events" to keystroke "s" using command down' >/dev/null; sleep 1.5; book; shot 33-saved
@@ -77,11 +83,11 @@ say "name Pip" 1.5; book
 t "What it costs"
 pid=$(pgrep -x "$(basename "$app" .app)")
 cost() { local a b; a=$(ps -o time= -p "$pid"); sleep 6; b=$(ps -o time= -p "$pid"); echo "$1, processor time $a to $b in 6 s, memory $(ps -o rss= -p "$pid") KB"; }
-book; cost "The book is open"; book
+book; cost "The book is open"; book; sample "$pid" 3 -mayDie -file "$out/diary-sample.txt" >/dev/null 2>&1
 "$hands" window 0 24 1024 740 Cover >/dev/null 2>&1 & cover=$!
-sleep 2; book; sleep 2; echo "two seconds later, $(book)"; kill $cover; sleep 1; book
+sleep 2; book; sleep 2; echo "two seconds later, $(book)"; kill $cover; sleep 1; book; tap 200 300; key 124
 ask -e 'tell application "System Events" to keystroke "w" using command down' >/dev/null; sleep .8; echo "after Command W, $(book)"
-"$hands" windows "$(basename "$app" .app)"; cost "It is closed"
+"$hands" windows "$(basename "$app" .app)"; cost "It is closed"; footprint -p "$pid" 2>/dev/null | grep -m1 -i footprint
 
 t "From his menu, and closed with Escape"
 read -r _ x y _ <<< "$(now)"; "$hands" move "$x" "$y"; sleep .4; "$hands" right "$x" "$y"; sleep .8
@@ -92,12 +98,12 @@ key 53 .8; echo "after Escape, $(book)"; ask -e 'tell application "System Events
 t "Music"
 system_profiler SPAudioDataType | grep -vE '^$'
 "$hands" move 100 100
-say ears; say mood 2; echo "nothing plays, $(act)"
-"$tunes" say com.apple.Music.playerInfo Playing; sleep 1; say mood 2.5; echo "Music says it plays, $(act)"; shot 38-listens
-sleep 4; echo "six seconds later, $(act)"; shot 38-dances; sleep .4; shot 38-dances-on
+ears; say mood 2; echo "nothing plays, $(act)"
+"$tunes" say com.apple.Music.playerInfo Playing; sleep 1; echo "Music says it plays, $(dances)"; shot 38-listens
+sleep 4; echo "four seconds later, $(act)"; shot 38-dances; sleep .4; shot 38-dances-on
 "$tunes" say com.apple.Music.playerInfo Paused; sleep 1; echo "Music says it paused, $(act)"; shot 38-huh; sleep 3; echo "and then, $(act)"
-"$tunes" say com.spotify.client.PlaybackStateChanged Playing; sleep 1; say mood 5; echo "Spotify says it plays, $(act)"
-say "mic on" 2; echo "the microphone is on, $(act)"; say "mic off" 1; say mood 4; echo "and off again, $(act)"
+"$tunes" say com.spotify.client.PlaybackStateChanged Playing; sleep 1; echo "Spotify says it plays, $(dances)"
+say "mic on" 2; echo "the microphone is on, $(act)"; say "mic off" 1; echo "and off again, $(dances)"
 "$tunes" say com.spotify.client.PlaybackStateChanged Stopped; sleep 3; echo "Spotify stopped, $(act)"
 
 t "A program that plays music and does not say so"
@@ -107,15 +113,15 @@ cat > "$fake/Contents/Info.plist" <<PLIST
 <plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.swinsian.Swinsian</string><key>CFBundleExecutable</key><string>Fake</string>
 <key>CFBundleName</key><string>Fake</string><key>CFBundlePackageType</key><string>APPL</string><key>LSUIElement</key><true/></dict></plist>
 PLIST
-codesign --force --sign - "$fake"; open -n "$fake" --args play "$bin/drum.wav"; sleep 4; say ears; grep '^ears' "$play/log.txt" | tail -1
-say mood 7; echo "it plays, $(act)"; pkill -x Fake; sleep 3; echo "it is gone, $(act)"; say ears; grep '^ears' "$play/log.txt" | tail -1
+codesign --force --sign - "$fake"; open -n "$fake" --args play "$bin/drum.wav"; sleep 4; ears; echo "it plays, $(dances)"; shot 38-dances-to-the-other; pkill -x Fake; sleep 3; echo "it is gone, $(act)"; ears
 afplay "$bin/drum.wav" & drum=$!
-sleep 4; say ears; grep '^ears' "$play/log.txt" | tail -1; say mood 4; echo "something else plays, $(act)"; kill $drum
+sleep 4; ears; say mood 4; echo "something else plays, $(act)"; kill $drum
 
 t "The real Music"
 afconvert -f m4af -d aac "$bin/drum.wav" "$bin/drum.m4a" && open -g -a Music "$bin/drum.m4a"; sleep 9; shot 39-music
-say ears; grep '^ears' "$play/log.txt" | tail -1; say mood 5; act
-ask -e 'tell application "Music" to pause'; sleep 1.5; act; ask -e 'tell application "Music" to play'; sleep 1.5; act; ask -e 'tell application "Music" to quit'; sleep 3; act
+ears; dances
+control() { ask -e "tell application \"System Events\" to tell process \"Music\" to click menu item \"$1\" of menu \"Controls\" of menu bar 1"; sleep 1.5; ears; act; }
+control Pause; shot 39-music-paused; control Play; ask -e 'tell application "System Events" to tell process "Music" to click menu item "Quit Music" of menu "Music" of menu bar 1'; sleep 4; ears; act
 pkill -x Music
 
 ask -e "tell application \"$(basename "$app" .app)\" to quit" >/dev/null || pkill -x "$(basename "$app" .app)"

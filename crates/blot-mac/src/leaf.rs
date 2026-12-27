@@ -93,7 +93,7 @@ pub const KNOBS: [(isize, Rect); 5] = [
     (KEEP, low(316.0, WIDE - EDGE + 2.0)),
 ];
 pub const ASK: Rect = Rect { x0: EDGE + 4.0, y0: HIGH - 39.0, x1: 108.0, y1: HIGH - 19.0 };
-pub const TYPED: Rect = Rect { x0: 118.0, y0: HIGH - 41.0, x1: 298.0, y1: HIGH - 17.0 };
+pub const TYPED: Rect = Rect { x0: 118.0, y0: HIGH - 45.0, x1: 298.0, y1: HIGH - 15.0 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hand {
@@ -435,7 +435,7 @@ pub fn spread(pen: &dyn Pen, p: &Paper, asking: bool, k: f32) -> Sheet {
     s.page(pen, v(EDGE, EDGE), p.page, p.so_far, p.name, l);
     if asking {
         let r = TYPED;
-        s.card(Rect::new(r.x0 - 10.0, r.y0 - 5.0, r.x1 + 8.0, r.y1 + 5.0), 9.0, l.paper, 0.0, 1.0);
+        s.card(Rect::new(r.x0 - 10.0, r.y0 - 2.0, r.x1 + 8.0, r.y1 + 2.0), 9.0, l.paper, 0.0, 1.0);
     }
     s.solid()
 }

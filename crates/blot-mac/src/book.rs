@@ -45,6 +45,13 @@ fn text(s: &str, font: &NSFont, ink: &NSColor) -> Retained<NSAttributedString> {
 
 // The handwriting.
 
+const BOLD: &str = "Noteworthy-Bold";
+const LIGHTER: &str = "Noteworthy-Light";
+
+fn font(name: &str, size: f64) -> Retained<NSFont> {
+    NSFont::fontWithName_size(&NSString::from_str(name), size).unwrap_or_else(|| NSFont::systemFontOfSize(size))
+}
+
 struct Quill {
     fonts: [Retained<NSFont>; 4],
     k: f64,
@@ -53,11 +60,7 @@ struct Quill {
 impl Quill {
     fn new(k: f32) -> Quill {
         let k = k as f64;
-        let hand = |name: &str, size: f64| {
-            NSFont::fontWithName_size(&NSString::from_str(name), size * k).unwrap_or_else(|| NSFont::systemFontOfSize(size * k))
-        };
-        let (bold, light) = ("Noteworthy-Bold", "Noteworthy-Light");
-        Quill { fonts: [hand(bold, 25.0), hand(light, 18.0), hand(light, 15.0), hand(light, 13.0)], k }
+        Quill { fonts: [font(BOLD, 27.0 * k), font(LIGHTER, 20.0 * k), font(LIGHTER, 16.0 * k), font(LIGHTER, 14.0 * k)], k }
     }
 
     fn line(&self, s: &str, hand: Hand) -> CFRetained<CTLine> {
@@ -102,7 +105,11 @@ impl Pen for Quill {
 struct Face {
     look: Cell<Look>,
     hot: Cell<bool>,
-    zoom: f64,
+    zoom: f32,
+}
+
+fn label(zoom: f32) -> Retained<NSFont> {
+    NSFont::systemFontOfSize_weight(13.0 * zoom as f64, unsafe { NSFontWeightSemibold })
 }
 
 define_class!(
@@ -125,8 +132,7 @@ define_class!(
                 colour(face, if hot || down || l.dark { 1.0 } else { 0.82 }).setFill();
                 self.outline().fill();
             }
-            let font = unsafe { NSFont::systemFontOfSize_weight(13.0 * self.ivars().zoom, NSFontWeightSemibold) };
-            let s = text(&self.title().to_string(), &font, &colour(if on { l.on_cover } else { l.faint }, 1.0));
+            let s = text(&self.title().to_string(), &label(self.ivars().zoom), &colour(if on { l.on_cover } else { l.faint }, 1.0));
             let (all, size) = (self.bounds().size, s.size());
             s.drawAtPoint(NSPoint::new((all.width - size.width) / 2.0, (all.height - size.height) / 2.0));
         }
@@ -151,7 +157,7 @@ define_class!(
 
 impl Knob {
     fn new(mtm: MainThreadMarker, tag: isize, look: Look, zoom: f32, frame: NSRect, target: &AnyObject) -> Retained<Knob> {
-        let face = Face { look: Cell::new(look), hot: Cell::new(false), zoom: zoom as f64 };
+        let face = Face { look: Cell::new(look), hot: Cell::new(false), zoom };
         let k: Retained<Knob> = unsafe { msg_send![super(Knob::alloc(mtm).set_ivars(face)), initWithFrame: frame] };
         k.setButtonType(NSButtonType::MomentaryChange);
         k.setBordered(false);
@@ -168,7 +174,7 @@ impl Knob {
     }
 
     fn outline(&self) -> Retained<NSBezierPath> {
-        let (r, round) = (self.bounds(), 10.0 * self.ivars().zoom);
+        let (r, round) = (self.bounds(), 10.0 * self.ivars().zoom as f64);
         let r = NSRect::new(NSPoint::new(2.0, 2.0), NSSize::new(r.size.width - 4.0, r.size.height - 4.0));
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, round, round)
     }
@@ -296,7 +302,7 @@ define_class!(
         fn typing(&self, _: &NSControl, _: &NSTextView, what: Sel) -> bool {
             let stop = what == sel!(cancelOperation:);
             if stop {
-                with(|b| b.ask(false));
+                with(|b| b.ask_now(false));
             }
             stop
         }
@@ -326,11 +332,11 @@ fn press(tag: isize) {
     match tag {
         leaf::EARLIER => drop(with(|b| b.turn(-1))),
         leaf::LATER => drop(with(|b| b.turn(1))),
-        leaf::NAME => drop(with(|b| b.ask(true))),
+        leaf::NAME => drop(with(|b| b.ask_now(true))),
         leaf::KEEP => {
             let name = with(|b| {
                 let name = b.typed.stringValue().to_string();
-                b.ask(false);
+                b.ask_now(false);
                 name
             });
             if let Some(name) = name {
@@ -386,15 +392,16 @@ struct Book {
     before: Option<Retained<NSRunningApplication>>,
 }
 
-/// Opens at today, next to `near`, which counts down from the top like `tall`
-/// does. Nothing may be borrowed here.
+/// Opens at today, next to `near`, which is counted down from the top of a screen
+/// this `tall`. Nothing may be borrowed here.
 pub fn open(mtm: MainThreadMarker, near: V2, tall: f64, diary: &Diary, folder: PathBuf) {
-    close();
     keys(mtm);
-    let b = Book::new(mtm, near, tall, diary, folder);
-    let win = b.win.clone();
-    BOOK.with(|c| *c.borrow_mut() = Some(b));
-    with(|b| b.show_page(false));
+    if BOOK.with(|b| b.borrow().is_none()) {
+        let b = Book::new(mtm, near, tall, diary, folder);
+        BOOK.with(|c| *c.borrow_mut() = Some(b));
+    }
+    let Some(win) = with(|b| b.win.clone()) else { return };
+    with(|b| b.read(diary));
     come_forward(mtm);
     win.makeKeyAndOrderFront(None);
     with(|b| {
@@ -428,15 +435,7 @@ fn shut() {
 
 /// The name changed, so today's page may say something about it.
 pub fn renamed(diary: &Diary) {
-    with(|b| {
-        b.name = diary.who().into();
-        if let Some(p) = b.pages.last_mut() {
-            *p = diary.today_page();
-        }
-        b.at = b.pages.len() - 1;
-        b.show_page(true);
-        b.focus_page();
-    });
+    with(|b| b.read(diary));
 }
 
 /// Copying, pasting and closing with the keyboard come from the menu bar, also in
@@ -533,12 +532,11 @@ impl Book {
         let look = look(&cover);
         let target: &AnyObject = &cover;
         let knobs: Vec<_> = KNOBS.iter().map(|(tag, r)| Knob::new(mtm, *tag, look, zoom, up(*r), target)).collect();
-        let font = |size: f64, weight| NSFont::systemFontOfSize_weight(size * zoom as f64, weight);
         let ask = NSTextField::labelWithString(ns_string!("My name is"), mtm);
-        ask.setFont(Some(&font(13.0, unsafe { NSFontWeightSemibold })));
+        ask.setFont(Some(&label(zoom)));
         ask.setFrame(up(leaf::ASK));
         let typed = NSTextField::textFieldWithString(ns_string!(""), mtm);
-        typed.setFont(Some(&font(15.0, unsafe { NSFontWeightRegular })));
+        typed.setFont(Some(&font(LIGHTER, 17.0 * zoom as f64)));
         typed.setBordered(false);
         typed.setDrawsBackground(false);
         typed.setFocusRingType(NSFocusRingType::None);
@@ -566,10 +564,8 @@ impl Book {
         link.setPaused(true);
         unsafe { link.addToRunLoop_forMode(&NSRunLoop::mainRunLoop(), NSRunLoopCommonModes) };
 
-        let mut pages = diary.pages.clone();
-        pages.push(diary.today_page());
-        let now = Instant::now();
-        let mut b = Book {
+        let (today, now) = (diary.today_page(), Instant::now());
+        let b = Book {
             sharp: win.backingScaleFactor() as f32,
             win,
             leaf,
@@ -582,10 +578,10 @@ impl Book {
             him,
             look,
             zoom,
-            at: pages.len() - 1,
-            blot: leaf::actor(&pages[pages.len() - 1]),
-            pages,
-            name: diary.who().into(),
+            at: 0,
+            blot: leaf::actor(&today),
+            pages: vec![today],
+            name: String::new(),
             asking: false,
             saved: None,
             failed: false,
@@ -600,9 +596,18 @@ impl Book {
             folder,
             before,
         };
-        b.ask(false);
         b.dress();
         b
+    }
+
+    /// Takes in the whole diary and shows the page of today.
+    fn read(&mut self, diary: &Diary) {
+        self.name = diary.who().into();
+        self.pages.clone_from(&diary.pages);
+        self.pages.push(diary.today_page());
+        self.at = self.pages.len() - 1;
+        self.ask(false);
+        self.show_page(false);
     }
 
     /// Colours everything that is not a picture.
@@ -733,9 +738,14 @@ impl Book {
         self.knobs.iter().zip(words).for_each(|(k, s)| k.say(s));
     }
 
+    fn ask_now(&mut self, asking: bool) {
+        self.ask(asking);
+        self.draw();
+    }
+
     /// Swaps the buttons for a line to write a name on, or back.
     fn ask(&mut self, asking: bool) {
-        let changed = std::mem::replace(&mut self.asking, asking) != asking;
+        self.asking = asking;
         if asking {
             self.typed.setStringValue(&NSString::from_str(if self.name == "Blot" { "" } else { &self.name }));
         } else {
@@ -749,9 +759,6 @@ impl Book {
         self.typed.setHidden(!asking);
         if asking {
             self.win.makeFirstResponder(Some(&self.typed));
-        }
-        if changed {
-            self.draw();
         }
     }
 
@@ -961,7 +968,7 @@ mod tests {
 
     #[test]
     fn the_handwriting_is_on_this_mac() {
-        for (f, hand) in Quill::new(1.0).fonts.iter().zip(["Noteworthy-Bold", "Noteworthy-Light", "Noteworthy-Light", "Noteworthy-Light"]) {
+        for (f, hand) in Quill::new(1.0).fonts.iter().zip([BOLD, LIGHTER, LIGHTER, LIGHTER]) {
             assert_eq!(f.fontName().to_string(), hand);
         }
     }

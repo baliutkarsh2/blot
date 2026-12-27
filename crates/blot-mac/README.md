@@ -73,15 +73,17 @@ Make a folder on the desktop with a few copies in it and use only those at first
 4. Press Control Option B and look in the Blot folder inside Pictures.
 5. Turn on the sound and pet it. Join a call and check that it goes quiet.
 6. Open the app twice. The Blot that is already there should wave.
-7. Watch Activity Monitor while it walks and while it sleeps. The goal is under one percent and close to nothing.
+7. Play something in Music or Spotify and leave the computer alone for a minute. It should dance, and stop when you press pause. Join a call and it should stop as well.
+8. Open its diary and turn the pages with the arrow keys and with two fingers. Save a page as a picture. Try it with a dark desktop too.
+9. Watch Activity Monitor while it walks and while it sleeps. The goal is under one percent and close to nothing.
 
 ## What is not on the Mac yet
 
-Blot does not dance to music here. Hearing what a Mac plays needs the permission for recording sound, and Blot asks for no permissions.
+Blot dances here, but not on the beat. Hearing what a Mac plays needs the permission for recording sound, and Blot asks for no permissions. It knows when Music, Spotify or another music program is playing and keeps a beat of its own. Music in a browser does not count, because it could just as well be a film or a call.
+
+There are two reasons why the permission is not even offered. macOS never tells a program that the answer was no, it only hands over silence. And because Blot is not signed with a paid Apple account, macOS would most likely ask again after every update.
 
 The table where you mix creatures yourself is missing. The menu has a surprise mix instead, and a creature somebody else mixed can be worn by writing its recipe into `settings.txt`.
-
-The diary opens in a plain window without the drawings, and a page cannot be saved as a picture.
 
 When the time to focus is over, Blot cheers and the menu says so. There is no notification.
 

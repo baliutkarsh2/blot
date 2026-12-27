@@ -43,7 +43,7 @@ pub fn talker(name: &str) -> Option<usize> {
     TALKERS.iter().position(|t| t.0 == name)
 }
 
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct Tune {
     /// What each of the two said last. None until it says something.
     said: [Option<bool>; 2],

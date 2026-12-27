@@ -90,7 +90,7 @@ pub(crate) fn act(app: &mut App) {
             "ears" => {
                 let t = Instant::now();
                 let names = ears::sounding();
-                say(app, &format!("ears took {:?} music {:?} sounding {names:?} recording {:?}", t.elapsed(), app.senses.music, ears::recording()));
+                say(app, &format!("ears took {:?} music {:?} sounding {names:?} recording {:?} {:?}", t.elapsed(), app.senses.music, ears::recording(), app.ears.tune));
             }
             "book" => say(app, &format!("book {}", book::tell())),
             // None goes back to what the screen really is.
