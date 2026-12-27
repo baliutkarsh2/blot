@@ -968,7 +968,6 @@ impl Face {
             }
         };
         let show = smooth(0.0, 0.3, a.cos());
-        let fangs = has.teeth.is_some_and(|n| !(0.7..0.95).contains(&n));
         let beak = s.shape.parts.iter().any(|p| p.forward && p.turn == 0.0 && p.y < 6.0);
         let (ink, lash) = face_lines(s.shape);
         Face {
@@ -978,7 +977,7 @@ impl Face {
             open: p.open.clamp(0.0, 1.1),
             squint: clamp01(p.squint),
             brow: p.brow,
-            line: if beak { 0.0 } else { clamp01(p.mouth).max(if fangs { 0.85 } else { 0.0 }) * (1.0 - smooth(0.02, 0.09, gape)) * if s.shape.is_ink() { 1.0 } else { show } },
+            line: if beak { 0.0 } else { clamp01(p.mouth).max(if has.teeth.is_some() { 0.85 } else { 0.0 }) * (1.0 - smooth(0.02, 0.09, gape)) * if s.shape.is_ink() { 1.0 } else { show } },
             smile: p.smile,
             mouth: v(a.sin() * 19.0 + p.look_x * 1.5, -6.5 + p.face_y + p.look_y - if has.muzzle.is_some() { 1.2 } else { 0.0 }),
             alpha: s.face,
@@ -1131,14 +1130,19 @@ impl Face {
             let fangs = !(0.7..0.95).contains(&n);
             let half = lerp(2.4, 5.2, self.smile.abs());
             for side in [-1.0f32, 1.0] {
-                let apart = if fangs { half * 0.66 } else { 1.3 };
+                let apart = if fangs { half * 0.66 } else { 1.35 };
                 let top = if fangs { 0.2 } else { -0.4 };
                 let d = q - self.mouth - v(side * apart * self.narrow, top * self.keep.y);
                 let (long, wide) = (if fangs { 3.4 } else { 3.6 } * n * self.keep.y, 1.4 * self.narrow * self.keep.x);
-                // Fangs come to a point and front teeth are square.
-                let u = -d.y / long;
-                let at = wide * if fangs { 1.0 - u.max(0.0) * 0.8 } else { 1.0 };
-                let edge = (d.x.abs() - at).max(-d.y - long).max(d.y - 0.4);
+                // Fangs come to a point. Front teeth are rounded, with a gap between.
+                let edge = if fangs {
+                    let at = wide * (1.0 - (-d.y / long).max(0.0) * 0.8);
+                    (d.x.abs() - at).max(-d.y - long).max(d.y - 0.4)
+                } else {
+                    let round = 0.7 * self.narrow;
+                    let out = v(d.x.abs() - wide * 0.8 + round, (d.y + long * 0.45).abs() - long * 0.5 + round);
+                    v(out.x.max(0.0), out.y.max(0.0)).len() + out.x.max(out.y).min(0.0) - round
+                };
                 px.over([0.99, 0.98, 0.93], clamp01(0.5 - edge * aa) * k);
             }
         }
