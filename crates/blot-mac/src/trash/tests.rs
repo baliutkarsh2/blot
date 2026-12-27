@@ -223,6 +223,30 @@ fn quitting_waits_for_the_file_in_hand() {
     assert!(all.iter().all(|p| !missing(p)));
 }
 
+/// What macOS answers about the Trash on a disk that seems to have none.
+fn explain(p: &Path) {
+    let show = |what: &str, with: &[&str]| {
+        let r = Command::new(what).args(with).output().unwrap();
+        println!("{}{}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+    };
+    let mount = p.ancestors().nth(2).unwrap().to_str().unwrap();
+    show("ls", &["-lan", mount]);
+    show("sh", &["-c", &format!("mount | grep '{mount}'")]);
+    let u = url(p).unwrap();
+    for make in [false, true] {
+        let r = NSFileManager::defaultManager().URLForDirectory_inDomain_appropriateForURL_create_error(
+            NSSearchPathDirectory::TrashDirectory,
+            NSSearchPathDomainMask::UserDomainMask,
+            Some(&u),
+            make,
+        );
+        println!("make {make} {r:?}");
+    }
+    let other = p.with_file_name("other.txt");
+    std::fs::write(&other, "x").unwrap();
+    println!("straight in {:?}, still here {}", recycle(&other), !missing(&other));
+}
+
 /// A disk image stands in for a stick. Says whether macOS keeps a Trash on it.
 fn disk(kind: &str) -> bool {
     let scrap = std::env::temp_dir().join(format!("blot-{kind}-{}", std::process::id()));
@@ -240,6 +264,7 @@ fn disk(kind: &str) -> bool {
         Reply::Eaten { when, .. } => when,
         Reply::Refused(why) => {
             println!("{kind}. {why}");
+            explain(&p);
             assert_eq!(std::fs::read_to_string(&p).unwrap(), "from the stick");
             drop(d);
             unplug();

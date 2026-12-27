@@ -24,10 +24,12 @@ find_blot() {
     local id x y w h _
     read -r id _ x y w h _ < <("$hands" windows "${1:-Blot}" | awk '$5 > 60 && $6 > 60' | head -1)
     [ -n "${id:-}" ] || { echo "not shown"; return 1; }
-    screencapture -x "$out/.now.png"
-    "$hands" find "$out/.now.png" "$x" "$y" "$w" "$h"
+    screencapture -x "$out/now.png"
+    "$hands" find "$out/now.png" "$x" "$y" "$w" "$h"
 }
 where() { find_blot "${1:-Blot}" | tee -a "$out/places.txt"; }
+# Puts its middle into x and y, and keeps looking for a moment if it is hidden.
+at() { local n; x=512 y=690; for n in 1 2 3 4 5; do read -r x y _ < <(where); [ "${x:-no}" -gt 0 ] 2>/dev/null && return; x=512 y=690; sleep .4; done; echo "could not find it"; }
 wait_for() { local n=0; until eval "$2"; do sleep .25; n=$((n + 1)); [ $n -lt $(($1 * 4)) ] || return 1; done; }
 
 t "This Mac"
@@ -61,9 +63,8 @@ t "A window to stand on"
 "$hands" window 500 480 640 380 Notes >/dev/null 2>&1 & win=$!
 sleep 2
 carry() { # Picks Blot up with the real pointer and lets go above a place.
-    local x y rest
-    read -r x y rest < <(where)
-    "$hands" move "$x" "$y"; sleep .3; "$hands" down "$x" "$y"; sleep .25
+    local x y
+    at; "$hands" move "$x" "$y"; sleep .3; "$hands" down "$x" "$y"; sleep .25
     "$hands" drag "$1" "$2" 1; sleep .3; shot "04-held-$3"; "$hands" up "$1" "$2"
 }
 carry 800 330 first; sleep 2.5; where; shot 04-on-the-window
@@ -73,6 +74,7 @@ t "What it costs"
 pid=$(pgrep -x Blot)
 cost() { local a b; a=$(ps -o time= -p "$pid"); sleep "$2"; b=$(ps -o time= -p "$pid"); echo "$1, processor time $a to $b in $2 s, memory $(ps -o rss= -p "$pid") KB"; }
 cost "Up and about" 15
+sample "$pid" 4 -mayDie -file "$out/sample.txt" >/dev/null 2>&1
 footprint -p "$pid" 2>/dev/null | grep -m1 -i footprint
 
 t "A real drag"
@@ -80,17 +82,17 @@ echo "keep me safe" > "$scrap/letter.txt"; before=$(shasum < "$scrap/letter.txt"
 "$hands" source "$scrap/letter.txt" 300 620 200 160 >> "$out/drags.txt" 2>&1 & src=$!
 sleep 1.5
 feed() {
-    local x y rest
+    local x y
     "$hands" move 400 720; "$hands" down 400 720; sleep .2; "$hands" drag 420 700 .3
-    read -r x y rest < <(where); "$hands" drag $((x + 130)) "$y" .7; sleep .5; shot "$1-coming"
-    read -r x y rest < <(where); "$hands" drag "$x" "$y" .4; sleep .6; shot "$1-open"
+    at; "$hands" drag $((x + 130)) "$y" .7; sleep .5; shot "$1-coming"
+    at; "$hands" drag "$x" "$y" .4; sleep .6; shot "$1-open"
     [ "${2:-}" = beside ] && { "$hands" drag $((x + 75)) $((y - 40)) .3; sleep .3; x=$((x + 75)); y=$((y - 40)); }
     "$hands" up "$x" "$y"
 }
 feed 06-beside beside; sleep 1.5; ls "$scrap"; echo "that was a drop beside it"
 feed 07-meal; sleep .8; shot 07-eating; ls "$scrap"; cat "$home/meals.txt" 2>/dev/null
 if [ ! -e "$scrap/letter.txt" ]; then
-    sleep 4.5; read -r x y rest < <(where); "$hands" click "$x" $((y + 8)); sleep .8; shot 08-giving-back; sleep 1.5
+    sleep 4.5; at; "$hands" click "$x" $((y + 8)); sleep .8; shot 08-giving-back; sleep 1.5
     ls "$scrap"; after=$(shasum < "$scrap/letter.txt"; stat -f '%i %m %p' "$scrap/letter.txt")
     [ "$before" = "$after" ] && echo "It came back unchanged" || echo "BEFORE $before AFTER $after"
     echo "still on the list $(wc -c < "$home/meals.txt") bytes"
@@ -98,7 +100,7 @@ fi
 kill $src
 
 t "The menu"
-read -r x y rest < <(where); "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu
+at; "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu
 ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; "$hands" click 1200 60; sleep .5
 
 t "Only one"
@@ -114,12 +116,12 @@ caffeinate -u -t 3; sleep 2; echo "awake again, $(where)"; shot 13-awake-again
 
 t "Goodbye and hello"
 grep -E '^(seed|born|meals|pets)' "$home/blot.txt" | head
-ask -e 'tell application "Blot" to quit' || { echo "asked with a signal instead"; kill "$(pgrep -x Blot)"; }
+ask -e 'tell application "Blot" to quit' || { echo "asked with a signal instead"; pkill -x Blot; }
 wait_for 6 '! pgrep -qx Blot' && echo "It left" || echo "IT IS STILL HERE"
 cp "$home/blot.txt" "$out/mind-before.txt"
 open /Applications/Blot.app; sleep 4; shot 14-second-day; pgrep -lx Blot; where
 grep -E '^(seed|born|meals|pets)' "$home/blot.txt" | head
-ask -e 'tell application "Blot" to quit' 2>/dev/null || kill "$(pgrep -x Blot)"; sleep 1.5
+ask -e 'tell application "Blot" to quit' 2>/dev/null || pkill -x Blot; sleep 1.5
 
 t "The careful tests, with the strings"
 play=$(mktemp -d)/play; mkdir -p "$play"
