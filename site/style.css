@@ -152,6 +152,19 @@ main { overflow-x: clip; }
 @keyframes ink { from { opacity: 0; } }
 .aside { display: grid; gap: 18px; justify-items: start; }
 
+/* The film has the same backdrop, so he stands on the edge of the section. */
+.film {
+  --under: #ffcf87; background: var(--under); padding: 150px 0 0 var(--edge);
+  display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 896px); gap: 20px 40px; align-items: end;
+}
+.film h2 { font-size: clamp(40px, 5.6vw, 92px); }
+.film p { max-width: 22em; margin: 26px 0 22px; text-wrap: pretty; }
+.film > div { padding-bottom: 90px; }
+.film video {
+  display: block; width: 100%; height: auto; cursor: pointer;
+  mask: linear-gradient(90deg, transparent, #000 3% 97%, transparent) intersect, linear-gradient(transparent, #000 5%);
+}
+
 .install { padding: 180px var(--edge) 110px; }
 .install h2 { margin-bottom: 38px; }
 .asked { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 44px clamp(40px, 6vw, 100px); margin-top: 90px; max-width: 1180px; }
@@ -163,6 +176,9 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 22px; }
 @media (max-width: 1080px) {
   .diary { grid-template-columns: minmax(0, 620px); padding-top: 140px; padding-bottom: 110px; }
   .sheet { grid-column: 1; grid-row: auto; }
+  .film { grid-template-columns: minmax(0, 1fr); padding: 130px 0 0; }
+  .film > div { padding: 0 var(--edge); }
+  .film h2 { font-size: clamp(40px, 8vw, 128px); }
   .things { position: relative; right: auto; bottom: auto; }
   .files { flex: 0 1 390px; min-width: 0; }
   .ball { flex: none; }

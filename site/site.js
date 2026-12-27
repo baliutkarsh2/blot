@@ -608,3 +608,14 @@ requestAnimationFrame(frame);
 
 /** For looking at from the console. */
 export const state = () => ({ ...me, size: Z, ledges, toys: crowd.toys() });
+
+const clip = $('#clip'), roll = $('#roll');
+let wanted = !still, seen = false;
+const project = () => {
+  roll.textContent = wanted ? 'Pause' : 'Play';
+  if (wanted && seen) clip.play().catch(() => {});
+  else clip.pause();
+};
+roll.onclick = clip.onclick = () => { wanted = !wanted; project(); };
+new IntersectionObserver(([e]) => { seen = e.isIntersecting; project(); }, { threshold: .25 }).observe(clip);
+project();
