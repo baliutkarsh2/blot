@@ -236,7 +236,7 @@ const FILL = {
   terminal(s) {
     const lines = $('.lines', s.body), input = $('input', s.body);
     const print = (t, you) => { lines.append(make('div', { textContent: t, className: you ? 'you' : '' })); s.body.scrollTop = 1e6; };
-    print('Pretend terminal. Type help to see what it knows.');
+    print('not a real terminal. type help');
     $('form', s.body).onsubmit = e => {
       e.preventDefault();
       const t = input.value.trim();
@@ -286,12 +286,12 @@ const FILL = {
 };
 
 const mood = () => {
-  if (me.act === 'Sleep') return 'Fast asleep';
-  if (me.energy < .15) return 'Could nap right now';
-  if (me.joy > .8) return 'Very happy with you';
-  if (me.joy > .5) return 'In a good mood';
-  if (me.joy > .22) return 'Would like some attention';
-  return 'Feeling left out';
+  if (me.act === 'Sleep') return 'He’s asleep';
+  if (me.energy < .15) return 'He needs a nap';
+  if (me.joy > .8) return 'He loves you';
+  if (me.joy > .5) return 'He’s in a good mood';
+  if (me.joy > .22) return 'He wants attention';
+  return 'He’s a bit sad, go pet him';
 };
 
 function write(s) {
@@ -432,13 +432,13 @@ function carry(f, px, py) {
       if (f.locked) {
         blot.refuse();
         put(f);
-        return say('It left that alone, another program has it open');
+        return say('he can’t eat that one, something has it open');
       }
       if (f.food === 'Folder' && !(asked && asked.f === f && performance.now() - asked.at < 30000)) {
         asked = { f, at: performance.now() };
         blot.hesitate();
         put(f);
-        return say('Drop it once more if you are sure');
+        return say('the whole folder? drop it again if you mean it');
       }
       asked = null;
       feed(f, x, y);
@@ -483,7 +483,7 @@ function listMeals() {
     li.append(make('button', { textContent: 'Give back', onclick: () => giveBack(f) }));
     return li;
   }));
-  if (!meals.length) list.append(make('li', { className: 'none', textContent: 'Nothing yet. Drag a file from the desk onto Blot.' }));
+  if (!meals.length) list.append(make('li', { className: 'none', textContent: 'Nothing yet. Drag a file onto him.' }));
 }
 
 let quiet;
@@ -499,22 +499,22 @@ function say(t) {
 function command(word, rest) {
   const find = (list, name) => list.findIndex(x => (x.name || x).toLowerCase() === rest.toLowerCase());
   switch (word) {
-    case 'help': return 'ls              files on the desk\nfeed <file>     hand one over\nback            get the last one back\nbe <shape>      turn into somebody else\nshapes          who it can be\ntrick <name>    ask for a trick\nmood            how it is doing\nnap             send it to sleep\nclear           empty this window';
-    case 'ls': return FILES.filter(f => !f.el.hidden).map(f => f.name).join('\n') || 'The desk is empty.';
+    case 'help': return 'ls              what files are there\nfeed <file>     give him one\nback            get the last one back\nbe <shape>      turn him into something\nshapes          everything he can be\ntrick <name>    make him do a trick\nmood            how he’s feeling\nnap             put him to bed\nclear           clear this';
+    case 'ls': return FILES.filter(f => !f.el.hidden).map(f => f.name).join('\n') || 'nothing left, he ate it all';
     case 'feed': {
       const f = FILES.find(f => f.name === rest && !f.el.hidden);
-      if (!f) return `There is no ${rest || 'file with no name'} on the desk.`;
-      if (f.locked) { blot.refuse(); return 'Another program has that open.'; }
+      if (!f) return `there’s no ${rest || 'file with no name'} here`;
+      if (f.locked) { blot.refuse(); return 'something else has that open'; }
       feed(f);
       return '';
     }
-    case 'back': return meals.length ? (giveBack(meals[meals.length - 1]), '') : 'It has not eaten anything.';
+    case 'back': return meals.length ? (giveBack(meals[meals.length - 1]), '') : 'he hasn’t eaten anything';
     case 'shapes': return shapes.map(s => s.name).join(', ');
-    case 'be': { const i = find(shapes); if (i < 0) return 'It does not know that shape. Try shapes.'; become(i); return ''; }
-    case 'trick': { const i = find(tricks); if (i < 0) return 'Try one of ' + tricks.join(', ').toLowerCase() + '.'; blot.trick(i); return ''; }
-    case 'mood': return mood() + '.';
+    case 'be': { const i = find(shapes); if (i < 0) return 'he can’t be that. type shapes'; become(i); return ''; }
+    case 'trick': { const i = find(tricks); if (i < 0) return 'he only knows ' + tricks.join(', ').toLowerCase(); blot.trick(i); return ''; }
+    case 'mood': return mood();
     case 'nap': blot.nap(); return '';
-    default: return `It does not know ${word}. Try help.`;
+    default: return `no idea what ${word} is. type help`;
   }
 }
 
@@ -620,7 +620,7 @@ addEventListener('contextmenu', e => { if (onBlot(e.clientX, e.clientY)) stop(e)
 addEventListener('keydown', e => { typed = awake = true; stirred = performance.now(); if (e.key === 'Escape') $('#tricks').hidden = true; });
 // Real files are none of its business here.
 addEventListener('dragover', e => e.preventDefault());
-addEventListener('drop', e => { e.preventDefault(); blot.refuse(); say('Only the pretend files on this desk, please'); });
+addEventListener('drop', e => { e.preventDefault(); blot.refuse(); say('just the fake files please, not your real ones'); });
 
 // Moments, acted out by a helping hand
 
@@ -722,7 +722,7 @@ const MOMENTS = {
   async Gulp() {
     await calmly();
     const f = FILES.find(f => !f.el.hidden && !f.locked && f.food !== 'Folder');
-    if (!f) return say('It has eaten everything. Open Eaten to get things back.');
+    if (!f) return say('he ate everything. open Eaten to get it back');
     await stage.move([f.x + 42, f.y + 30], .5);
     stage.press(true);
     const job = carry(f, pointer.x, pointer.y);
@@ -736,7 +736,7 @@ const MOMENTS = {
   async Peek() {
     await ontoWindow();
     $('#hand').className = '';
-    if (!blot.peek()) say('It needs a wider window to hide behind');
+    if (!blot.peek()) say('he needs a wider window to hide behind');
     await stage.wait(.4);
     await stage.until(() => me.act !== 'Peek', 12);
   },

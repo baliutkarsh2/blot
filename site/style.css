@@ -54,6 +54,8 @@ h2 { font-size: clamp(40px, 8vw, 128px); }
 .shut:hover { background: var(--ink); color: var(--under); }
 
 .top { position: absolute; z-index: 5; inset: 0 0 auto; display: flex; justify-content: space-between; align-items: center; padding: 18px var(--edge); font-size: 17px; }
+.top nav { display: flex; align-items: center; gap: 8px 20px; }
+.top .plain { text-decoration: none; }
 .name { font-size: 28px; line-height: 1; text-decoration: none; }
 
 main { overflow-x: clip; }
@@ -113,7 +115,7 @@ main { overflow-x: clip; }
 
 /* Everyone it can be, in one heap */
 .pit { --under: var(--sky); position: relative; min-height: 100svh; padding: 150px var(--edge) 480px; background: var(--sky); }
-.pit p { max-width: 24em; margin: 26px 0 18px; }
+.pit p { max-width: 24em; margin: 26px 0 18px; pointer-events: none; }
 .pit .plain, .pit p { position: relative; z-index: 2; }
 .pit .plain { background: var(--sky); }
 .pit .plain:hover { background: var(--ink); }
@@ -166,6 +168,9 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 22px; }
   .ball { flex: none; }
 }
 @media (max-width: 760px) {
+  .top { padding-top: 14px; }
+  .top nav { gap: 14px; }
+  .top .plain { padding: 7px 12px 8px; font-size: 16px; }
   .shut { width: 24px; height: 24px; margin-left: 4px; font-size: 21px; }
   .pit { padding-top: 130px; padding-bottom: 520px; }
   .sheet { --line: 44px; padding: 26px 22px 30px 50px; }
