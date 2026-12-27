@@ -36,6 +36,19 @@ pub fn changed() -> bool {
 pub fn note_change() {
     CHANGED.store(true, Ordering::Relaxed);
 }
+/// Whether the pointer is over a folder window or the desktop, where files are. A
+/// quick hand is done before Windows shows that anything is being dragged.
+pub fn over_files() -> bool {
+    unsafe {
+        let mut p = POINT::default();
+        if GetCursorPos(&mut p).is_err() {
+            return false;
+        }
+        let mut name = [0u16; 32];
+        let n = GetClassNameW(GetAncestor(WindowFromPoint(p), GA_ROOT), &mut name) as usize;
+        ["CabinetWClass", "Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..n]).as_str())
+    }
+}
 /// Whether Windows is showing the picture of something that is being dragged.
 pub fn drag_picture() -> bool {
     unsafe { FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool()) }
