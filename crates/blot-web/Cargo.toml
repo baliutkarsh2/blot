@@ -5,5 +5,11 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 
-[dependencies]
+[lib]
+name = "playground"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
 blot-core = { path = "../blot-core" }
