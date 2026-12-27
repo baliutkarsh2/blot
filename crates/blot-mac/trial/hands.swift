@@ -62,17 +62,24 @@ func show(_ frame: NSRect, title: String, view: NSView? = nil, full: Bool = fals
     withExtendedLifetime(w) { app.run() }
 }
 
-/// The part of a picture that is not see-through, and how see-through the rest is.
-func ink(_ path: String) {
+/// Looks for dark ink in part of a picture of the screen, above the Dock. The
+/// wallpaper and the test windows are light, so whatever is dark there is Blot.
+func find(_ path: String, _ part: CGRect) {
     guard let r = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: path))) ?? Data()) else { print("no picture"); return }
-    var (x0, y0, x1, y1, solid, clear) = (Int.max, Int.max, -1, -1, 0, 0)
-    for y in 0..<r.pixelsHigh { for x in 0..<r.pixelsWide {
-        let a = r.colorAt(x: x, y: y)?.alphaComponent ?? 0
-        if a > 0.9 { solid += 1; x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y) }
-        if a == 0 { clear += 1 }
-    } }
-    if x1 < 0 { print("empty"); return }
-    print(x0, y0, x1, y1, r.pixelsWide, r.pixelsHigh, solid, clear)
+    let k = CGFloat(r.pixelsWide) / NSScreen.screens[0].frame.width
+    let s = NSScreen.screens[0], floor = s.frame.height - s.visibleFrame.minY, roof = s.frame.height - s.visibleFrame.maxY
+    var (x0, y0, x1, y1, n) = (Int.max, Int.max, -1, -1, 0)
+    for y in Int(max(part.minY, roof) * k)..<Int(min(part.maxY, floor) * k) {
+        for x in Int(max(part.minX, 0) * k)..<Int(min(part.maxX, s.frame.width) * k) {
+            guard let c = r.colorAt(x: x, y: y) else { continue }
+            if c.redComponent < 0.2 && c.greenComponent < 0.2 && c.blueComponent < 0.5 && c.blueComponent > c.redComponent + 0.06 {
+                n += 1; x0 = min(x0, x); x1 = max(x1, x); y0 = min(y0, y); y1 = max(y1, y)
+            }
+        }
+    }
+    if n < 200 { print("no ink"); return }
+    let p = { (v: Int) in Int(CGFloat(v) / k) }
+    print(p((x0 + x1) / 2), p((y0 + y1) / 2), " from", p(x0), p(y0), "to", p(x1), p(y1), "sharp", k)
 }
 
 switch args.first {
@@ -84,7 +91,7 @@ case "windows":
         let b = w[kCGWindowBounds as String] as! [String: CGFloat]
         print(w[kCGWindowNumber as String]!, w[kCGWindowLayer as String]!, Int(b["X"]!), Int(b["Y"]!), Int(b["Width"]!), Int(b["Height"]!), w[kCGWindowOwnerName as String] ?? "?")
     }
-case "ink": ink(args[1])
+case "find": find(args[1], CGRect(origin: point(2), size: CGSize(width: num(4), height: num(5))))
 case "window": show(box(1), title: args[5])
 case "full": show(box(1), title: "Film", full: true)
 case "source": show(box(2), title: "Files", view: Source(URL(fileURLWithPath: args[1]), box(2)))

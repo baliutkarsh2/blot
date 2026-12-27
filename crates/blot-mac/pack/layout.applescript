@@ -8,12 +8,11 @@ tell application "Finder"
                 set statusbar visible to false
                 set bounds to {240, 140, 880, 648}
             end tell
-            tell icon view options of container window
-                set arrangement to not arranged
-                set icon size to 112
-                set text size to 13
-                set background picture to file ".background:back.png"
-            end tell
+            set look to icon view options of container window
+            set arrangement of look to not arranged
+            set icon size of look to 112
+            set text size of look to 13
+            set background picture of look to file ".background:back.png"
             set position of item "Blot.app" to {170, 170}
             set position of item "Applications" to {470, 170}
             set position of item "If macOS stops Blot.txt" to {548, 392}

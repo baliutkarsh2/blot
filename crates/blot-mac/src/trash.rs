@@ -182,14 +182,15 @@ fn look_at(p: &Path) -> Result<Facts, &'static str> {
     let url = url(p).ok_or("its name cannot be read")?;
     let mut scale = Scale { left: 40_000, far: false };
     let bytes = scale.weigh(p);
+    let local = volume_says(&url, unsafe { NSURLVolumeIsLocalKey }) == Some(true);
     Ok(Facts {
         path: path.into(),
         real: real.to_string_lossy().into(),
         kind,
         hidden: dotted || meta.st_flags() & HIDDEN != 0,
         locked: meta.st_flags() & LOCKED != 0,
-        local: volume_says(&url, unsafe { NSURLVolumeIsLocalKey }) == Some(true),
-        has_trash: has_trash(&url),
+        local,
+        has_trash: local && has_trash(&url),
         far: scale.far,
         bytes,
     })
@@ -242,17 +243,18 @@ pub fn at_home() -> bool {
     !odd && url(&me).and_then(|u| volume_says(&u, unsafe { NSURLVolumeIsReadOnlyKey })) == Some(false)
 }
 
-/// Asks where the Trash for this file would be. Only a clear answer that the disk
-/// has none counts, since a new disk may simply not have needed one yet.
+/// Asks where the Trash for this file would be. A new stick has none until the
+/// first time, so macOS is asked to make one, the way Finder does.
 fn has_trash(url: &NSURL) -> bool {
-    let answer = NSFileManager::defaultManager()
-        .URLForDirectory_inDomain_appropriateForURL_create_error(
+    let ask = |make| {
+        NSFileManager::defaultManager().URLForDirectory_inDomain_appropriateForURL_create_error(
             NSSearchPathDirectory::TrashDirectory,
             NSSearchPathDomainMask::UserDomainMask,
             Some(url),
-            false,
-        );
-    !matches!(answer, Err(e) if e.code() == NSFeatureUnsupportedError)
+            make,
+        )
+    };
+    ask(false).is_ok() || ask(true).is_ok()
 }
 
 /// The moment something was made. It stays the same when the thing is moved.

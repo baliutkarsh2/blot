@@ -10,6 +10,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 mkdir -p "$out"; out=$(cd "$out" && pwd)
 exec > >(tee "$out/report.txt") 2>&1
 t() { printf '\n== %s (%ss)\n' "$1" "$SECONDS"; }
+# Never waits long for a dialog that nobody is there to answer.
+ask() { perl -e 'alarm 8; exec @ARGV' osascript "$@"; }
 shot() { screencapture -x "$out/$1.png" || echo "no picture of $1"; }
 hands=$(mktemp -d)/hands
 swiftc -O -suppress-warnings "$here/hands.swift" -o "$hands"
@@ -17,16 +19,13 @@ swiftc -O -suppress-warnings "$here/hands.swift" -o "$hands"
 home="$HOME/Library/Application Support/Blot"
 scrap="$HOME/Blot trial"; mkdir -p "$scrap"
 
-# Finds Blot on the screen by looking at a picture of its window alone. Prints the
-# middle, the box around it and how many pixels are solid and clear.
+# Where Blot is on the screen. Its middle first and then the box around it.
 find_blot() {
     local id x y w h _
     read -r id _ x y w h _ < <("$hands" windows "${1:-Blot}" | awk '$5 > 60 && $6 > 60' | head -1)
     [ -n "${id:-}" ] || { echo "not shown"; return 1; }
-    screencapture -x -o -l"$id" "$out/.one.png" 2>/dev/null
-    "$hands" ink "$out/.one.png" | awk -v x="$x" -v y="$y" -v w="$w" 'NF == 8 {
-        k = $5 / w; printf "%d %d  box %d %d %d %d  sharp %.1f solid %d clear %d of %d\n",
-        x + ($1 + $3) / 2 / k, y + ($2 + $4) / 2 / k, x + $1 / k, y + $2 / k, x + $3 / k, y + $4 / k, k, $7, $8, $5 * $6; next } { print }'
+    screencapture -x "$out/.now.png"
+    "$hands" find "$out/.now.png" "$x" "$y" "$w" "$h"
 }
 where() { find_blot "${1:-Blot}" | tee -a "$out/places.txt"; }
 wait_for() { local n=0; until eval "$2"; do sleep .25; n=$((n + 1)); [ $n -lt $(($1 * 4)) ] || return 1; done; }
@@ -34,13 +33,14 @@ wait_for() { local n=0; until eval "$2"; do sleep .25; n=$((n + 1)); [ $n -lt $(
 t "This Mac"
 sw_vers; uname -m; csrutil status; spctl --status
 "$hands" screens
-sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access" 2>/dev/null | head -40
+ask -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/Desktop Pictures/Solid Colors/Silver.png"'
+sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service, client, auth_value from access" 2>/dev/null | grep -iE "blot|Accessibility.*bash|ScreenCapture.*bash|AllFiles" 
 
 t "The disk image"
 hdiutil attach -noautoopen "$dmg" | tail -1
 ls -la /Volumes/Blot
 open /Volumes/Blot; sleep 4; shot 01-disk-image
-osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 ditto /Volumes/Blot/Blot.app /Applications/Blot.app
 hdiutil detach -quiet /Volumes/Blot
 codesign -dv /Applications/Blot.app 2>&1 | grep -E 'Identifier|Signature|Format'
@@ -53,12 +53,12 @@ t "The first day"
 open /Applications/Blot.app
 for n in 1 2 3 4; do sleep 1.5; shot "02-hatch-$n"; done
 sleep 3; pgrep -lx Blot; where
-cp "$out/.one.png" "$out/03-only-blot.png" 2>/dev/null; shot 03-awake
+shot 03-awake
 cat "$home/settings.txt"
-sfltool dumpbtm 2>/dev/null | grep -B2 -A12 -i 'blot' | head -40
+sudo perl -e 'alarm 10; exec @ARGV' sfltool dumpbtm 2>/dev/null | grep -B2 -A12 -i 'blot' | head -40
 
 t "A window to stand on"
-"$hands" window 500 480 640 380 Notes & win=$!
+"$hands" window 500 480 640 380 Notes >/dev/null 2>&1 & win=$!
 sleep 2
 carry() { # Picks Blot up with the real pointer and lets go above a place.
     local x y rest
@@ -77,7 +77,7 @@ footprint -p "$pid" 2>/dev/null | grep -m1 -i footprint
 
 t "A real drag"
 echo "keep me safe" > "$scrap/letter.txt"; before=$(shasum < "$scrap/letter.txt"; stat -f '%i %m %p' "$scrap/letter.txt")
-"$hands" source "$scrap/letter.txt" 300 620 200 160 & src=$!
+"$hands" source "$scrap/letter.txt" 300 620 200 160 >> "$out/drags.txt" 2>&1 & src=$!
 sleep 1.5
 feed() {
     local x y rest
@@ -99,14 +99,14 @@ kill $src
 
 t "The menu"
 read -r x y rest < <(where); "$hands" right "$x" "$y"; sleep 1.2; shot 09-menu
-osascript -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; "$hands" click 1200 60; sleep .5
+ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; "$hands" click 1200 60; sleep .5
 
 t "Only one"
-open /Applications/Blot.app; sleep .7; shot 10-waves; /Applications/Blot.app/Contents/MacOS/Blot & sleep 1.5
+open /Applications/Blot.app; sleep .7; shot 10-waves; /Applications/Blot.app/Contents/MacOS/Blot >/dev/null 2>&1 & sleep 1.5
 echo "$(pgrep -x Blot | wc -l) running"
 
 t "A film, another size of screen, the screen asleep"
-"$hands" full 300 200 800 500 & film=$!
+"$hands" full 300 200 800 500 >/dev/null 2>&1 & film=$!
 sleep 4.5; echo "in full screen, $(where)"; shot 11-film; kill $film; sleep 2.5; echo "afterwards, $(where)"
 "$hands" mode 5 & sleep 3; echo "smaller screen, $(where)"; shot 12-other-size; wait $!; sleep 2; where
 pmset displaysleepnow; sleep 5; echo "screen asleep, $(where)"; "$hands" session | grep -iE 'lock|console'; cost "Screen asleep" 5
@@ -114,12 +114,12 @@ caffeinate -u -t 3; sleep 2; echo "awake again, $(where)"; shot 13-awake-again
 
 t "Goodbye and hello"
 grep -E '^(seed|born|meals|pets)' "$home/blot.txt" | head
-osascript -e 'tell application "Blot" to quit' || { echo "asked with a signal instead"; kill "$(pgrep -x Blot)"; }
+ask -e 'tell application "Blot" to quit' || { echo "asked with a signal instead"; kill "$(pgrep -x Blot)"; }
 wait_for 6 '! pgrep -qx Blot' && echo "It left" || echo "IT IS STILL HERE"
 cp "$home/blot.txt" "$out/mind-before.txt"
 open /Applications/Blot.app; sleep 4; shot 14-second-day; pgrep -lx Blot; where
 grep -E '^(seed|born|meals|pets)' "$home/blot.txt" | head
-osascript -e 'tell application "Blot" to quit' 2>/dev/null || kill "$(pgrep -x Blot)"; sleep 1.5
+ask -e 'tell application "Blot" to quit' 2>/dev/null || kill "$(pgrep -x Blot)"; sleep 1.5
 
 t "The careful tests, with the strings"
 play=$(mktemp -d)/play; mkdir -p "$play"
@@ -135,10 +135,10 @@ say "drop 0 0 $scrap/box" 2; last; ls "$scrap"; say "drop 0 0 $scrap/box" 6; ls 
 say menu .5; grep '^menu' "$play/log.txt" | tail -14
 say "pick 100" 3; ls -R "$scrap"; last
 say "drop 0 0 $scrap/b.txt" 5; echo new > "$scrap/b.txt"; say menu; say "pick 100" 3; head "$scrap"/b*.txt; last; shot 15-came-back-renamed
-osascript -e 'tell application "Finder" to close every window' >/dev/null 2>&1
+ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
 mkdir "$scrap/many"; for n in $(seq 300); do echo $n > "$scrap/many/$n"; done
 all=$(ls "$scrap/many" | sed "s|^|$scrap/many/|" | paste -sd'|' -)
-say "drop 0 0 $all" 1; say "drop 0 0 $all" .15; osascript -e 'tell application "BlotTest" to quit' 2>/dev/null || pkill -x BlotTest
+say "drop 0 0 $all" 1; say "drop 0 0 $all" .15; ask -e 'tell application "BlotTest" to quit' 2>/dev/null || pkill -x BlotTest
 wait_for 8 '! pgrep -qx BlotTest'; echo "left mid meal with $(ls "$scrap/many" | wc -l) files not eaten and $(wc -l < "$play/meals.txt") written down"
 cut -f5 "$play/meals.txt" | while read -r f; do [ -e "$f" ] && rm -rf "$f"; done
 cp "$play/log.txt" "$out/strings.txt"
@@ -155,3 +155,4 @@ t "Crash reports"
 ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -i blot || echo none
 cp ~/Library/Logs/DiagnosticReports/*lot* "$out/" 2>/dev/null
 t "Done"
+kill $(jobs -p) 2>/dev/null

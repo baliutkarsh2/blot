@@ -54,6 +54,7 @@ jobs:
           name: blot-mac
           path: got
       - run: ditto -x -k got/BlotTest.zip got && bash crates/blot-mac/trial/trial.sh got/Blot-Mac.dmg got/BlotTest.app trial
+        timeout-minutes: 9
       - uses: actions/upload-artifact@v7
         if: always()
         with:
