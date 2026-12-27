@@ -46,9 +46,10 @@ def place(name):
             item = win.ListItemControl(Name=n)
             if item.Exists(.8, .1):
                 # Explorer may have scrolled sideways, and then the name starts under the list of places.
-                r = item.BoundingRectangle; x, y = r.left + 24, (r.top + r.bottom) / 2
-                if ui.ControlFromPoint(int(x), int(y)).Name[:len(name) - 4] == name[:-4]: return x, y
-                win.SendKeys('{Home}'); time.sleep(.4)
+                rows = item.GetParentControl().BoundingRectangle; r = item.BoundingRectangle
+                if r.left >= rows.left - 4: return r.left + 24, (r.top + r.bottom) / 2
+                print('scrolled sideways', name, r.left, rows.left, flush=True)
+                item.GetParentControl().GetScrollPattern().SetScrollPercent(0, -1); time.sleep(.4)
         except Exception as e: print('Explorer did not answer', e, flush=True); time.sleep(.5)
 
 # Right on him, and where a hand lets go when the file covers him.
@@ -59,7 +60,7 @@ for off in AIM:
         for hold in (0, .06, .2):
             n += 1; name = f'n{n}.txt'; p = f'{FOOD}\\{name}'; at = place(name)
             if not at: print('the file did not show up', name, flush=True); ImageGrab.grab().save(f'shots/{n:02}-lost.png'); continue
-            thrown += 1; X, Y = at; move(X, Y); time.sleep(.15); button(True); time.sleep(.12)
+            thrown += 1; X, Y = at; move(X, Y); time.sleep(.15); what = ui.ControlFromPoint(int(X), int(Y)); what = f'{what.ControlTypeName} {what.Name}'; button(True); time.sleep(.12)
             for i in range(1, int(secs * 60) + 1):
                 k = i / int(secs * 60); k = k * k * (3 - 2 * k); bx, by = where(); bx += off[0]; by += off[1]; move(X + (bx - X) * k, Y + (by - Y) * k); time.sleep(1 / 60)
             time.sleep(hold); over = under(bx, by); button(False); let_go = time.time(); got = False
@@ -68,7 +69,7 @@ for off in AIM:
                 got = not os.path.exists(p) and not os.path.exists(f'{DESK}\\{name}') if WHO == 'blot' else name in (open(GOT).read() if os.path.exists(GOT) else '')
                 time.sleep(.05)
             end = 'taken' if got else 'DESKTOP' if os.path.exists(f'{DESK}\\{name}') else 'STAYED'
-            ends[secs, hold][end] += 1; print(f'{secs:4} s, held {hold:4} s, off {off}, over {over} {end} after {time.time() - let_go:.1f} s, picture {n:02}', flush=True)
+            ends[secs, hold][end] += 1; print(f'{secs:4} s, held {hold:4} s, off {off}, carrying {what}, over {over} {end} after {time.time() - let_go:.1f} s, picture {n:02}', flush=True)
             if not got: ImageGrab.grab().save(f'shots/{n:02}-missed.png')
             if os.path.exists(f'{DESK}\\{name}'): os.remove(f'{DESK}\\{name}')
 for k, c in sorted(ends.items()): print('SUM', k, dict(c))
