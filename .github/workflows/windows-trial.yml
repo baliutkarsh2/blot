@@ -41,6 +41,28 @@ jobs:
           name: shots-${{ matrix.scale }}
           path: shots
 
+  # Files thrown at him in a hurry, and at an ordinary window to compare.
+  fling:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        who: [blot, plain]
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.who == 'blot'
+        run: cargo build --release --locked -p blot-win
+      - run: pip install --quiet uiautomation pywin32
+      - shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Blot" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\Blot\settings.txt" "calm off`nmet on`nshape Blot"
+          if ('${{ matrix.who }}' -eq 'blot') { Start-Process target\release\blot.exe; Start-Sleep 9 }
+      - run: python crates/blot-win/trial/fling.py ${{ matrix.who }}
+        timeout-minutes: 6
+
   # Whoever has the last release gets this one, and he still knows them.
   update:
     runs-on: windows-2025

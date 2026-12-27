@@ -29,7 +29,7 @@ find_blot() {
 }
 where() { find_blot "${1:-Blot}" | tee -a "$out/places.txt"; }
 # Puts its middle into x and y, and keeps looking for a moment if it is hidden.
-at() { local n; x=512 y=690; for n in 1 2 3 4 5; do read -r x y _ < <(where); [ "${x:-no}" -gt 0 ] 2>/dev/null && return; x=512 y=690; sleep .4; done; echo "could not find it"; }
+at() { local n a b; for n in 1 2 3 4 5; do read -r a b _ < <(where); [ "${a:-no}" -gt 0 ] 2>/dev/null && { x=$a y=$b; return; }; sleep .4; done; x=${x:-512} y=${y:-690}; echo "could not find it, so it is still at $x $y"; }
 wait_for() { local n=0; until eval "$2"; do sleep .25; n=$((n + 1)); [ $n -lt $(($1 * 4)) ] || return 1; done; }
 
 t "This Mac"
@@ -110,8 +110,8 @@ fx=280 fy=157 n=0
 for hold in .1 .7 1.6 bubble; do
     n=$((n + 1)); rm -f "$one"/*; echo "letter $n" > "$one/finder $n.txt"; sleep 2
     "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
-    at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; at; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; shot "08-from-finder-$n"; "$hands" up $((x + (n % 2) * 18)) "$y"
-    sleep 4.5; [ -e "$one/finder $n.txt" ] && { echo "FAIL finder $n.txt was not eaten"; shot "08-not-eaten-$n"; continue; }
+    at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; shot "08-from-finder-$n"; "$hands" up $((x + (n % 2) * 18)) "$y"
+    sleep 4.5; grep -q "finder $n.txt" "$home/meals.txt" 2>/dev/null || { echo "FAIL finder $n.txt was not eaten, it is at $(ls "$one/finder $n.txt" "$HOME/Desktop/finder $n.txt" 2>/dev/null)"; shot "08-not-eaten-$n"; rm -f "$HOME/Desktop/finder $n.txt"; continue; }
     shot "08-fed-$n"; at
     if [ "$hold" = bubble ]; then "$hands" click "$x" $((y - 75))
     else "$hands" move "$x" $((y + 6)); "$hands" down "$x" $((y + 6)); sleep "$hold"; "$hands" drag $((x + 3 * n)) $((y + 6)) .1; "$hands" up $((x + 3 * n)) $((y + 6)); fi
