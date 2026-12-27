@@ -1,3 +1,4 @@
+use crate::beat::Music;
 use crate::body::TALL;
 use crate::math::*;
 
@@ -23,6 +24,9 @@ pub struct Screen {
 #[derive(Clone, Debug, Default)]
 pub struct Senses {
     pub unix: f64,
+    /// Seconds since the computer started, by a clock nobody can change. 0 if
+    /// there is none.
+    pub up: f64,
     pub hour: f32,
     pub cursor: V2,
     pub button: bool,
@@ -32,6 +36,8 @@ pub struct Senses {
     pub idle: f32,
     /// The microphone is in use, so probably a call.
     pub mic: bool,
+    /// The beat of what the computer is playing, worked out from its loudness.
+    pub music: Option<Music>,
     pub focus: Option<WinId>,
     /// Front to back.
     pub windows: Vec<Win>,

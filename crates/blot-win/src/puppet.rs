@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use blot_core::{shapes, v, Prank, TRICKS, V2};
+use blot_core::{shapes, v, Music, Prank, TRICKS, V2};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -25,6 +25,11 @@ struct Strings {
     petting: Option<Instant>,
     idle: Option<f32>,
     typed: bool,
+    /// Pretend music.
+    beat: Option<Music>,
+    /// Types this many keys a second.
+    keys: f32,
+    key: f32,
     cpu: Option<(Instant, u64, u64)>,
     said: Option<Instant>,
     log: Option<std::fs::File>,
@@ -97,6 +102,8 @@ pub fn orders(app: &mut App) {
                 "idle" => s.idle = Some(nums[0]),
                 "type" => s.typed = true,
                 "dpi" => s.dpi = Some(nums[0] as u32),
+                "keys" => s.keys = nums[0],
+                "beat" => s.beat = (nums[0] > 0.0).then(|| Music { beats: 0.0, period: 60.0 / nums[0], power: 0.7 }),
                 "real" => *s = Strings { log: s.log.take(), ..Default::default() },
                 _ => {}
             }
@@ -123,6 +130,9 @@ pub fn orders(app: &mut App) {
                 S.with(|s| s.borrow_mut().mouse.as_mut().map(|m| m.1 = false));
                 post(Msg::DropBall);
             }
+            "dance" => app.blot.dance(),
+            "focus" => app.blot.focus(nums[0], &app.senses),
+            "unfocus" => app.blot.stop_focus(),
             "peek" => {
                 app.blot.try_peek();
             }
@@ -234,6 +244,22 @@ pub fn senses(app: &mut App) {
             app.senses.idle = i;
         }
         app.senses.typed |= std::mem::take(&mut s.typed);
+        if s.keys > 0.0 {
+            s.key += s.keys * app.last.elapsed().as_secs_f32().min(0.4);
+            app.senses.typed |= s.key >= 1.0;
+            app.senses.idle = 0.0;
+            s.key = s.key.fract();
+        }
+    });
+}
+
+/// Pretend music plays along with the real clock.
+pub fn music(app: &mut App) {
+    S.with(|s| {
+        if let Some(m) = &mut s.borrow_mut().beat {
+            *m = m.later(app.last.elapsed().as_secs_f32().min(0.4));
+            app.senses.music = Some(*m);
+        }
     });
 }
 

@@ -26,6 +26,9 @@ struct Page {
     model: Option<Blot>,
     plate: VecDeque<(Food, u64, V2)>,
     events: VecDeque<Event>,
+    ear: Ear,
+    /// Pretend music, for a page that plays none.
+    beat: Option<Music>,
     text: Vec<u8>,
     samples: Vec<i16>,
 }
@@ -169,7 +172,10 @@ pub extern "C" fn tick(mut left: f32) -> f32 {
     page(|p| {
         let Some(b) = p.blot.as_mut() else { return 1.0 };
         while left > 0.0 {
-            b.tick(left.min(0.034), &p.senses);
+            let dt = left.min(0.034);
+            p.beat = p.beat.map(|m| m.later(dt));
+            p.senses.music = p.beat.or(p.senses.music.map(|m| m.later(dt)));
+            b.tick(dt, &p.senses);
             left -= 0.034;
             p.senses.typed = false;
         }
@@ -466,6 +472,72 @@ pub extern "C" fn draw_ball_ground(scale: f32) -> bool {
         }
         any
     })
+}
+
+// Keeping someone company.
+
+/// How loud the page's own music is right now, from 0 to 1, and the seconds
+/// since the last time. Returns true once it has found a beat.
+#[no_mangle]
+pub extern "C" fn hear(dt: f32, level: f32) -> bool {
+    page(|p| {
+        p.ear.hear(dt, level);
+        p.senses.music = p.ear.music();
+        p.senses.music.is_some()
+    })
+}
+
+/// Makes it dance right away to a beat nobody hears. 0 ends the music.
+#[no_mangle]
+pub extern "C" fn play_beat(a_minute: f32, power: f32) {
+    page(|p| {
+        let on = a_minute.is_finite() && a_minute > 0.0;
+        p.beat = on.then(|| Music { beats: 0.0, period: 60.0 / a_minute.clamp(50.0, 200.0), power: power.clamp(0.0, 1.0) });
+        p.senses.music = p.beat;
+    });
+    if a_minute > 0.0 {
+        dance();
+    }
+}
+
+/// Dances as soon as there is music, without waiting until it feels like it.
+#[no_mangle]
+pub extern "C" fn dance() {
+    with(|b, _| b.dance());
+}
+
+/// Dances with one of its moves only. Anything past the last one means all.
+#[no_mangle]
+pub extern "C" fn dance_move(i: usize) {
+    with(|b, _| b.rehearse((i < blot::dance::MOVES).then_some(i)));
+}
+
+/// Some key was pressed. Which one is none of its business.
+#[no_mangle]
+pub extern "C" fn tap_key() {
+    page(|p| p.senses.typed = true);
+}
+
+#[no_mangle]
+pub extern "C" fn focus(secs: f32) {
+    with(|b, s| b.focus(secs, s));
+}
+
+#[no_mangle]
+pub extern "C" fn end_focus() {
+    with(|b, _| b.stop_focus());
+}
+
+/// Seconds left, or -1 when it is not keeping anyone company.
+#[no_mangle]
+pub extern "C" fn focus_left() -> f32 {
+    page(|p| p.blot.as_ref().and_then(|b| b.focus_left(p.senses.unix)).unwrap_or(-1.0))
+}
+
+/// True once, when the time is up.
+#[no_mangle]
+pub extern "C" fn focus_rings() -> bool {
+    with(|b, s| b.rings(s))
 }
 
 // Looking at it.

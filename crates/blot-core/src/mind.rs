@@ -1,5 +1,6 @@
 use crate::diary::{Diary, Moment, Note};
 use crate::math::*;
+use crate::vigil::Vigil;
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,6 +161,8 @@ pub struct Mind {
     pub diary: Diary,
     /// How often each game with the ball made somebody join in.
     pub play: [f32; 4],
+    /// Keeping someone company while they concentrate.
+    pub vigil: Option<Vigil>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -189,6 +192,7 @@ impl Mind {
             last_seen: unix,
             diary: Diary::default(),
             play: [0.0; 4],
+            vigil: None,
         }
     }
 
@@ -398,6 +402,9 @@ impl Mind {
         if self.play.iter().any(|k| *k > 0.0) {
             let _ = writeln!(s, "play {}", list(&self.play));
         }
+        if let Some(f) = &self.vigil {
+            let _ = writeln!(s, "focus {}", f.save());
+        }
         s
     }
 
@@ -449,6 +456,7 @@ impl Mind {
                         m.places.push((rest[1..].join(" "), k.max(0.0)));
                     }
                 }
+                "focus" => m.vigil = Vigil::load(rest),
                 "bed" => {
                     if let (Some(along), Some(x)) = (num(first), rest.get(1).and_then(|x| num(x))) {
                         m.bed = Some(Bed { app: rest[2..].join(" "), along: clamp01(along), x });

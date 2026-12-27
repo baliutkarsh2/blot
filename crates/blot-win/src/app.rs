@@ -27,6 +27,7 @@ use crate::awake::{self, Awake};
 use crate::belly::{about_eating, about_returning, brief, Meals, Reply, Stomach};
 use crate::book;
 use crate::chooser;
+use crate::ears::Ears;
 use crate::eyes::{self, Eyes};
 use crate::login::Login;
 use crate::menu::{self, Item, Tray};
@@ -51,6 +52,9 @@ pub(crate) const SHAPES: u32 = 8;
 const DIARY: u32 = 9;
 const NAME: u32 = 10;
 pub(crate) const BALL: u32 = 40;
+const FOCUS: u32 = 11;
+const FOCUS_LONG: u32 = 12;
+const UNFOCUS: u32 = 13;
 const MEAL: u32 = 100;
 /// How many meals are shown at once.
 const PAGE: usize = 15;
@@ -116,6 +120,7 @@ pub struct App {
     pub(crate) blot: Blot,
     pub(crate) senses: Senses,
     pub(crate) eyes: Eyes,
+    ears: Ears,
     pub(crate) store: Store,
     #[cfg_attr(not(feature = "puppet"), allow(dead_code))]
     pub(crate) mouth: IDropTarget,
@@ -152,7 +157,7 @@ pub struct App {
     told: Option<PathBuf>,
     recorder: Recorder,
     behind: Option<u64>,
-    last: Instant,
+    pub(crate) last: Instant,
     pub(crate) frames: u64,
     saved: Instant,
     want_save: bool,
@@ -434,6 +439,7 @@ impl App {
             blot,
             senses,
             eyes,
+            ears: Ears::default(),
             stomach: Stomach::new(meals.clone()),
             meals,
             offered: Vec::new(),
@@ -516,6 +522,8 @@ impl App {
             self.quit = true;
         }
         if self.awake.nobody_there() || self.away_until.is_some() {
+            eyes::clocks(&mut self.senses);
+            self.ring();
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -526,9 +534,16 @@ impl App {
         lap(Some(0));
         #[cfg(feature = "puppet")]
         crate::puppet::senses(self);
+        self.ring();
         if self.eyes.busy {
             return self.vanish(700);
         }
+
+        let wanted = self.blot.listening() && !self.senses.mic && !self.eyes.saving_power;
+        self.ears.listen(wanted);
+        self.senses.music = self.ears.music();
+        #[cfg(feature = "puppet")]
+        crate::puppet::music(self);
 
         let mut left = self.last.elapsed().as_secs_f32().min(0.4);
         self.last = Instant::now();
@@ -564,8 +579,17 @@ impl App {
         if let Some(t) = &mut self.toy {
             t.hide();
         }
+        self.ears.listen(false);
         self.last = Instant::now();
         Duration::from_millis(ms)
+    }
+
+    /// Says once that the time to focus is over, also when it cannot be seen.
+    fn ring(&mut self) {
+        if self.blot.rings(&self.senses) {
+            self.told = None;
+            self.tray.tell("Time is up. That went well, so stretch a little.");
+        }
     }
 
     /// Keeps it in front of everything, or tucked just behind one window.
@@ -712,7 +736,11 @@ impl App {
                 self.told = Some(clips_folder());
                 self.tray.tell("The clip is saved. Click here to see it.");
             }
-            Msg::Told => open_folder(self.told.as_deref().unwrap_or(&clips_folder())),
+            Msg::Told => {
+                if let Some(f) = &self.told {
+                    open_folder(f);
+                }
+            }
             Msg::Pick(id) => self.pick(id),
             Msg::Wear(shape) => self.wear(shape),
             Msg::Named(name) => self.call_it(&name),
@@ -960,6 +988,7 @@ impl App {
             Item::Do(DIARY, format!("Read {}'s diary", diary.who())),
             Item::Do(NAME, if diary.name.is_empty() { "Give it a name" } else { "Change its name" }.into()),
             Item::Do(BALL, if self.blot.ball_out() { "Put the ball away" } else { "Take out the ball" }.into()),
+            self.company(),
             Item::Line,
             Item::Do(CLIP, clip),
             Item::Do(CLIPS, "Show saved clips".into()),
@@ -974,8 +1003,23 @@ impl App {
         items
     }
 
+    fn company(&self) -> Item {
+        match self.blot.focus_left(self.senses.unix) {
+            Some(left) => Item::Do(UNFOCUS, format!("Stop focusing\t{}", still(left))),
+            None => Item::More(
+                "Focus together".into(),
+                vec![Item::Do(FOCUS, "25 minutes".into()), Item::Do(FOCUS_LONG, "50 minutes".into())],
+            ),
+        }
+    }
+
     fn pick(&mut self, id: u32) {
         match id {
+            FOCUS | FOCUS_LONG => {
+                self.away_until = None;
+                self.blot.focus(if id == FOCUS { 1500.0 } else { 3000.0 }, &self.senses);
+            }
+            UNFOCUS => self.blot.stop_focus(),
             SHAPES => {
                 let p = self.blot.position() * self.eyes.scale;
                 chooser::open(POINT { x: p.x as i32, y: p.y as i32 }, self.settings.shape);
@@ -1094,6 +1138,13 @@ fn fold(mut rows: Vec<Item>) -> Vec<Item> {
         rows.extend([Item::Line, Item::More("Older".into(), older)]);
     }
     rows
+}
+
+fn still(left: f32) -> String {
+    match (left / 60.0).ceil() as u32 {
+        0 | 1 => "1 minute left".into(),
+        n => format!("{n} minutes left"),
+    }
 }
 
 fn ago(secs: u64) -> String {

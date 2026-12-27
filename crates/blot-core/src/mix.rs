@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Mutex, OnceLock};
 
-use crate::coat::Coat;
+use crate::coat::Pelt;
 use crate::limb::mix;
 use crate::math::*;
 use crate::sail::{Held, Sail};
@@ -462,7 +462,7 @@ impl Recipe {
     /// Pale eyes on a pale face need a line around them.
     fn line_eyes(made: &'static Shape) -> Option<C3> {
         let l = &made.look;
-        let c = Coat::plain(made, v(9.6 * l.eye_gap, 5.0 + l.eye_lift));
+        let c = Pelt::new(made).plain(v(9.6 * l.eye_gap, 5.0 + l.eye_lift));
         (l.ring.is_none() && l.eyes == Eyes::Pale && bright(c) > 0.62).then(|| shade(c, 0.55))
     }
 

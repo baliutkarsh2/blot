@@ -176,6 +176,12 @@ fn microphone_on() -> bool {
     any_open(ROOT) || any_open(&format!(r"{ROOT}\NonPackaged"))
 }
 
+/// The time of day, and a clock that nobody can set.
+pub fn clocks(s: &mut Senses) {
+    s.unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+    s.up = unsafe { GetTickCount64() } as f64 / 1000.0;
+}
+
 impl Eyes {
     pub fn new() -> Eyes {
         let mut e = Eyes {
@@ -275,7 +281,7 @@ impl Eyes {
             s.cursor = v(p.x as f32 / self.scale, p.y as f32 / self.scale);
             s.button = down(left);
             (self.input, self.cursor, self.button) = (last.dwTime, p, any);
-            s.unix = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+            clocks(s);
             let t = GetLocalTime();
             s.hour = t.wHour as f32 + t.wMinute as f32 / 60.0;
         }

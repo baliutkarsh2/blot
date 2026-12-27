@@ -5,6 +5,7 @@ pub mod belly;
 pub mod bin;
 pub mod book;
 pub mod chooser;
+pub mod ears;
 pub mod eyes;
 pub mod login;
 pub mod menu;
