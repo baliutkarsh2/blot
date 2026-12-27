@@ -57,7 +57,7 @@ def key(k): u.keybd_event(k, 0, 0, 0); u.keybd_event(k, 0, 2, 0); time.sleep(.25
 
 shot('00-before')
 os.makedirs(FOOD, exist_ok=True); made = {}
-for i in range(6):
+for i in range(13):
     p = f'{FOOD}\\letter {i}.txt'; open(p, 'wb').write(b'hello %d\r\n' % i * 900); made[p] = hashlib.sha256(open(p, 'rb').read()).hexdigest()
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
 win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus()
@@ -69,15 +69,16 @@ def find(name):
     return item if item.Exists(3) else None
 
 HOLD, SHAKE, OFF = [.1, .6, 1.0, 1.8, .3, .1], [0, 3, 6, 10, 4, 0], [(0, 0), (22, 0), (-24, -6), (0, -30), (12, 18), (0, 0)]
-for i in range(6):
+for i in range(13):
     p = f'{FOOD}\\letter {i}.txt'; item = find(os.path.basename(p))
     if not item: check('found the file in Explorer', False); shot('no-item'); break
-    carry(item, secs=[.8, .5, 1.2, .8, .35, .8][i], hold=[.4, .1, .6, .0, .0, .4][i], off=OFF[i])
-    time.sleep([4, 1.5, 6, .2, 1, 4][i]); shot(f'1{i}-fed')
+    n = min(i, 5); carry(item, secs=[.8, .5, 1.2, .8, .35, .8][n], hold=[.4, .1, .6, .0, .0, .4][n], off=OFF[n])
+    time.sleep([4, 1.5, 6, .2, 1, 3 + i * .117][n]); shot(f'1{i}-fed')
     check(f'letter {i} was eaten', not os.path.exists(p))
-    if i == 5:
+    if i >= 5:
+        # The rest of them by a click on what he says.
         at = words(); check('he says how to get it back', at is not None)
-        if at: move(*at); time.sleep(.2); button(True); time.sleep(.1); button(False)
+        if at: move(*at); time.sleep(.2); button(True); time.sleep(.05 + i % 3 * .09); button(False)
     else: belly(HOLD[i], SHAKE[i])
     time.sleep(2.6); back = os.path.exists(p) and hashlib.sha256(open(p, 'rb').read()).hexdigest() == made[p]
     check(f'letter {i} came back the same', back)
@@ -93,4 +94,14 @@ bx, by, *_ = where(); move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0)
 for _ in range(20): key(0x28)
 key(0x1B); time.sleep(.5)
 bx, by, *_ = where(); move(bx, by); time.sleep(.3); u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0); time.sleep(.8); key(0x54); time.sleep(.6); shot('31-tricks'); key(0x27); time.sleep(.4); shot('32-tricks'); key(0x28); key(0x0D); time.sleep(.45); shot('33-trick'); time.sleep(2)
+
+# He may be up in the air when somebody clicks.
+def his_menu():
+    h = u.FindWindowW('#32768', None); pid = w.DWORD(); u.GetWindowThreadProcessId(h, ctypes.byref(pid)); him = w.DWORD(); u.GetWindowThreadProcessId(u.FindWindowW('Blot', None), ctypes.byref(him))
+    return bool(h) and u.IsWindowVisible(h) and pid.value == him.value
+def right(): u.mouse_event(8, 0, 0, 0, 0); u.mouse_event(16, 0, 0, 0, 0)
+for n, late in enumerate([.15, .25, .35, .45, .55]):
+    bx, by, *_ = where(); move(bx, by); time.sleep(.4); right(); time.sleep(.8); key(0x54); time.sleep(.4); key(0x27); u.keybd_event(0x0D, 0, 0, 0); u.keybd_event(0x0D, 0, 2, 0)
+    time.sleep(late); top = where()[1]; right(); time.sleep(.6); shot(f'4{n}-in-the-air')
+    check(f'his menu opens {late} s into a hop, {round(by - top)} up', his_menu()); key(0x1B); key(0x1B); time.sleep(2.5)
 print(read('blot.txt')); print(read('settings.txt')); print('meals:', read('meals.txt')); print(len(fails), 'failed', fails); sys.exit(bool(fails))

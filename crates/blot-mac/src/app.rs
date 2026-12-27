@@ -589,7 +589,7 @@ impl App {
             self.smelling = true;
             self.blot.food_near(Some((p, Food::Other)));
         }
-        let touching = self.blot.touches(p) && self.aside_until.is_none();
+        let touching = self.blot.catches(p) && self.aside_until.is_none();
         POINTER.set(p);
         // A button already down over something else belongs to that something.
         let free = !self.senses.button;
@@ -602,7 +602,7 @@ impl App {
         if let Some(t) = &mut self.toy {
             t.catch(&self.blot, p, self.senses.button);
         }
-        self.bubble.catch(p, self.senses.button || self.aside_until.is_some());
+        self.bubble.catch(p, self.senses.button, self.aside_until.is_some());
     }
 
     pub(crate) fn on_body(&self, p: V2) -> bool {

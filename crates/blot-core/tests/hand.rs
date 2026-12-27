@@ -1,0 +1,91 @@
+//! A pointer that rests on him, and what he does under it.
+
+use blot_core::*;
+
+const DT: f32 = 1.0 / 60.0;
+
+fn awake() -> (Blot, Senses) {
+    let full = Rect::new(0.0, 0.0, 1536.0, 960.0);
+    let mut s = Senses {
+        screens: vec![Screen { full, work: Rect::new(0.0, 0.0, 1536.0, 912.0) }],
+        cursor: v(300.0, 200.0),
+        unix: 1.7e9,
+        ..Default::default()
+    };
+    let mut b = Blot::wake(Mind::new(4, 1.7e9), &s);
+    for _ in 0..240 {
+        tick(&mut b, &mut s);
+    }
+    b.strike(Act::Rest { dur: 60.0 });
+    s.cursor = b.position();
+    for _ in 0..60 {
+        tick(&mut b, &mut s);
+    }
+    assert!(b.touches(s.cursor));
+    (b, s)
+}
+
+fn tick(b: &mut Blot, s: &mut Senses) {
+    s.unix += DT as f64;
+    b.tick(DT, s);
+    b.events();
+}
+
+#[test]
+fn a_click_lands_on_him_whatever_trick_he_is_doing() {
+    let mut slipped = 0;
+    for trick in TRICKS {
+        let (mut b, mut s) = awake();
+        b.perform(trick);
+        tick(&mut b, &mut s);
+        for n in 0.. {
+            tick(&mut b, &mut s);
+            if !matches!(b.act, Act::Do { .. }) {
+                assert!(n > 30, "{trick:?} never happened");
+                break;
+            }
+            slipped += !b.touches(s.cursor) as usize;
+            assert!(b.catches(s.cursor), "{trick:?} got away after {n} frames");
+        }
+    }
+    assert!(slipped > 20, "nobody left the pointer behind, so this proves nothing");
+}
+
+#[test]
+fn he_feels_that_click() {
+    let (mut b, mut s) = awake();
+    b.perform(Trick::Hop);
+    while b.touches(s.cursor) {
+        tick(&mut b, &mut s);
+    }
+    s.button = true;
+    tick(&mut b, &mut s);
+    assert_eq!(b.kept(), Some(s.cursor), "the place is his until the press arrives");
+    b.button_down(s.cursor);
+    tick(&mut b, &mut s);
+    s.button = false;
+    b.button_up();
+    assert_eq!(b.act, Act::Poke);
+}
+
+#[test]
+fn the_place_is_free_again_once_he_or_the_hand_has_left() {
+    let (mut b, mut s) = awake();
+    let at = s.cursor;
+    b.strike(Act::Walk { to: at.x + 400.0, speed: 160.0 });
+    while b.touches(at) {
+        tick(&mut b, &mut s);
+    }
+    (0..24).for_each(|_| tick(&mut b, &mut s));
+    assert!(!b.catches(at), "he is gone and still in the way");
+
+    let (mut b, mut s) = awake();
+    let at = s.cursor;
+    b.perform(Trick::Hop);
+    while b.touches(at) {
+        tick(&mut b, &mut s);
+    }
+    s.cursor = at + v(-70.0, 0.0);
+    tick(&mut b, &mut s);
+    assert!(!b.catches(at) && !b.catches(s.cursor));
+}

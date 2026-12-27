@@ -30,6 +30,8 @@ const UNDISTURBED: f32 = 25.0;
 pub const UNDO_SECONDS: f32 = 20.0;
 /// A press this short is a click. While a file can come back any press is one.
 const CLICK: f32 = 0.7;
+/// A pointer that moves less than this is still in the same place.
+pub const SLIP: f32 = 8.0;
 /// How long a meal takes to be drawn in, and to go down once it is chewed.
 const SLURP: f32 = 0.95;
 const GULP: f32 = 0.24;
@@ -269,6 +271,8 @@ pub struct Blot {
     cursor: V2,
     cursor_v: V2,
     cursor_still: f32,
+    /// Where the pointer was when it was last on him, and for how long he has been gone from there.
+    hand: Option<(V2, f32)>,
     stroke: f32,
     stroke_dir: V2,
     turns: f32,
@@ -401,6 +405,7 @@ impl Blot {
             cursor: V2::ZERO,
             cursor_v: V2::ZERO,
             cursor_still: 9.0,
+            hand: None,
             stroke: 0.0,
             stroke_dir: V2::ZERO,
             turns: 0.0,
@@ -533,8 +538,30 @@ impl Blot {
         feet || ruff || limbs.iter().any(|l| l.distance(p) < grip) || touches_sail(&shot, &limbs, p, grip)
     }
 
+    /// Whether a click there is meant for him. He hops and leans out from under a
+    /// pointer that rests on him, and for a moment that place still counts as his.
+    pub fn catches(&self, p: V2) -> bool {
+        self.touches(p) || self.hand.is_some_and(|(q, _)| q.dist(p) < SLIP)
+    }
+
+    /// The place that is still his although he is not there right now.
+    pub fn kept(&self) -> Option<V2> {
+        self.hand.filter(|h| h.1 > 0.0).map(|h| h.0)
+    }
+
+    fn keep_hand(&mut self, over: bool, dt: f32) {
+        if over {
+            self.hand = Some((self.cursor, 0.0));
+            return;
+        }
+        let leaving = self.act.on_foot() || self.on == On::Air || matches!(self.act, Act::Mount { .. } | Act::Leap { .. } | Act::Peek { .. });
+        let stay = if leaving { 0.35 } else { 2.5 };
+        let at = self.cursor;
+        self.hand = self.hand.map(|(p, gone)| (p, gone + dt)).filter(|(p, gone)| *gone < stay && p.dist(at) < SLIP);
+    }
+
     pub fn button_down(&mut self, p: V2) {
-        if self.touches(p) {
+        if self.catches(p) {
             self.press_on(p);
         }
     }
@@ -1129,6 +1156,7 @@ impl Blot {
 
     fn feel_stroke(&mut self, d: V2, dt: f32, s: &Senses) {
         let over = !s.button && self.touches(self.cursor);
+        self.keep_hand(over, dt);
         let len = d.len();
         if over && len > 0.2 && len < 160.0 {
             let dir = d.norm();

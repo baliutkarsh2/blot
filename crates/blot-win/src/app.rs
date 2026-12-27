@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use blot_core::blot::UNDO_SECONDS;
+use blot_core::blot::{SLIP, UNDO_SECONDS};
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::{talk, v, Act, Blot, Event, Food, On, Prank, Rect, Senses, Shape, Sound, Talk, Trick, PRANKS, TRICKS, V2};
@@ -672,7 +672,10 @@ impl App {
         lap(Some(3));
         let him = self.talk.shown().and_then(|_| talk::outline(&self.canvas));
         if let Some(r) = self.net() {
-            self.halo(k, r * k);
+            self.halo(self.blot.position() * k, r * k);
+        }
+        if let Some(p) = self.blot.kept() {
+            self.halo(p * k, SLIP * k);
         }
         self.sprite.show(&self.canvas);
         lap(Some(4));
@@ -738,7 +741,8 @@ impl App {
         let near = |s: &&blot_core::Screen| v(c.x.clamp(s.full.x0, s.full.x1), c.y.clamp(s.full.y0, s.full.y1)).dist(c);
         let Some(s) = self.senses.screens.iter().min_by(|a, b| near(a).total_cmp(&near(b))) else { return b.hide() };
         let room = Rect::new(s.full.x0 * k, s.full.y0 * k, s.full.x1 * k, s.full.y1 * k);
-        b.draw(self.talk.shown(), him, room, k, self.senses.button);
+        let press = self.senses.button.then_some(self.senses.cursor * k);
+        b.draw(self.talk.shown(), him, room, k, press);
     }
 
     /// Says hello once, when he has settled and someone is there to see it.
@@ -783,8 +787,7 @@ impl App {
 
     /// The air around Blot catches what is dragged there too. One step of alpha
     /// out of 255 cannot be seen but can be dropped on.
-    fn halo(&mut self, k: f32, r: f32) {
-        let c = self.blot.position() * k;
+    fn halo(&mut self, c: V2, r: f32) {
         let old = std::mem::take(&mut self.canvas);
         let x0 = old.x.min((c.x - r) as i32);
         let y0 = old.y.min((c.y - r) as i32);

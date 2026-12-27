@@ -50,6 +50,14 @@ for _ in $(seq 60); do grep -q 'on Floor act Rest\|on Edge.*act Rest' "$play/log
 pid=$(pgrep -x BlotTest | tail -1)
 open -a Finder; sleep 1; busy "Before" 4
 
+echo "-- A click while he is up in the air"
+for late in 0 .08 .16 .24; do
+    read -r _ x y _ <<< "$(grep '^now.*act Rest' "$play/log.txt" | tail -1)"
+    "$hands" move "$x" "$y"; sleep .4; say "pick 50" "$late"; "$hands" right "$x" "$y"; sleep .5
+    ok "his menu opens, $(grep '^now' "$play/log.txt" | tail -1 | cut -d' ' -f3) and not $y" '"$hands" windows BlotTest | awk "\$2 == 101 { n = 1 } END { exit !n }"'
+    event 'key code 53'; sleep 2
+done
+
 echo "-- Through his own menu"
 menu 30-menu; shot 31-everyone; now
 ok "the window has the keyboard" '[[ $(now) == *"key true active true"* ]]'

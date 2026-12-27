@@ -61,10 +61,10 @@ impl Bubble {
         self.place.is_some_and(|r| r.contains(p))
     }
 
-    /// A file on its way to somewhere never stops at his words.
-    pub fn catch(&mut self, p: V2, button: bool) {
-        let on = !button && self.touches(p);
-        self.panel.catch(on);
+    /// A file on its way to somewhere never stops at his words, and scrolling goes
+    /// to the page below. A press that began on them is a click.
+    pub fn catch(&mut self, p: V2, button: bool, scrolls: bool) {
+        self.panel.catch(!scrolls && self.touches(p) && (!button || self.panel.catching()));
     }
 
     pub fn hide(&mut self) {

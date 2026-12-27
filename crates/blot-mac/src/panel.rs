@@ -261,6 +261,10 @@ impl Panel {
         }
     }
 
+    pub fn catching(&self) -> bool {
+        self.catching
+    }
+
     pub fn to_front(&self) {
         self.win.setLevel(NSStatusWindowLevel);
         if self.visible {

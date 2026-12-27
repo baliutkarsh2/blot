@@ -224,7 +224,7 @@ pub extern "C" fn sound_len() -> usize {
 
 #[no_mangle]
 pub extern "C" fn touches(x: f32, y: f32) -> bool {
-    with(|b, _| b.touches(v(x, y)))
+    with(|b, _| b.catches(v(x, y)))
 }
 
 #[no_mangle]
