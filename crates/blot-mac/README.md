@@ -38,8 +38,8 @@ bash crates/blot-mac/bundle.sh release
 Make a folder on the desktop with a few copies in it and use only those at first.
 
 1. Drag a file onto Blot. It should open its mouth, eat the file, and the file should be in the Trash.
-2. Click its belly within twenty seconds. The file should be back where it was. This is the test that matters most, because macOS guards the Trash. It worked on GitHub's Macs, but their settings are looser than those of a normal Mac.
-3. If it refuses, the file is still safe in the Trash. The menu will say so. Write down what the menu said.
+2. Click its belly within twenty seconds. The file should be back where it was. This is the test that matters most, because macOS guards the Trash. GitHub's Macs leave it open, so `trial/guard.sh` pretends that it is shut.
+3. Feed it another file, wait two minutes and get that one back from the menu. macOS may ask whether Blot may control Finder. Say yes, and the file should come back. Then try it once more with no. The file should stay in the Trash and the menu should say so.
 4. Eat a file from Downloads, one from Documents and one from iCloud Drive. macOS may ask for permission the first time. Then try one that iCloud Drive shows with a little cloud. Blot should refuse it, because it is not on the Mac.
 5. Drop a folder. It should ask, and eat it only the second time.
 6. Drop a locked file, an app from Applications, and a file from a network drive. It should refuse all three and leave them alone.
@@ -80,7 +80,7 @@ Make a folder on the desktop with a few copies in it and use only those at first
 
 ## What is not on the Mac yet
 
-Blot dances here, but not on the beat. Hearing what a Mac plays needs the permission for recording sound, and Blot asks for no permissions. It knows when Music, Spotify or another music program is playing and keeps a beat of its own. Music in a browser does not count, because it could just as well be a film or a call.
+Blot dances here, but not on the beat. Hearing what a Mac plays needs the permission for recording sound, and Blot does not ask for that. It knows when Music, Spotify or another music program is playing and keeps a beat of its own. Music in a browser does not count, because it could just as well be a film or a call.
 
 There are two reasons why the permission is not even offered. macOS never tells a program that the answer was no, it only hands over silence. And because Blot is not signed with a paid Apple account, macOS would most likely ask again after every update.
 
@@ -88,7 +88,7 @@ When the time to focus is over, Blot cheers and the menu says so. There is no no
 
 ## What it does without
 
-It asks for no permissions, so there are things it cannot do.
+It asks for almost no permissions, so there are things it cannot do. macOS itself may ask about your folders when you feed it a file from there, and about Finder when you want an older meal back.
 
 macOS only tells apps with Accessibility access when a window moves. Blot looks for itself about four times a second, on every frame while you drag something, and on every frame at the one window it stands on.
 
@@ -101,5 +101,7 @@ It learns that a key was pressed from a clock that macOS keeps for everyone. Tha
 It reads the name of the app that owns each window and never the title.
 
 Files in Google Drive, Dropbox and similar folders are refused for now, because those services keep a bin of their own and Blot could not promise to bring the file back. Files that are only in iCloud and not on the Mac are refused as well.
+
+macOS may refuse when Blot wants to take a file out of the Trash, even one it has put there. That is why a copy of the last meal waits in the Belly folder for a minute. On the disks that Macs use such a copy is made at once and takes no room. Other disks cannot do that, and there Blot goes without. For older meals it asks Finder, which may always open the Trash.
 
 Names in the Trash are used again once it is emptied. Blot remembers when each file was made, so it never brings back a stranger with the same name.

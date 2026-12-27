@@ -30,6 +30,8 @@ You can open all four and read them.
 
 Blot moves a file to the Recycle Bin or the Trash and does nothing else with it. It looks at the name, the size and the kind of file, and never opens it to read what is inside. For a folder it also adds up the size of what is in it.
 
+A Mac can forbid a program to take anything out of the Trash, even something it has put there itself. So on a Mac, Blot keeps a copy of what it has just eaten in its own folder for one minute. If you want the file back and macOS says no, you get that copy and the other one stays in the Trash. After the minute the copy is gone. If you want something back later than that and macOS says no again, Blot asks Finder to do it, and macOS asks you first whether that is all right.
+
 If you hold a file from a network drive over Blot, the system may contact that drive to look the file up. Blot then refuses to eat it.
 
 ## Clips
