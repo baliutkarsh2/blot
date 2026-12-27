@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Blot, a little pet that lives on your screen</title>
-<meta name="description" content="Blot walks along the edges of your windows, naps on your terminal and eats the files you are done with. Free and open source for Windows.">
+<meta name="description" content="Blot walks along the edges of your windows, naps on your terminal and eats the files you are done with. Free and open source for Windows and Mac.">
 <link rel="canonical" href="https://baliutkarsh2.github.io/blot/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Blot, a little pet that lives on your screen">
-<meta property="og:description" content="It walks along your windows, naps on your terminal and eats the files you are done with. Free and open source for Windows.">
+<meta property="og:description" content="It walks along your windows, naps on your terminal and eats the files you are done with. Free and open source for Windows and Mac.">
 <meta property="og:url" content="https://baliutkarsh2.github.io/blot/">
 <meta property="og:image" content="https://baliutkarsh2.github.io/blot/card.png">
 <meta property="og:image:width" content="1200">
@@ -39,8 +39,8 @@
   <h1><span data-line>A little pet</span> <span data-line>that lives on</span> <span data-line>your screen</span></h1>
   <div class="pitch">
     <p>Blot walks along the edges of your windows, falls off when you close one and naps on your terminal. Drop a file on it and it eats the file, which waits in your Recycle Bin in case you change your mind.</p>
-    <a class="get" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Download for Windows</a>
-    <p class="small" id="needs">Free and open source. Made for Windows 11.</p>
+    <div class="gets"><a class="get" data-for="windows" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Download for Windows</a><a class="get" data-for="mac" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg">Download for Mac</a></div>
+    <p class="small">Free and open source. For Windows 11 and for Macs.</p>
     <button class="plain" id="wake" type="button" hidden>Wake it up</button>
   </div>
   <div class="files" id="files" aria-hidden="true"><p id="hint">Drag one onto it</p></div>
@@ -79,7 +79,7 @@
 <section class="never">
   <h2><span data-line>What it will never do</span></h2>
   <dl>
-    <div><dt>Lose a file</dt><dd>What it eats only ever moves to your Recycle Bin. Press its belly within ten seconds and it hands the file straight back. Anything Windows could not put in the bin, it spits out.</dd></div>
+    <div><dt>Lose a file</dt><dd>What it eats only ever moves to your Recycle Bin, or to the Trash on a Mac. Press its belly within ten seconds and it hands the file straight back. Anything that cannot go in the bin, it spits out.</dd></div>
     <div><dt>Read what you type</dt><dd>It perks up when a key goes down and has no idea which one it was. It knows which programs are open, so that it can find your terminal, and never looks at their titles or at what is inside them.</dd></div>
     <div><dt>Go online</dt><dd>There is no account, no tracking and nothing to sign up for. Everything it remembers stays in one small folder on your computer.</dd></div>
     <div><dt>Get in the way</dt><dd>It takes up no more room than its own body, and a click beside it goes to whatever is there. It hides during games, films and presentations, and it behaves while you are typing or on a call.</dd></div>
@@ -88,22 +88,39 @@
 
 <section class="install" id="get">
   <h2><span data-line>Bring it home</span></h2>
-  <ol>
-    <li><strong>Download and open it.</strong> <a href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Blot-Setup.exe</a> is one small file and needs no administrator.</li>
-    <li><strong>Windows will hesitate.</strong> A blue box says it protected your PC, because Blot is new and does not have a paid signature yet. Press <em>More info</em>, then <em>Run anyway</em>.</li>
-    <li><strong>It hatches.</strong> From then on it wakes up with your computer. Right click it to change that, to turn on sound or to turn it into something else.</li>
-  </ol>
-  <figure class="warning" data-ledge data-card="warning">
-    <p><strong>Windows protected your PC</strong></p>
-    <p>An unrecognised app was kept from starting. <u>More info</u></p>
-    <p class="keys"><span>Run anyway</span><span>Don't run</span></p>
-    <figcaption>Roughly what you will see. Run anyway only shows up after you press More info.</figcaption>
-  </figure>
-  <a class="get" href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Download for Windows</a>
+  <div class="switch" id="switch" role="group" aria-label="Your computer" hidden>
+    <button type="button" data-pick="windows">On Windows</button><button type="button" data-pick="mac">On a Mac</button>
+  </div>
+  <div class="way" data-way="windows">
+    <ol>
+      <li><strong>Download and open it.</strong> <a href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe">Blot-Setup.exe</a> is one small file and needs no administrator.</li>
+      <li><strong>Windows will hesitate.</strong> A blue box says it protected your PC, because Blot is new and does not have a paid signature yet. Press <em>More info</em>, then <em>Run anyway</em>.</li>
+      <li><strong>It hatches.</strong> From then on it wakes up with your computer. Right click it to change that, to turn on sound or to turn it into something else.</li>
+    </ol>
+    <figure class="warning" data-ledge data-card="warning">
+      <p><strong>Windows protected your PC</strong></p>
+      <p>An unrecognised app was kept from starting. <u>More info</u></p>
+      <p class="keys"><span>Run anyway</span><span>Don't run</span></p>
+      <figcaption>Roughly what you will see. Run anyway only shows up after you press More info.</figcaption>
+    </figure>
+  </div>
+  <div class="way" data-way="mac">
+    <ol>
+      <li><strong>Download it and drag it into Applications.</strong> <a href="https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg">Blot-Mac.dmg</a> works on Apple chips and on Intel.</li>
+      <li><strong>Your Mac will hesitate.</strong> Open Blot once and press <em>Done</em> when it is stopped, because it does not have a paid signature yet. Then open System Settings, go to <em>Privacy &amp; Security</em>, scroll down and press <em>Open Anyway</em>.</li>
+      <li><strong>It hatches.</strong> From then on it wakes up with your Mac. Right click it to change that, to turn on sound or to turn it into something else.</li>
+    </ol>
+    <figure class="warning mac" data-ledge data-card="warning">
+      <p><strong>Security</strong></p>
+      <p>Blot was blocked to protect your Mac.</p>
+      <p class="keys"><span>Open Anyway</span></p>
+      <figcaption>Roughly what you will see at the bottom of Privacy &amp; Security. It is there for about an hour after you tried to open Blot.</figcaption>
+    </figure>
+  </div>
   <dl class="notes">
     <div><dt>Check the file</dt><dd>Every release lists its <a href="https://github.com/baliutkarsh2/blot/releases/latest">checksums</a>, and GitHub builds it from the public code.</dd></div>
-    <div><dt>Say goodbye</dt><dd>Remove it in Windows Settings under Apps. It asks whether to keep its memories.</dd></div>
-    <div><dt>On a Mac</dt><dd>There is a Mac version in the code, but nobody has tried it on a real Mac yet, so there is no download.</dd></div>
+    <div><dt>Say goodbye</dt><dd>On Windows, remove it in Settings under Apps. On a Mac, quit it and drag it to the Trash.</dd></div>
+    <div><dt>Something odd</dt><dd>Blot is young, and on a Mac younger still. If it does something it should not, <a href="https://github.com/baliutkarsh2/blot/issues">tell us</a> and we will look into it.</dd></div>
   </dl>
 </section>
 </main>

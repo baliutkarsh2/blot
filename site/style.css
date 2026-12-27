@@ -67,6 +67,9 @@ h1 span { display: block; width: fit-content; white-space: nowrap; }
 }
 .get:hover { transform: translateY(-2px) scale(1.015); }
 .get:active { transform: translateY(1px) scale(.985); }
+.gets { display: flex; flex-wrap: wrap; gap: 12px; width: max-content; max-width: calc(100vw - 2 * var(--edge)); }
+[data-on="mac"] .get[data-for="mac"] { order: -1; }
+[data-on="mac"] .get[data-for="windows"], [data-on="windows"] .get[data-for="mac"] { background: none; color: var(--ink); box-shadow: inset 0 0 0 3px var(--ink); }
 .plain {
   padding: 9px 16px 10px; border: 2px solid currentColor; border-radius: 12px;
   background: none; font-weight: 600; font-size: 16px; line-height: 1.2;
@@ -125,20 +128,26 @@ dt { font-size: 27px; line-height: 1.1; margin-bottom: 10px; }
 .never dt { color: #fff; }
 dd { margin: 0; max-width: 33em; }
 
-.install { padding: 130px var(--edge) 110px; display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 64px; }
-.install > * { grid-column: 1 / -1; justify-self: start; }
-.install ol { grid-column: 1; }
-.warning { grid-column: 2; align-self: center; margin: 56px 0 40px; padding: 26px 26px 20px; background: #1d5fbf; color: #fff; display: grid; gap: 16px; font-size: 16px; }
+.install { padding: 130px var(--edge) 110px; }
+.switch { display: inline-flex; gap: 4px; margin-top: 44px; padding: 5px; border-radius: 16px; background: var(--blotter-deep); }
+.switch[hidden] { display: none; }
+.switch button { padding: 9px 20px 10px; border: 0; border-radius: 12px; background: none; font-weight: 600; }
+.switch button[aria-pressed="true"] { background: var(--ink); color: var(--blotter); }
+.way { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 64px; align-items: center; }
+[data-on="mac"] [data-way="windows"], [data-on="windows"] [data-way="mac"] { display: none; }
+.warning { margin: 56px 0 40px; padding: 26px 26px 20px; background: #1d5fbf; color: #fff; display: grid; gap: 16px; font-size: 16px; }
 .warning strong { font-size: 22px; font-weight: 400; }
 .warning .keys { display: flex; justify-content: flex-end; gap: 10px; }
 .warning .keys span { padding: 5px 18px; border: 2px solid #fff; }
 .warning figcaption { margin: 4px -26px -20px; padding: 12px 26px 14px; background: var(--ink); color: var(--rim); font-size: 15px; }
-.install ol { margin: 56px 0 40px; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 26px; max-width: 760px; }
+.install ol { margin: 40px 0; padding: 0; list-style: none; counter-reset: step; display: grid; gap: 26px; max-width: 760px; }
 .install li { counter-increment: step; padding-left: 68px; position: relative; font-size: 20px; }
 .install li::before { content: counter(step); position: absolute; left: 0; top: -.06em; font: 400 48px/1 var(--fat); }
 .install li strong { display: block; }
 .install em { font-style: normal; font-weight: 700; }
-.install .notes { justify-self: stretch; }
+.warning.mac { background: var(--sheet); color: var(--ink); border-radius: 14px; overflow: hidden; }
+.warning.mac strong { font-weight: 700; }
+.warning.mac .keys span { border: 0; border-radius: 7px; background: #e6e3ea; }
 .notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 32px 40px; margin: 88px 0 0; font-size: 16px; }
 .notes dt { font-size: 21px; }
 
@@ -152,8 +161,8 @@ footer {
   .files p { text-align: left; left: 6px; top: 108px; bottom: auto; }
 }
 @media (max-width: 960px) {
-  .install ol, .warning { grid-column: 1 / -1; }
-  .warning { margin: 70px 0 44px; }
+  .way { grid-template-columns: minmax(0, 1fr); }
+  .warning { margin: 60px 0 0; }
   .install ol { margin-bottom: 0; }
 }
 @media (max-width: 760px) {

@@ -73,7 +73,7 @@ function measure() {
   ledges = [];
   // The numbers stay the same when a card goes away, so that it knows what it stands on.
   all('[data-ledge]').forEach((card, i) => {
-    if (card.classList.contains('gone')) return;
+    if (card.classList.contains('gone') || !card.offsetParent) return;
     const r = card.getBoundingClientRect();
     ledges.push({ id: i + 1, name: card.dataset.card, x0: r.left + scrollX, x1: r.right + scrollX, y0: r.top + scrollY, y1: r.bottom + scrollY });
   });
@@ -331,6 +331,17 @@ function report() {
   if ($('#learned').textContent !== line) $('#learned').textContent = line;
 }
 
+// Which computer to talk about
+
+function choose(which) {
+  document.documentElement.dataset.on = which;
+  for (const b of all('[data-pick]')) b.setAttribute('aria-pressed', b.dataset.pick === which);
+  stale = awake = true;
+}
+for (const b of all('[data-pick]')) b.onclick = () => choose(b.dataset.pick);
+$('#switch').hidden = false;
+choose(/Mac/.test(navigator.userAgent) ? 'mac' : 'windows');
+
 // Living
 
 let last = 0, due = 0, saved = 0;
@@ -379,7 +390,6 @@ function frame(now) {
 }
 
 await document.fonts.ready;
-if (!/Windows/.test(navigator.userAgent)) $('#needs').textContent = 'Free and open source. You will need a computer with Windows 11.';
 layFiles();
 hang();
 measure();
