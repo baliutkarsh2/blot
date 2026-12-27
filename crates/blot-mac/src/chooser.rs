@@ -67,6 +67,8 @@ struct Open {
     pace: Pace,
     search: Option<Retained<NSSearchField>>,
     knobs: Option<Retained<NSArray>>,
+    /// Where the pointer was on the screen the last time it counted.
+    hand: NSPoint,
     #[cfg(feature = "puppet")]
     cost: strings::Cost,
 }
@@ -133,6 +135,7 @@ define_class!(
                 53 => Key::Escape,
                 _ => return if mixing { unsafe { msg_send![super(self), keyDown: e] } } else { type_on(self, e) },
             };
+            hand_moved();
             change(|s| s.key(key));
         }
         /// There is no menu bar to do this for an app without a Dock icon.
@@ -219,7 +222,7 @@ define_class!(
         }
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _: &NSEvent) {
-            change(|s| s.point(None));
+            change(|s| if !s.keys { s.point(None) });
         }
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, e: &NSEvent) {
@@ -285,7 +288,9 @@ impl Board {
 
     fn point_at(&self, e: &NSEvent) {
         let p = self.place(e);
-        change(|s| s.point(Some(p)));
+        if hand_moved() {
+            change(|s| s.point(Some(p)));
+        }
     }
 
     /// One for everything that can be pressed. They stay the same until something
@@ -428,6 +433,7 @@ fn obey(what: Sel) -> bool {
         (sel!(cancelOperation:), Key::Escape),
     ];
     let Some((_, key)) = keys.into_iter().find(|k| k.0 == what) else { return false };
+    hand_moved();
     change(|s| s.key(key));
     true
 }
@@ -573,6 +579,7 @@ pub fn open(mtm: MainThreadMarker, worn: &'static Shape, near: V2, work: Rect, t
         pace: Pace::Still,
         search: None,
         knobs: None,
+        hand: NSEvent::mouseLocation(),
         #[cfg(feature = "puppet")]
         cost: strings::Cost::default(),
     };
@@ -652,8 +659,16 @@ fn restyle() {
     wake();
 }
 
+/// macOS also says the pointer came by when only the page moved below it. That
+/// must not take away what somebody just picked with the keys.
+fn hand_moved() -> bool {
+    let p = NSEvent::mouseLocation();
+    with(|o| std::mem::replace(&mut o.hand, p) != p || !o.sheet.keys).unwrap_or(false)
+}
+
 fn typed() {
     if let Some(text) = field().map(|f| f.stringValue().to_string()) {
+        hand_moved();
         change(|s| s.find(&text));
     }
 }

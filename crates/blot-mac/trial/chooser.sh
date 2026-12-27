@@ -59,6 +59,11 @@ event 'keystroke "ow"'; sleep .7; shot 32-found; ok "it finds the owl" '[[ $(now
 event 'key code 36'; sleep 2.5; shot 33-owl; ok "Return turns him into it" '[ "$(shape)" = Owl ]'
 event 'key code 53'; sleep .3; event 'keystroke "zzz"'; sleep .5; shot 34-nobody; ok "nobody is called zzz" '[[ $(now) == *"shown 0 "* ]]'
 event 'key code 53'; sleep .6; ok "Escape shows everyone again" '[[ $(now) == *"shown 90"* ]]'
+good=0; for who in Cat Puppy Hamster Mouse; do
+    read -r x y <<< "$(where "$who")"; "$hands" move "$x" "$y"; sleep .4; event 'keystroke "ow"'; sleep .9
+    [[ $(now) == *"hot Tile"*"shown "?" "* ]] && good=$((good + 1)); event 'key code 53'; sleep .5
+done
+ok "a pointer that rests on the page does not take it away" '[ "$good" = 4 ]'
 event 'key code 125'; event 'key code 124'; sleep .5; shot 35-arrows
 
 echo "-- The mouse"

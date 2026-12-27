@@ -46,7 +46,7 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.macs || '["macos-15"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
@@ -54,7 +54,7 @@ jobs:
           name: blot-mac
           path: got
       - run: ditto -x -k got/BlotTest.zip got && bash crates/blot-mac/trial/trial.sh got/Blot-Mac.dmg got/BlotTest.app trial
-        timeout-minutes: 16
+        timeout-minutes: 26
       - uses: actions/upload-artifact@v7
         if: always()
         with:
