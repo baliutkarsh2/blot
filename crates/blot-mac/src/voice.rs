@@ -17,24 +17,11 @@ pub struct Voice {
     made: HashMap<(Sound, u64), Option<Retained<NSSound>>>,
     turn: u64,
     pitch: f32,
-    silence: Option<Retained<NSSound>>,
     /// How many sounds macOS took and how many it did not.
     pub played: [u32; 2],
 }
 
 impl Voice {
-    /// He may have something to say in a moment. A sleeping speaker swallows the
-    /// start of it, so it plays some silence first. That ends by itself.
-    pub fn ready(&mut self) {
-        if self.silence.is_none() {
-            let wav = NSData::with_bytes(&sound::file(&vec![0; sound::RATE as usize * 8]));
-            self.silence = NSSound::initWithData(NSSound::alloc(), &wav);
-        }
-        if let Some(n) = self.silence.as_ref().filter(|n| !n.isPlaying()) {
-            n.play();
-        }
-    }
-
     pub fn say(&mut self, s: Sound, pitch: f32) {
         self.turn = (self.turn + 1) % 4;
         let turn = self.turn;
