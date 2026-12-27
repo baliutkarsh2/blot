@@ -3,12 +3,15 @@
 
 use std::cell::RefCell;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use block2::RcBlock;
 use blot_core::{shapes, v, V2};
+use objc2_foundation::NSRunLoop;
 
 use crate::app::{post, App, Msg};
+use crate::chooser;
 use crate::menu::{Item, Pick};
 use crate::{book, ears};
 
@@ -22,9 +25,13 @@ struct Strings {
 
 thread_local!(static S: RefCell<Strings> = RefCell::default());
 
-fn say(app: &App, text: &str) {
-    let log = std::fs::OpenOptions::new().create(true).append(true).open(app.store.home.join("log.txt"));
+fn write(home: &Path, text: &str) {
+    let log = std::fs::OpenOptions::new().create(true).append(true).open(home.join("log.txt"));
     let _ = log.and_then(|mut f| writeln!(f, "{text}"));
+}
+
+fn say(app: &App, text: &str) {
+    write(&app.store.home, text);
 }
 
 fn tell(items: &[Item], out: &mut Vec<String>) {
@@ -32,8 +39,8 @@ fn tell(items: &[Item], out: &mut Vec<String>) {
         match i {
             Item::Note(s) => out.push(format!("note {s}")),
             Item::Do(p, s) => out.push(format!("{} {s}", p.tag())),
-            Item::Check(p, s, on) if !matches!(p, Pick::Shape(_)) => out.push(format!("{} {s} {on}", p.tag())),
-            Item::More(s, inner) if s != "Turn into" => tell(inner, out),
+            Item::Check(p, s, on) => out.push(format!("{} {s} {on}", p.tag())),
+            Item::More(_, inner) => tell(inner, out),
             _ => {}
         }
     }
@@ -83,6 +90,11 @@ pub(crate) fn act(app: &mut App) {
                 if let Some(n) = shapes::all().iter().position(|s| s.name == rest) {
                     post(Msg::Pick(Pick::Shape(n)));
                 }
+            }
+            "chooser" => {
+                let (home, rest) = (app.store.home.clone(), rest.to_string());
+                let block = RcBlock::new(move || chooser::strings::order(&rest, |text| write(&home, text)));
+                unsafe { NSRunLoop::mainRunLoop().performBlock(&block) };
             }
             "nap" => app.blot.nap(),
             // He would like to dance, if there is music.

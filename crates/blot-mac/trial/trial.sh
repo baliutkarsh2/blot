@@ -195,6 +195,9 @@ cp "$play/log.txt" "$out/strings.txt"
 
 t "The diary and the music"; bash "$here/diary.sh" "$test_app" "$out" "$hands"
 
+t "The window where he becomes somebody else"
+bash "$here/chooser.sh" "$test_app" "$hands" "$out"
+
 t "Crash reports"
 ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -i blot || echo none
 cp ~/Library/Logs/DiagnosticReports/*lot* "$out/" 2>/dev/null

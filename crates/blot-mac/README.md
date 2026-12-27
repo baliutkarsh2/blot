@@ -64,6 +64,7 @@ Make a folder on the desktop with a few copies in it and use only those at first
 5. Plug in a second screen, above and beside the first, with a different sharpness.
 6. Look at the area under the menu bar and the notch. Blot should treat it as the ceiling.
 7. Compare its colours with the pictures drawn by `blot-lab`.
+8. Open Turn into something else, scroll, type a name and make a mix, once in light and once in dark mode. Then turn on VoiceOver and let it read a few creatures.
 
 ## Check the rest
 
@@ -82,8 +83,6 @@ Make a folder on the desktop with a few copies in it and use only those at first
 Blot dances here, but not on the beat. Hearing what a Mac plays needs the permission for recording sound, and Blot asks for no permissions. It knows when Music, Spotify or another music program is playing and keeps a beat of its own. Music in a browser does not count, because it could just as well be a film or a call.
 
 There are two reasons why the permission is not even offered. macOS never tells a program that the answer was no, it only hands over silence. And because Blot is not signed with a paid Apple account, macOS would most likely ask again after every update.
-
-The table where you mix creatures yourself is missing. The menu has a surprise mix instead, and a creature somebody else mixed can be worn by writing its recipe into `settings.txt`.
 
 When the time to focus is over, Blot cheers and the menu says so. There is no notification.
 

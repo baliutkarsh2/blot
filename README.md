@@ -20,7 +20,7 @@ Blot wakes up with your computer. You can turn that off in its menu. To remove i
 
 There is a Mac version too. Download [Blot-Mac.dmg](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg), drag Blot into Applications and open it there. It needs macOS 14 or later. The Mac will stop it the first time, for the same reason. Press Done, open System Settings, go to Privacy & Security, scroll down and press Open Anyway.
 
-The Mac version is younger. It dances when Music, Spotify or another music program plays, but it cannot hear the beat, so it keeps its own. You can get a surprise mix but not choose the parts yourself.
+It does everything there that it does on Windows, with one difference. It dances when Music, Spotify or another music program plays, but a Mac does not let it hear the beat without a permission, so it keeps a beat of its own.
 
 ## Living with it
 

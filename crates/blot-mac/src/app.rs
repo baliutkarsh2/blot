@@ -32,7 +32,7 @@ use crate::store::{Pantry, Settings, Store};
 use crate::trash::{self, Job, Reply, Stomach};
 use crate::toy::Toy;
 use crate::voice::Voice;
-use crate::{book, eyes, hotkey, place};
+use crate::{book, chooser, eyes, hotkey, place};
 
 /// How far away Blot notices that a file is coming and opens its mouth.
 const HALO: f32 = 74.0;
@@ -50,6 +50,7 @@ pub enum Msg {
     Scrolled,
     Call,
     Pick(Pick),
+    Wear(&'static Shape),
     ScreenOff(bool),
     Away(bool),
     Display,
@@ -72,6 +73,11 @@ pub fn post(m: Msg) {
 /// waits for an answer goes through here.
 fn later(f: impl Fn() + 'static) {
     unsafe { NSRunLoop::mainRunLoop().performBlock(&RcBlock::new(f)) };
+}
+/// Leaves a message and has it read at once. Nothing of his may be borrowed here.
+pub fn tell(m: Msg) {
+    post(m);
+    pulse();
 }
 pub fn pointer() -> V2 {
     POINTER.get()
@@ -118,6 +124,7 @@ define_class!(
         }
         #[unsafe(method(applicationWillTerminate:))]
         fn leaving(&self, _: &NSNotification) {
+            chooser::hurry();
             with_app(|a| a.leave());
         }
     }
@@ -691,6 +698,12 @@ impl App {
                 self.blot.perform(Trick::Wave);
             }
             Msg::Pick(p) => self.pick(p),
+            Msg::Wear(s) => {
+                self.away_until = None;
+                if s != self.blot.shape() {
+                    self.become_a(s);
+                }
+            }
             Msg::ScreenOff(b) => self.screen_off = b,
             Msg::Away(b) => self.elsewhere = b,
             Msg::Display => {
@@ -827,7 +840,6 @@ impl App {
                 _ => Login::Homeless,
             },
             away: self.away_until.is_some(),
-            shape: self.settings.shape,
             who: diary.who(),
             named: !diary.name.is_empty(),
             occasion: diary.occasion(),
@@ -904,6 +916,11 @@ impl App {
                 }
             }
             Pick::Surprise => self.become_a(Recipe::random(self.now() as u32).shape()),
+            Pick::Shapes => {
+                let (mtm, near, worn, tall) = (self.mtm, self.blot.position(), self.settings.shape, self.eyes.tall);
+                let work = self.senses.screen_at(near).work;
+                later(move || chooser::open(mtm, worn, near, work, tall));
+            }
             Pick::Diary => {
                 let (mtm, near, tall) = (self.mtm, self.blot.position(), self.eyes.tall);
                 let (diary, clips) = (self.blot.mind.diary.clone(), self.store.clips());
@@ -933,6 +950,7 @@ impl App {
         self.settings.shape = s;
         self.store.save_settings(self.settings);
         self.blot.turn_into(s);
+        chooser::worn(s);
     }
 
     /// Starts with the Mac from the first day. Only once, so whoever turns it off
