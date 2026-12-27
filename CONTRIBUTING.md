@@ -37,6 +37,6 @@ On Windows, run them for `blot-win` as well. Some of those tests put small files
 
 Keep the code short and easy to read. If you change how something looks or moves, add a picture from before and after.
 
-Blot makes a few promises to the people it lives with, and no change may break them. It touches only the files dropped on it, it can always give them back, it never takes over the mouse or the keyboard, and it never goes online.
+Blot makes a few promises to the people it lives with, and no change may break them. It touches only the files dropped on it, it puts them in the bin and never deletes them for good, it never takes over the mouse or the keyboard, and it never goes online.
 
 By sending a change you agree that it can be shared under the MIT licence that Blot uses.

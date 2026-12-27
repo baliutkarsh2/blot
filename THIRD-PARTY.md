@@ -2,7 +2,7 @@
 
 Blot is built on the open source code listed here. Every part of it may be used, changed and passed on, and Blot uses it under the MIT licence wherever there is a choice.
 
-The Windows and web lists were read from the finished programs. The Mac list comes from the list of things it is built from, so it may name a few that are left out in the end.
+The Windows and web lists were read from the finished programs. The Mac list comes from the list of things it is built from, so it may name a few that are left out in the end. The packages whose names start with objc2, together with block2 and dispatch2, come without a licence file, so their notice was taken from the project they are published from.
 
 | Name | Version | Licence offered | Used in |
 |---|---|---|---|
@@ -20,6 +20,7 @@ The Windows and web lists were read from the finished programs. The Mac list com
 | gimli | 0.34.0 | MIT OR Apache-2.0 | Mac |
 | object | 0.40.0 | MIT OR Apache-2.0 | Mac |
 | memchr | 2.8.3 | MIT OR Unlicense | Mac |
+| adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | Mac |
 | bitflags | 2.13.2 | MIT OR Apache-2.0 | Mac |
 | libc | 0.2.192 | MIT OR Apache-2.0 | Mac |
 | block2 | 0.6.2 | MIT | Mac |
@@ -63,6 +64,7 @@ Copyright (c) 2017-2024 oyvindln
 Copyright (c) 2018 Jorge Aparicio
 Copyright (c) 2019 The Crossbeam Project Developers
 Copyright (c) 2020 Frommi
+Copyright (C) Jonas Schievink
 Copyright (c) Microsoft Corporation.
 Copyright (c) The Rust Project Developers
 Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC

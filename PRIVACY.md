@@ -9,7 +9,7 @@ Blot needs to know a little about your screen to live on it.
 * Where your windows are and which program each one belongs to. It never reads their titles or what is in them.
 * Where the mouse is and whether a button is held down.
 * That you are typing. It works this out from the time of the last input and cannot tell which key it was.
-* Whether some program is using the microphone, so it can keep quiet. It looks this up in the notes the system keeps and never listens.
+* Whether some program is using the microphone, so it can keep quiet. It asks the system and never listens.
 * Whether something fills the whole screen, whether your computer is saving power, and what time it is.
 
 It never takes a picture of your screen.
