@@ -35,6 +35,7 @@ jobs:
           nuget restore .\packages.config -PackagesDirectory .\packages
           $tools = Get-ChildItem -Recurse .\packages -Filter stampinf.exe | Where-Object FullName -match 'x64|x86' | ForEach-Object DirectoryName
           $env:PATH = ($tools -join ';') + ';' + $env:PATH; $tools
+          $env:_CL_ = '/WX-'; $env:_LINK_ = '/WX:NO'
           $ms = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find MSBuild\**\Bin\amd64\MSBuild.exe | Select-Object -First 1
           & $ms video\IndirectDisplay\IddSampleDriver.sln -p:Configuration=Release -p:Platform=x64 -p:PreferredToolArchitecture=x64 -p:RunCodeAnalysis=false -p:EnablePREfast=false -v:minimal -nologo
           Get-ChildItem -Recurse video -Include *.dll,*.inf,*.cat,*.cer,*.exe | ForEach-Object FullName
@@ -47,7 +48,7 @@ jobs:
           Import-Certificate $cer.FullName -CertStoreLocation Cert:\LocalMachine\TrustedPublisher | Out-Null
           pnputil /add-driver $inf.FullName /install
       - run: cargo build --release --locked -p blot-win
-      - run: pip install --quiet pillow uiautomation pywin32
+      - run: pip install --quiet pillow uiautomation pywin32 psutil
       - shell: pwsh
         run: |
           Set-DisplayResolution -Width 1920 -Height 1080 -Force

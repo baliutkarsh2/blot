@@ -4,7 +4,7 @@ sample display driver. The first argument is the program that plugs it in."""
 import ctypes, os, subprocess, sys, time
 from ctypes import wintypes as w
 from PIL import ImageGrab
-import uiautomation as ui
+import psutil, uiautomation as ui
 import win32api, win32con
 
 u = ctypes.windll.user32
@@ -121,4 +121,17 @@ for name, width, height, x, y, steps in [('right', 1920, 1080, 1920, 0, 0), ('le
     if second(): check('the screen is gone', False); break
     check('unplugged, and he is back on the first', inside(where(), screens()[0][1])); shot('unplugged')
     check('he still runs', bool(u.FindWindowW('Blot', None)))
+name = 'asleep'
+# A computer that sleeps stops everything and goes on later as if nothing had happened.
+him = next(p for p in psutil.process_iter(['name']) if p.info['name'].lower() == 'blot.exe')
+print('\n== asleep for 75 seconds', flush=True); him.suspend(); time.sleep(75); him.resume(); time.sleep(3)
+spent = sum(him.cpu_times()[:2]); time.sleep(10); spent = sum(him.cpu_times()[:2]) - spent; print(f'      {spent * 10:.1f}% of one core afterwards')
+check('he runs again and is not in a hurry', spent < 3); full = screens()[0][1]; check('he is where he can be seen', inside(where(), full))
+p = f'{FOOD}\\asleep.txt'; open(p, 'w').write('hello asleep'); win = explorer((60, 200, 860, 620)); item = win.ListItemControl(Name='asleep.txt')
+if not item.Exists(2): item = win.ListItemControl(Name='asleep')
+b = item.BoundingRectangle; frm = (b.left + 24, (b.top + b.bottom) / 2)
+at = still(); move(*frm); time.sleep(.3); button(True); time.sleep(.15); glide(frm, at, .8)
+for _ in range(8): move(*where()); time.sleep(.05)
+button(False); time.sleep(1.5); check('he still eats', not os.path.exists(p))
+at = still(); move(*at); time.sleep(.3); button(True); time.sleep(.12); button(False); time.sleep(2.6); check('and gives it back', os.path.exists(p)); shot('end')
 print(len(fails), 'failed', fails); sys.exit(bool(fails))

@@ -73,6 +73,16 @@ right 1920 1080 1 1024 0
 left 1440 900 2 -1440 -100
 above 1600 900 1 -200 -900
 END
+name=asleep; echo; echo "== asleep for 75 seconds"
+# A Mac that sleeps stops everything and goes on later as if nothing had happened.
+pid=$(pgrep -x BlotTest); kill -STOP "$pid"; sleep 75; kill -CONT "$pid"; sleep 3
+lines=$(wc -l < "$play/log.txt"); before=$(ps -o time= -p "$pid"); sleep 10; echo "processor time $before to $(ps -o time= -p "$pid") in the 10 s after"
+ok "he runs again" '[ $(($(wc -l < "$play/log.txt") - lines)) -gt 20 ]'
+letter="$tools/asleep.txt"; echo "hello asleep" > "$letter"
+"$hands" source "$letter" 80 120 260 200 > /dev/null & files=$!
+sleep 2; still; "$hands" throw 200 230 "$x" "$y" .7 .3; sleep 2.5; ok "he still eats" '[ ! -e "$letter" ]'; kill $files; sleep .5
+still; "$hands" click "$x" "$y"; sleep 2.5; ok "and gives it back" '[ "$(cat "$letter" 2>/dev/null)" = "hello asleep" ]'
+
 "$hands" screens; ls ~/Library/Logs/DiagnosticReports 2>/dev/null | grep -i blot || echo "no crash"
 cp "$play/log.txt" "$out/log.txt"; echo "screens.sh, $fails failed"
 ask -e 'tell application "BlotTest" to quit' || pkill -x BlotTest
