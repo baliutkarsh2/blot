@@ -142,7 +142,7 @@ pub fn items(s: &State) -> Vec<Item> {
         Item::More("Turn into".into(), wardrobe(s.shape)),
         Item::Line,
         Item::Do(Pick::Diary, format!("Read {}'s diary", s.who)),
-        Item::Do(Pick::Name, if s.named { "Change its name" } else { "Give it a name" }.into()),
+        Item::Do(Pick::Name, if s.named { "Change his name" } else { "Give him a name" }.into()),
         Item::Do(Pick::Ball, if s.ball_out { "Put the ball away" } else { "Take out the ball" }.into()),
         match s.focus {
             Some(left) => Item::Do(Pick::Unfocus, format!("Stop focusing, {}", still(left))),
@@ -302,7 +302,7 @@ mod tests {
         let s = State { who: "Pip", named: true, occasion: Some("Pip is one week old today".into()), focus: Some(61.0), ..state(&[]) };
         let all = items(&s);
         assert_eq!(all[0], Item::Note("Pip is one week old today".into()));
-        for (pick, text) in [(Pick::Diary, "Read Pip's diary"), (Pick::Name, "Change its name"), (Pick::Unfocus, "Stop focusing, 2 minutes left")] {
+        for (pick, text) in [(Pick::Diary, "Read Pip's diary"), (Pick::Name, "Change his name"), (Pick::Unfocus, "Stop focusing, 2 minutes left")] {
             assert!(all.contains(&Item::Do(pick, text.into())), "{text}");
             assert_eq!(Pick::from_tag(pick.tag()), Some(pick));
         }

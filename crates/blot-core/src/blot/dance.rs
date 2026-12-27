@@ -183,7 +183,7 @@ impl Blot {
         }
         let Some(m) = s.music.filter(|_| self.groove.ready <= 0.0 && matches!(self.act, Act::Rest { .. })) else { return };
         let here = matches!(self.on, On::Floor | On::Edge(_)) && self.steady() && self.ledge.is_some_and(|l| l.len() > 80.0);
-        let free = !s.mic && !self.calm && !self.focusing() && self.since_typed > 2.5 && s.idle < 300.0;
+        let free = !s.mic && !self.calm && !self.focusing() && self.undo <= 0.0 && self.since_typed > 2.5 && s.idle < 300.0;
         if here && free && self.mind.energy > 0.12 {
             self.begin_dance(m);
         }

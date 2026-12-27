@@ -109,7 +109,7 @@ fn name(p: &Path) -> String {
 }
 
 fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, stop: &AtomicBool) -> Reply {
-    let no = |why: &str| Reply::Refused(format!("It left that alone, {why}"));
+    let no = |why: &str| Reply::Refused(format!("He left that alone, {why}"));
     let paths = rules::outermost(&dropped);
     let mut facts = Vec::with_capacity(paths.len());
     for p in &paths {
@@ -129,7 +129,7 @@ fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, stop: &
     let mut o = Outcome::default();
     for (n, p) in paths.iter().enumerate() {
         if stop.load(Ordering::SeqCst) {
-            (o.left, o.why) = (o.left + paths.len() - n, "it had to go".into());
+            (o.left, o.why) = (o.left + paths.len() - n, "he had to go".into());
             break;
         }
         match recycle(p) {

@@ -65,8 +65,8 @@ pub fn open(mtm: MainThreadMarker, d: &Diary) -> Retained<NSWindow> {
 pub fn ask_name(mtm: MainThreadMarker, now: &str) {
     let before = NSWorkspace::sharedWorkspace().frontmostApplication();
     let a = NSAlert::new(mtm);
-    a.setMessageText(ns_string!("What is its name?"));
-    a.setInformativeText(ns_string!("It writes the name in its diary. Leave it empty and it is called Blot."));
+    a.setMessageText(ns_string!("What’s his name?"));
+    a.setInformativeText(ns_string!("He’ll use it in his diary. Leave it empty and he’s just Blot."));
     a.addButtonWithTitle(ns_string!("OK"));
     a.addButtonWithTitle(ns_string!("Cancel"));
     let field = NSTextField::textFieldWithString(&NSString::from_str(now), mtm);

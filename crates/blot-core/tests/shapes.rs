@@ -376,6 +376,21 @@ fn a_belly_click_asks_for_one_file() {
 }
 
 #[test]
+fn it_shows_no_tricks_while_a_file_can_come_back() {
+    for seed in 0..12 {
+        let mut p = Pet::new(shapes::named("Cat").unwrap());
+        p.run(seed as f32 * 0.7);
+        p.feed(Food::Pdf);
+        let near = p.b.position() + v(60.0, 0.0);
+        while p.b.can_undo() {
+            p.s.cursor = near + v((p.s.unix * 2.0).sin() as f32 * 30.0, 0.0);
+            p.step(DT);
+            assert!(!matches!(p.b.act, Act::Do { .. } | Act::Walk { .. } | Act::Dance), "{:?}", p.b.act);
+        }
+    }
+}
+
+#[test]
 fn a_file_can_be_had_back_from_the_moment_it_is_dropped() {
     everyone(|shape| {
         for wait in [0.0, 0.3, 1.2, 2.0] {

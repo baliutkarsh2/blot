@@ -872,7 +872,7 @@ impl App {
         match r {
             Reply::Refused { when, why } => {
                 self.empty_bowl(when);
-                self.note = Some(format!("It left that alone, {why}"));
+                self.note = Some(format!("He left that alone, {why}"));
                 self.drop_undo();
                 self.blot.refuse();
             }
@@ -986,7 +986,7 @@ impl App {
             Item::Line,
             Item::Do(SHAPES, "Turn into something else".into()),
             Item::Do(DIARY, format!("Read {}'s diary", diary.who())),
-            Item::Do(NAME, if diary.name.is_empty() { "Give it a name" } else { "Change its name" }.into()),
+            Item::Do(NAME, if diary.name.is_empty() { "Give him a name" } else { "Change his name" }.into()),
             Item::Do(BALL, if self.blot.ball_out() { "Put the ball away" } else { "Take out the ball" }.into()),
             self.company(),
             Item::Line,

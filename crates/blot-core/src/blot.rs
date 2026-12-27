@@ -1445,6 +1445,11 @@ impl Blot {
             self.sit_down(s);
             return;
         }
+        // Someone may want their file back, so the belly stays where it can be clicked.
+        if self.undo > 0.0 {
+            self.set(Act::Rest { dur: self.undo + 0.4 });
+            return;
+        }
         let e = self.mind.energy;
         let away = s.idle > 600.0;
         let quiet = s.idle > 75.0;

@@ -236,7 +236,7 @@ impl Outcome {
         }
         if self.left > 0 {
             return Some(match self.eaten + self.loose.len() {
-                0 => format!("It left that alone, {}", self.why),
+                0 => format!("He left that alone, {}", self.why),
                 _ => format!("{} of those are still where they were, {}", self.left, self.why),
             });
         }
@@ -429,7 +429,7 @@ mod tests {
             lost: lost.iter().map(|s| s.to_string()).collect(),
         };
         assert_eq!(o(3, 0, &[], &[]).note(), None);
-        assert_eq!(o(0, 2, &[], &[]).note().unwrap(), "It left that alone, locked");
+        assert_eq!(o(0, 2, &[], &[]).note().unwrap(), "He left that alone, locked");
         assert_eq!(o(3, 2, &[], &[]).note().unwrap(), "2 of those are still where they were, locked");
         assert!(o(3, 0, &["a.txt"], &[]).note().unwrap().starts_with("a.txt is in the Trash"));
         // Losing something matters more than everything else it could say.

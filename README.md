@@ -18,7 +18,9 @@ Windows will warn you the first time, because Blot is new and does not have a pa
 
 Blot wakes up with your computer. You can turn that off in its menu. To remove it, open Windows Settings, go to Apps and uninstall it there.
 
-There is no download for a Mac yet.
+There is a Mac version too. Download [Blot-Mac.dmg](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg), drag Blot into Applications and open it there. It needs macOS 14 or later. The Mac will stop it the first time, for the same reason. Press Done, open System Settings, go to Privacy & Security, scroll down and press Open Anyway.
+
+The Mac version is younger. It does not dance to music yet, and you can get a surprise mix but not choose the parts yourself.
 
 ## Living with it
 
@@ -48,7 +50,7 @@ cargo run --release -p blot-win
 
 `blot-win` puts it on a Windows desktop.
 
-`blot-mac` does the same for a Mac. It builds, but nobody has run it on one yet, and its own README lists what to try first.
+`blot-mac` does the same for a Mac. It has been tried on the Macs that GitHub lends but not yet on many real ones, and its own README lists what to try first.
 
 `blot-web` runs Blot in a browser. It makes a pretend desktop to play with and the web page in the `site` folder. Run `cargo run --release -p blot-web` and open `out/playground.html`. It needs the `wasm32-unknown-unknown` target.
 
