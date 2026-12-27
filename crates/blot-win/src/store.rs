@@ -196,16 +196,17 @@ mod tests {
     fn the_shape_is_one_line_with_its_full_name() {
         let s = Settings::read("calm off\nsound on\nshape Midnight cat\n");
         assert_eq!((s.sound, s.shape.name), (true, "Midnight cat"));
-        assert_eq!(s.write(), "calm off\nsound on\nshape Midnight cat\n");
+        assert_eq!(s.write(), "calm off\nsound on\ntalk on\nmet off\nshape Midnight cat\n");
     }
 
     #[test]
     fn missing_or_strange_settings_mean_plain_blot() {
-        for text in ["", "shape\n", "shape Nobody\ncalm maybe\n", "calm off\nsound off\n", "\u{0}\u{1}garbage"] {
+        for text in ["", "shape\n", "shape Nobody\ncalm maybe\n", "calm off\nsound on\n", "\u{0}\u{1}garbage"] {
             let s = Settings::read(text);
-            assert_eq!((s.calm, s.sound, s.shape.name), (false, false, "Blot"), "{text:?}");
+            assert_eq!((s.calm, s.sound, s.talk, s.met, s.shape.name), (false, true, true, false, "Blot"), "{text:?}");
         }
         // Files from before there were shapes.
         assert!(Settings::read("calm on\nsound off\n").calm);
+        assert!(!Settings::read("calm on\nsound off\n").sound, "whoever turned it off keeps it off");
     }
 }

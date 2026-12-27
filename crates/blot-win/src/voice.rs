@@ -43,3 +43,41 @@ impl Drop for Voice {
         self.hush();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::core::Interface;
+    use windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation;
+    use windows::Win32::System::Com::*;
+
+    /// Needs a speaker, so it is run by hand. It is turned down until nobody would
+    /// hear it, and then Windows is asked what it plays.
+    #[test]
+    #[ignore]
+    fn windows_really_plays_him() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).unwrap();
+            let out = all.GetDefaultAudioEndpoint(eRender, eConsole).unwrap();
+            let man: IAudioSessionManager2 = out.Activate(CLSCTX_ALL, None).unwrap();
+            let mine: ISimpleAudioVolume = man.GetSimpleAudioVolume(None, 0).unwrap();
+            let before = (mine.GetMasterVolume().unwrap(), mine.GetMute().unwrap().as_bool());
+            println!("volume was {before:?}");
+            mine.SetMasterVolume(0.02, std::ptr::null()).unwrap();
+            let meter: IAudioMeterInformation = man.GetAudioSessionControl(None, 0).unwrap().cast().unwrap();
+            let mut v = Voice::default();
+            for s in [Sound::Slurp, Sound::Crunch, Sound::Gulp, Sound::Burp, Sound::Boing, Sound::Aha, Sound::Purr] {
+                v.say(s, 1.0);
+                let mut top = 0f32;
+                for _ in 0..60 {
+                    std::thread::sleep(std::time::Duration::from_millis(12));
+                    top = top.max(meter.GetPeakValue().unwrap());
+                }
+                println!("{s:?} {top:.4}");
+                assert!(top > 0.0005, "{s:?} makes no sound");
+            }
+            mine.SetMasterVolume(before.0, std::ptr::null()).unwrap();
+        }
+    }
+}

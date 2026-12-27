@@ -1,7 +1,7 @@
 //! What the menu says. The same menu opens from the menu bar and from a right
 //! click on Blot.
 
-use blot_core::{shapes, Shape, PACKS};
+use blot_core::{shapes, On, Shape, PACKS, TRICKS};
 
 use crate::store::Meal;
 
@@ -22,6 +22,12 @@ pub enum Pick {
     Unfocus,
     /// A mix of four others that nobody chose.
     Surprise,
+    Talk,
+    Nap,
+    Dance,
+    Climb,
+    Peek,
+    Trick(usize),
     /// One from the list that was shown.
     Meal(usize),
     Shape(usize),
@@ -30,6 +36,7 @@ pub enum Pick {
 /// Meals listed before the rest go into a menu of their own.
 const RECENT: usize = 15;
 
+const TRICK: isize = 50;
 const MEAL: isize = 100;
 const SHAPE: isize = 1000;
 
@@ -51,6 +58,12 @@ impl Pick {
             Pick::FocusLong => 12,
             Pick::Unfocus => 13,
             Pick::Surprise => 14,
+            Pick::Talk => 15,
+            Pick::Nap => 16,
+            Pick::Dance => 17,
+            Pick::Climb => 18,
+            Pick::Peek => 19,
+            Pick::Trick(n) => TRICK + n as isize,
             Pick::Meal(n) => MEAL + n as isize,
             Pick::Shape(n) => SHAPE + n as isize,
         }
@@ -71,8 +84,14 @@ impl Pick {
             12 => Pick::FocusLong,
             13 => Pick::Unfocus,
             14 => Pick::Surprise,
+            15 => Pick::Talk,
+            16 => Pick::Nap,
+            17 => Pick::Dance,
+            18 => Pick::Climb,
+            19 => Pick::Peek,
             SHAPE.. => Pick::Shape((t - SHAPE) as usize),
             MEAL.. => Pick::Meal((t - MEAL) as usize),
+            TRICK.. => Pick::Trick((t - TRICK) as usize),
             _ => return None,
         })
     }
@@ -102,6 +121,10 @@ pub struct State<'a> {
     pub now: u64,
     pub calm: bool,
     pub sound: bool,
+    pub talk: bool,
+    /// Something is using the microphone, so he is quiet.
+    pub mic: bool,
+    pub on: On,
     pub login: Login,
     pub away: bool,
     pub shape: &'static Shape,
@@ -134,11 +157,17 @@ pub fn items(s: &State) -> Vec<Item> {
         let older = meals.split_off(RECENT);
         meals.push(Item::More("Older".into(), older));
     }
-    out.push(match meals.is_empty() {
-        true => Item::Note("Nothing eaten yet".into()),
-        false => Item::More("Give back".into(), meals),
-    });
+    match s.meals.last() {
+        None => out.push(Item::Note("His belly is empty".into())),
+        Some(m) => out.push(Item::Do(Pick::Meal(s.meals.len() - 1), format!("Give back {}", short(&m.name())))),
+    }
+    if s.meals.len() > 1 {
+        meals.remove(0);
+        out.push(Item::More("Give back something else".into(), meals));
+    }
     out.extend([
+        Item::Line,
+        tricks(s.on),
         Item::More("Turn into".into(), wardrobe(s.shape)),
         Item::Line,
         Item::Do(Pick::Diary, format!("Read {}'s diary", s.who)),
@@ -156,7 +185,8 @@ pub fn items(s: &State) -> Vec<Item> {
         Item::Do(Pick::Clips, "Show saved clips".into()),
         Item::Line,
         Item::Check(Pick::Calm, "Calm mode".into(), s.calm),
-        Item::Check(Pick::Sound, "Sound".into(), s.sound),
+        Item::Check(Pick::Talk, "Chatting".into(), s.talk),
+        Item::Check(Pick::Sound, if s.mic { "Sound (off while your mic is on)" } else { "Sound" }.into(), s.sound),
         match s.login {
             Login::Homeless => Item::Note("Move Blot to Applications to start it at login".into()),
             l => Item::Check(Pick::Login, "Start at login".into(), l == Login::On),
@@ -166,6 +196,17 @@ pub fn items(s: &State) -> Vec<Item> {
         Item::Do(Pick::Quit, "Quit Blot".into()),
     ]);
     out
+}
+
+fn tricks(on: On) -> Item {
+    let mut all: Vec<Item> = TRICKS.iter().enumerate().map(|(i, t)| Item::Do(Pick::Trick(i), format!("{t:?}"))).collect();
+    all.extend([Item::Line, Item::Do(Pick::Dance, "Dance".into()), Item::Do(Pick::Nap, "Take a nap".into())]);
+    match on {
+        On::Floor => all.push(Item::Do(Pick::Climb, "Climb something".into())),
+        On::Edge(_) => all.push(Item::Do(Pick::Peek, "Hide behind the window".into())),
+        _ => {}
+    }
+    Item::More("Tricks".into(), all)
 }
 
 fn still(left: f32) -> String {
@@ -226,6 +267,9 @@ mod tests {
             now: 200_000,
             calm: false,
             sound: true,
+            talk: true,
+            mic: false,
+            on: On::Floor,
             login: Login::Off,
             away: false,
             shape: shapes::blot(),
@@ -240,7 +284,7 @@ mod tests {
     #[test]
     fn every_choice_survives_being_a_number() {
         use Pick::*;
-        for p in [Clip, Clips, Calm, Sound, Login, Break, Quit, Meal(0), Meal(59), Shape(0), Shape(400)] {
+        for p in [Clip, Clips, Calm, Sound, Login, Break, Quit, Talk, Nap, Dance, Climb, Peek, Trick(0), Trick(10), Meal(0), Meal(59), Shape(0), Shape(400)] {
             assert_eq!(Pick::from_tag(p.tag()), Some(p));
         }
         assert_eq!(Pick::from_tag(0), None);
@@ -274,20 +318,19 @@ mod tests {
         };
         let meals = [meal(1000, "old.txt"), meal(199_000, "new.txt")];
         let all = items(&state(&meals));
-        let Item::More(title, inner) = &all[0] else { panic!("{all:?}") };
-        assert_eq!(title, "Give back");
-        assert_eq!(inner[0], Item::Do(Pick::Meal(1), "new.txt, just now".into()));
-        assert_eq!(inner[1], Item::Do(Pick::Meal(0), "old.txt, 3 minutes ago".into()));
-        assert_eq!(items(&state(&[]))[0], Item::Note("Nothing eaten yet".into()));
+        assert_eq!(all[0], Item::Do(Pick::Meal(1), "Give back new.txt".into()));
+        assert_eq!(all[1], Item::More("Give back something else".into(), vec![Item::Do(Pick::Meal(0), "old.txt, 3 minutes ago".into())]));
+        assert_eq!(items(&state(&meals[..1]))[1], Item::Line);
+        assert_eq!(items(&state(&[]))[0], Item::Note("His belly is empty".into()));
     }
 
     #[test]
     fn every_meal_can_be_reached() {
         let bite = || Bite { from: "/a/b".into(), bin: "/t".into(), made: 0 };
         let meals: Vec<_> = (0..60).map(|when| Meal { when, food: Food::Text, bytes: 1, bites: vec![bite()] }).collect();
-        let Item::More(_, inner) = &items(&state(&meals))[0] else { panic!() };
+        let Item::More(_, inner) = &items(&state(&meals))[1] else { panic!() };
         let Some(Item::More(_, older)) = inner.last() else { panic!() };
-        assert_eq!((inner.len(), older.len()), (16, 45));
+        assert_eq!((inner.len(), older.len()), (15, 45));
         assert!(matches!(older.last(), Some(Item::Do(Pick::Meal(0), _))));
     }
 

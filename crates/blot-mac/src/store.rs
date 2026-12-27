@@ -40,6 +40,10 @@ impl Meal {
 pub struct Settings {
     pub calm: bool,
     pub sound: bool,
+    /// Whether he chats, apart from what he says about files.
+    pub talk: bool,
+    /// Whether he has said hello.
+    pub met: bool,
     pub shape: &'static Shape,
     /// Starting at login was set up once. After that it is up to the person.
     pub settled: bool,
@@ -50,7 +54,9 @@ impl Settings {
         let find = |key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(' '));
         Settings {
             calm: find("calm") == Some("on"),
-            sound: find("sound") == Some("on"),
+            sound: find("sound") != Some("off"),
+            talk: find("talk") != Some("off"),
+            met: find("met") == Some("on"),
             shape: find("shape").and_then(shapes::named).unwrap_or_else(shapes::blot),
             settled: find("login") == Some("settled"),
         }
@@ -58,7 +64,8 @@ impl Settings {
     fn write(&self) -> String {
         let on = |b| if b { "on" } else { "off" };
         let login = if self.settled { "login settled\n" } else { "" };
-        format!("calm {}\nsound {}\nshape {}\n{login}", on(self.calm), on(self.sound), self.shape.name)
+        let (calm, sound, talk, met) = (on(self.calm), on(self.sound), on(self.talk), on(self.met));
+        format!("calm {calm}\nsound {sound}\ntalk {talk}\nmet {met}\nshape {}\n{login}", self.shape.name)
     }
 }
 

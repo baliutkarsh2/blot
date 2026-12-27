@@ -152,7 +152,8 @@ impl Hand {
 
 /// A little room around Blot, so that a file dropped a hair beside it still counts.
 /// Anything further away belongs to whatever is under it.
-pub const LIPS: f32 = 8.0;
+/// The picture of the file covers him, so nobody can see exactly where he is.
+pub const LIPS: f32 = 22.0;
 
 pub fn on_body(p: V2, touches: impl Fn(V2) -> bool) -> bool {
     touches(p) || (0..12).any(|n| touches(p + v(LIPS, 0.0).rotate(n as f32 * std::f32::consts::TAU / 12.0)))

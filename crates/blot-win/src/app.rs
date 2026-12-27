@@ -643,7 +643,7 @@ impl App {
         let shot = self.blot.shot();
         self.painter.draw(&shot, k, &mut self.canvas);
         lap(Some(3));
-        let him = self.outline();
+        let him = self.talk.shown().and_then(|_| talk::outline(&self.canvas));
         if let Some(r) = self.net() {
             self.halo(k, r * k);
         }
@@ -687,18 +687,6 @@ impl App {
         let near = s.cursor.dist(self.blot.position()) < HALO * 2.2;
         let carrying = near && !holding && !eyes::dragging_window() && from.dist(s.cursor) > 10.0 && !self.blot.touches(from);
         self.nose.net().filter(|_| carrying)
-    }
-
-    /// Where the solid part of him is, in pixels.
-    fn outline(&self) -> Option<Rect> {
-        self.talk.shown()?;
-        let c = &self.canvas;
-        let mut r: Option<Rect> = None;
-        for (i, _) in c.px.iter().enumerate().filter(|(_, p)| **p >> 24 > 150) {
-            let (x, y) = ((c.x + (i % c.w) as i32) as f32, (c.y + (i / c.w) as i32) as f32);
-            r = Some(r.map_or(Rect::new(x, y, x + 1.0, y + 1.0), |r| Rect::new(r.x0.min(x), r.y0, r.x1.max(x + 1.0), y + 1.0)));
-        }
-        r
     }
 
     fn speak(&mut self, him: Option<Rect>, k: f32) {
@@ -945,7 +933,7 @@ impl App {
             Reply::Refused { when, why } => {
                 self.empty_bowl(when);
                 self.note = Some(format!("He left that alone, {why}"));
-                self.talk.tell(format!("nope, {why}"));
+                self.talk.tell(talk::nope(&why));
                 self.drop_undo();
                 self.blot.refuse();
             }
@@ -1051,7 +1039,7 @@ impl App {
             })
             .collect();
         match ready.last() {
-            None => items.push(Item::Note("Nothing eaten yet".into())),
+            None => items.push(Item::Note("His belly is empty".into())),
             Some(m) => items.push(Item::Do(MEAL + ready.len() as u32 - 1, format!("Give back {}", brief(&m.name(), 34)))),
         }
         if meals.len() > 1 {

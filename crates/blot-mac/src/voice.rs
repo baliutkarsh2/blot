@@ -1,4 +1,4 @@
-//! A few soft sounds, off unless asked for.
+//! His sounds.
 
 use std::collections::HashMap;
 
@@ -19,8 +19,12 @@ impl Voice {
     pub fn say(&mut self, s: Sound, pitch: f32) {
         self.turn = (self.turn + 1) % 4;
         let turn = self.turn;
-        if self.made.values().flatten().any(|n| n.isPlaying()) {
-            return;
+        for n in self.made.values().flatten().filter(|n| n.isPlaying()) {
+            // What happens now matters more than the end of the last noise, except for a tap.
+            if s == Sound::Tap {
+                return;
+            }
+            n.stop();
         }
         if pitch != self.pitch {
             self.made.clear();

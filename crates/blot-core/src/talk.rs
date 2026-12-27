@@ -145,6 +145,12 @@ fn remark(act: &Act) -> Option<&'static [&'static str]> {
     })
 }
 
+/// Why he leaves something alone.
+pub fn nope(why: &str) -> String {
+    let thing = ["a ", "part ", "already ", "program ", "not "].iter().any(|w| why.starts_with(w));
+    format!("nope, {}{why}", if thing { "that’s " } else { "" })
+}
+
 /// Breaks a line where the two halves come out most alike.
 pub fn lines(text: &str) -> Vec<&str> {
     if text.chars().count() <= 26 {
@@ -155,6 +161,35 @@ pub fn lines(text: &str) -> Vec<&str> {
     match cut {
         Some(i) => vec![&text[..i], &text[i + 1..]],
         None => vec![text],
+    }
+}
+
+/// Where the solid part of a picture is, in pixels.
+pub fn outline(c: &Canvas) -> Option<Rect> {
+    let mut r: Option<Rect> = None;
+    for (i, _) in c.px.iter().enumerate().filter(|(_, p)| **p >> 24 > 150) {
+        let (x, y) = ((c.x + (i % c.w) as i32) as f32, (c.y + (i / c.w) as i32) as f32);
+        r = Some(r.map_or(Rect::new(x, y, x + 1.0, y + 1.0), |r| Rect::new(r.x0.min(x), r.y0, r.x1.max(x + 1.0), y + 1.0)));
+    }
+    r
+}
+
+/// Where the bubble points. He breathes and bobs, and words that did the same
+/// could not be read.
+#[derive(Default)]
+pub struct Spot(Option<(V2, f32)>);
+
+impl Spot {
+    /// Gives the point above him and the height just below him.
+    pub fn follow(&mut self, him: Rect, k: f32) -> (V2, f32) {
+        let want = (v(him.center().x, him.y0 - 3.0 * k), him.y1 + 3.0 * k);
+        let now = match self.0 {
+            Some((p, low)) if p.dist(want.0) < 5.0 * k => (p, low),
+            Some((p, low)) if p.dist(want.0) < 160.0 * k => (p.lerp(want.0, 0.35), lerp(low, want.1, 0.35)),
+            _ => want,
+        };
+        self.0 = Some(now);
+        now
     }
 }
 

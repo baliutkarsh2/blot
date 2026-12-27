@@ -1,8 +1,8 @@
 //! The window his words appear in. A click on it counts as a click on him.
 
 use blot_core::paint::Canvas;
-use blot_core::talk::{self, Shown, Words};
-use blot_core::{v, Rect, V2};
+use blot_core::talk::{self, Shown, Spot, Words};
+use blot_core::{Rect, V2};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -18,7 +18,7 @@ pub struct Bubble {
     /// What the words were written from.
     of: (String, f32),
     drawn: Option<(V2, f32, i32)>,
-    at: Option<(V2, f32)>,
+    spot: Spot,
     through: bool,
 }
 
@@ -31,7 +31,7 @@ impl Bubble {
             words: Words::default(),
             of: Default::default(),
             drawn: None,
-            at: None,
+            spot: Spot::default(),
             through: false,
         })
     }
@@ -49,14 +49,7 @@ impl Bubble {
             self.of = (shown.text.into(), k);
             self.drawn = None;
         }
-        // He breathes and bobs, and words that did the same could not be read.
-        let want = (v(him.center().x, him.y0 - 3.0 * k), him.y1 + 3.0 * k);
-        let (tip, low) = match self.at {
-            Some((p, low)) if p.dist(want.0) < 5.0 * k => (p, low),
-            Some((p, low)) if p.dist(want.0) < 160.0 * k => (p.lerp(want.0, 0.35), low + (want.1 - low) * 0.35),
-            _ => want,
-        };
-        self.at = Some((tip, low));
+        let (tip, low) = self.spot.follow(him, k);
         let now = (tip, shown.up, shown.time.map_or(-1, |t| (t * 200.0) as i32));
         if self.drawn == Some(now) && self.sprite.visible {
             return;
@@ -76,7 +69,7 @@ impl Bubble {
 
     pub fn hide(&mut self) {
         self.sprite.hide();
-        (self.at, self.drawn) = (None, None);
+        (self.spot, self.drawn) = (Spot::default(), None);
     }
 
     pub fn look_again(&mut self) {

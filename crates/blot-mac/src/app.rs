@@ -11,7 +11,7 @@ use block2::RcBlock;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::mix::Recipe;
-use blot_core::{shapes, Act, Blot, Event, Food, On, Senses, Shape, Trick, V2};
+use blot_core::{shapes, talk, v, Act, Blot, Event, Food, On, Rect, Senses, Shape, Sound, Talk, Trick, TRICKS, V2};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
@@ -21,6 +21,7 @@ use objc2_foundation::*;
 use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
+use crate::bubble::Bubble;
 use crate::eyes::Eyes;
 use crate::menu::{self, Item, Login, Pick};
 use crate::panel::{self, Panel};
@@ -200,6 +201,10 @@ pub(crate) struct App {
     skin: Panel,
     prints: Panel,
     printed: Instant,
+    pub(crate) talk: Talk,
+    pub(crate) bubble: Bubble,
+    /// They knew each other before he could talk.
+    old_friend: bool,
     /// Made when the ball is taken out for the first time.
     toy: Option<Toy>,
     /// The diary, once it has been opened.
@@ -308,6 +313,9 @@ impl App {
         eyes.look(&mut senses, None, false);
         eyes.look(&mut senses, None, false);
         let settings = store.settings();
+        let old_friend = store.mind().is_some();
+        let mut talk = Talk::default();
+        talk.chatty = settings.talk;
         let mut blot = match store.mind() {
             Some(m) => Blot::wake(m, &senses),
             None => Blot::hatch((senses.unix * 1000.0) as u64, &senses),
@@ -352,6 +360,9 @@ impl App {
             skin,
             prints,
             printed: now,
+            talk,
+            bubble: Bubble::new(mtm),
+            old_friend,
             toy: None,
             book: None,
             voice: Voice::default(),
@@ -427,8 +438,10 @@ impl App {
             let dt = left.min(0.034);
             self.blot.tick(dt, &self.senses);
             self.recorder.watch(&self.blot, dt);
+            self.talk.tick(dt, &self.blot, &self.senses);
             left -= dt;
         }
+        self.meet();
         self.serve();
         for e in self.blot.events() {
             match e {
@@ -453,7 +466,8 @@ impl App {
     /// Says that the time to focus is over, also when Blot cannot be seen.
     fn ring(&mut self) {
         if self.blot.rings(&self.senses) {
-            self.note = Some("Time is up. That went well, so stretch a little".into());
+            self.note = Some("Time’s up. Nice. Go stretch for a bit".into());
+            self.talk.tell(talk::TIME_IS_UP);
         }
     }
 
@@ -461,6 +475,7 @@ impl App {
         self.blot.drop_ball(&self.senses);
         self.skin.hide();
         self.prints.hide();
+        self.bubble.hide();
         if let Some(t) = &mut self.toy {
             t.hide();
         }
@@ -504,6 +519,7 @@ impl App {
         if let Some(t) = &mut self.toy {
             t.catch(&self.blot, p, self.senses.button);
         }
+        self.bubble.catch(p, self.senses.button);
     }
 
     pub(crate) fn on_body(&self, p: V2) -> bool {
@@ -525,6 +541,7 @@ impl App {
                     self.toy.iter().for_each(Toy::raise_ball);
                 }
             }
+            self.bubble.raise();
         }
     }
 
@@ -535,6 +552,7 @@ impl App {
         if let Some(t) = &mut self.toy {
             t.draw(&self.blot, k, self.eyes.tall);
         }
+        self.speak(k);
 
         if self.blot.marks.is_empty() {
             self.prints.hide();
@@ -550,6 +568,32 @@ impl App {
         }
     }
 
+    fn speak(&mut self, k: f32) {
+        let shown = self.talk.shown();
+        let him = shown.and_then(|_| talk::outline(&self.canvas));
+        let c = self.blot.position();
+        let near = |s: &&blot_core::Screen| v(c.x.clamp(s.work.x0, s.work.x1), c.y.clamp(s.work.y0, s.work.y1)).dist(c);
+        let screens = self.senses.screens.iter();
+        let Some(s) = screens.min_by(|a, b| near(a).total_cmp(&near(b))) else { return self.bubble.hide() };
+        let room = Rect::new(s.work.x0 * k, s.work.y0 * k, s.work.x1 * k, s.work.y1 * k);
+        self.bubble.draw(shown, him, room, k, self.eyes.tall);
+    }
+
+    /// Says hello once, when he has settled and someone is there to see it.
+    fn meet(&mut self) {
+        let settled = self.blot.act.is_calm() && self.blot.on != On::Air;
+        if self.settings.met || !settled || self.senses.idle > 30.0 {
+            return;
+        }
+        if self.old_friend {
+            self.talk.news();
+        } else {
+            self.talk.hello();
+        }
+        self.settings.met = true;
+        self.store.save_settings(self.settings);
+    }
+
     fn hear(&mut self, m: Msg) {
         match m {
             Msg::FoodNear(p, f) => {
@@ -561,10 +605,17 @@ impl App {
                 self.blot.food_near(None);
             }
             Msg::Dropped(p, paths) => self.chew(p, paths),
+            Msg::Press(p) if self.bubble.touches(p) => {
+                if self.blot.can_undo() {
+                    self.blot.tapped();
+                } else {
+                    self.talk.skip();
+                }
+            }
             Msg::Press(p) if self.blot.grab_ball(p) => {}
             Msg::Press(p) => {
                 self.held = true;
-                self.blot.button_down(p);
+                self.blot.press_on(p);
             }
             Msg::Release => {
                 self.blot.drop_ball(&self.senses);
@@ -627,11 +678,16 @@ impl App {
         let bowl = self.bowl.take();
         match r {
             Reply::Refused(why) => {
+                self.talk.tell(match why.strip_prefix("He left that alone, ") {
+                    Some(w) => talk::nope(w),
+                    None => why.clone(),
+                });
                 self.note = Some(why);
                 self.blot.refuse();
             }
             Reply::Ask(paths) => {
                 self.note = Some("Drop it once more if you are sure".into());
+                self.talk.tell(talk::TWICE);
                 self.asked = Some((paths, Instant::now()));
                 self.blot.hesitate();
             }
@@ -643,6 +699,9 @@ impl App {
             Reply::Returned(h) => {
                 self.bowl = bowl;
                 self.note = h.note;
+                if h.any {
+                    self.talk.tell(talk::BACK);
+                }
                 match self.bringing.take() {
                     Some(food) if h.any => self.blot.burp(food),
                     None if h.any => {}
@@ -689,6 +748,9 @@ impl App {
             now: self.now(),
             calm: self.settings.calm,
             sound: self.settings.sound,
+            talk: self.settings.talk,
+            mic: self.senses.mic,
+            on: self.blot.on,
             login: match unsafe { SMAppService::mainAppService().status() } {
                 SMAppServiceStatus::Enabled => Login::On,
                 _ if trash::at_home() => Login::Off,
@@ -722,6 +784,25 @@ impl App {
             Pick::Sound => {
                 self.settings.sound = !self.settings.sound;
                 self.store.save_settings(self.settings);
+                if self.settings.sound {
+                    self.talk.tell(if self.senses.mic { talk::MIC } else { talk::LOUD });
+                    self.voice.say(Sound::Aha, self.blot.shape().pitch);
+                }
+            }
+            Pick::Talk => {
+                self.settings.talk = !self.settings.talk;
+                self.talk.chatty = self.settings.talk;
+                self.store.save_settings(self.settings);
+            }
+            Pick::Nap | Pick::Dance | Pick::Climb | Pick::Peek | Pick::Trick(_) => {
+                self.away_until = None;
+                match p {
+                    Pick::Nap => self.blot.nap(),
+                    Pick::Dance => self.blot.boogie(),
+                    Pick::Climb => self.blot.climb(&self.senses),
+                    Pick::Trick(n) if n < TRICKS.len() => self.blot.perform(TRICKS[n]),
+                    _ => _ = self.blot.try_peek(),
+                }
             }
             Pick::Login => self.toggle_login(),
             Pick::Break => {

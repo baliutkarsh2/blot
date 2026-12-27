@@ -11,6 +11,8 @@ pub mod app;
 #[cfg(target_os = "macos")]
 pub mod book;
 #[cfg(target_os = "macos")]
+pub mod bubble;
+#[cfg(target_os = "macos")]
 pub mod eyes;
 #[cfg(target_os = "macos")]
 pub mod hotkey;
