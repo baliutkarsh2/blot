@@ -14,4 +14,5 @@ pub mod nose;
 pub mod puppet;
 pub mod sprite;
 pub mod store;
+pub mod toy;
 pub mod voice;

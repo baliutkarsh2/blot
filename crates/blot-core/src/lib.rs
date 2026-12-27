@@ -1,3 +1,4 @@
+pub mod ball;
 pub mod blot;
 pub mod body;
 pub mod clip;
@@ -16,9 +17,9 @@ pub mod shapes;
 pub mod sound;
 pub mod world;
 
-pub use blot::{Act, Blot, Event, On, Prank, Shot, Sound};
+pub use blot::{Act, Blot, Event, On, Play, Prank, Shot, Sound};
 pub use diary::{Diary, Note, Page, Scene};
 pub use math::{v, Rect, V2};
-pub use mind::{Food, Mind, Trick, FOODS, TRICKS};
+pub use mind::{Food, Game, Mind, Trick, FOODS, TRICKS};
 pub use shape::{Gait, Pack, Shape, PACKS};
 pub use world::{Screen, Senses, Win, WinId};

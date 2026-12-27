@@ -19,6 +19,8 @@ struct Page {
     body: Canvas,
     marks: Canvas,
     picture: Canvas,
+    ball: Canvas,
+    ball_ground: Canvas,
     /// The one that shows off in the shape picker.
     model: Option<Blot>,
     plate: VecDeque<(Food, u64, V2)>,
@@ -332,6 +334,82 @@ pub extern "C" fn set_mood(joy: f32, energy: f32) {
     with(|b, _| (b.mind.joy, b.mind.energy) = (joy, energy));
 }
 
+// The ball. While it is held it follows the pointer from `sense`.
+
+#[no_mangle]
+pub extern "C" fn take_out_ball() {
+    with(|b, s| b.take_out_ball(s));
+}
+
+#[no_mangle]
+pub extern "C" fn put_away_ball() {
+    with(|b, _| b.put_away_ball());
+}
+
+#[no_mangle]
+pub extern "C" fn ball_out() -> bool {
+    with(|b, _| b.ball_out())
+}
+
+#[no_mangle]
+pub extern "C" fn touches_ball(x: f32, y: f32) -> bool {
+    with(|b, _| b.touches_ball(v(x, y)))
+}
+
+/// Returns false when the point is not on the ball.
+#[no_mangle]
+pub extern "C" fn grab_ball(x: f32, y: f32) -> bool {
+    with(|b, _| b.grab_ball(v(x, y)))
+}
+
+/// Lets go of it, as fast as the pointer was going.
+#[no_mangle]
+pub extern "C" fn drop_ball() {
+    with(|b, s| b.drop_ball(s));
+}
+
+/// Throws it without a pointer, in units a second. Up is negative.
+#[no_mangle]
+pub extern "C" fn throw_ball(x: f32, y: f32) {
+    with(|b, s| b.throw_ball(v(x, y), s));
+}
+
+/// Place, speed, who has it (nobody, hand or pet) and whether it lies still.
+#[no_mangle]
+pub extern "C" fn ball_state() -> usize {
+    page(|p| {
+        let Some(k) = p.blot.as_ref().and_then(|b| b.ball()) else { return 0 };
+        let at = k.shown();
+        let who = format!("{:?}", k.keeper).to_lowercase();
+        let line = format!("{:.1}\t{:.1}\t{:.0}\t{:.0}\t{who}\t{}", at.x, at.y, k.vel.x, k.vel.y, k.asleep);
+        p.write(line)
+    })
+}
+
+/// The ball alone, on canvas 3. Goes in front of the pet.
+#[no_mangle]
+pub extern "C" fn draw_ball(scale: f32) -> bool {
+    page(|p| {
+        let Some(look) = p.blot.as_ref().and_then(|b| b.ball_look()) else { return false };
+        look.draw(scale, &mut p.ball);
+        for_page(&mut p.ball);
+        true
+    })
+}
+
+/// Its shadow and splashes, on canvas 4. Goes behind the pet.
+#[no_mangle]
+pub extern "C" fn draw_ball_ground(scale: f32) -> bool {
+    page(|p| {
+        let Some(look) = p.blot.as_ref().and_then(|b| b.ball_look()) else { return false };
+        let any = look.draw_ground(scale, &mut p.ball_ground);
+        if any {
+            for_page(&mut p.ball_ground);
+        }
+        any
+    })
+}
+
 // Looking at it.
 
 /// Where it is and how it is doing, as one line of words and numbers.
@@ -480,7 +558,7 @@ pub extern "C" fn draw_pose(dt: f32, scale: f32, side: usize, floor: bool) {
 }
 
 fn canvas<T>(which: u32, f: impl FnOnce(&Canvas) -> T) -> T {
-    page(|p| f([&p.body, &p.marks, &p.picture][which as usize % 3]))
+    page(|p| f([&p.body, &p.marks, &p.picture, &p.ball, &p.ball_ground][which as usize % 5]))
 }
 
 #[no_mangle]

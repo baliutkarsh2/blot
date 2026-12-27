@@ -34,6 +34,7 @@ use crate::mouth::Mouth;
 use crate::nose::{Load, Nose, Smell, HALO, REACH};
 use crate::sprite::Sprite;
 use crate::store::{Settings, Store};
+use crate::toy::Toy;
 use crate::voice::Voice;
 
 const HELLO: u32 = WM_APP + 2;
@@ -49,6 +50,7 @@ const QUIT: u32 = 7;
 pub(crate) const SHAPES: u32 = 8;
 const DIARY: u32 = 9;
 const NAME: u32 = 10;
+pub(crate) const BALL: u32 = 40;
 const MEAL: u32 = 100;
 /// How many meals are shown at once.
 const PAGE: usize = 15;
@@ -64,6 +66,8 @@ pub enum Msg {
     Dropped(i32, i32, Vec<PathBuf>),
     Press(i32, i32),
     Release,
+    GrabBall(i32, i32),
+    DropBall,
     Menu,
     Call,
     Clip,
@@ -120,6 +124,8 @@ pub struct App {
     print_canvas: Canvas,
     sprite: Sprite,
     prints: Sprite,
+    /// Made when the ball is taken out for the first time.
+    toy: Option<Toy>,
     printed: Instant,
     tray: Tray,
     tried: Instant,
@@ -187,7 +193,7 @@ unsafe extern "system" fn on_sprite(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LR
 }
 
 /// Scrolling over Blot should scroll the page underneath.
-fn pass_wheel(m: u32, a: WPARAM, b: LPARAM) {
+pub(crate) fn pass_wheel(m: u32, a: WPARAM, b: LPARAM) {
     APP.with(|app| {
         let app = app.try_borrow();
         let Some(app) = app.as_ref().ok().and_then(|a| a.as_ref()) else { return };
@@ -365,7 +371,7 @@ fn rest(due: Instant) {
     }
 }
 
-fn class(name: PCWSTR, f: WNDPROC) {
+pub(crate) fn class(name: PCWSTR, f: WNDPROC) {
     unsafe {
         let c = WNDCLASSW {
             lpfnWndProc: f,
@@ -441,6 +447,7 @@ impl App {
             print_canvas: Canvas::default(),
             sprite,
             prints,
+            toy: None,
             printed: now,
             tray,
             tried: now,
@@ -553,6 +560,10 @@ impl App {
     fn vanish(&mut self, ms: u64) -> Duration {
         self.sprite.hide();
         self.prints.hide();
+        self.blot.drop_ball(&self.senses);
+        if let Some(t) = &mut self.toy {
+            t.hide();
+        }
         self.last = Instant::now();
         Duration::from_millis(ms)
     }
@@ -564,10 +575,13 @@ impl App {
         if behind != self.behind || stale {
             self.raised = Instant::now();
             self.behind = behind;
+            let toy = self.toy.as_ref().filter(|_| self.blot.ball().is_some());
+            toy.inspect(|t| t.raise_shadow());
             match behind {
                 Some(w) => self.sprite.just_behind(HWND(w as isize as *mut _)),
                 None => self.sprite.to_front(),
             }
+            toy.inspect(|t| t.raise_ball());
         }
     }
 
@@ -581,6 +595,10 @@ impl App {
         }
         self.sprite.show(&self.canvas);
         lap(Some(4));
+        if let Some(t) = &mut self.toy {
+            t.draw(&self.blot, &self.senses, k);
+            lap(Some(5));
+        }
         #[cfg(feature = "puppet")]
         crate::puppet::report(self);
 
@@ -601,6 +619,9 @@ impl App {
     /// How far around Blot a file may be coming in, if one may be coming at all.
     fn net(&mut self) -> Option<f32> {
         let s = &self.senses;
+        if self.blot.ball_held() {
+            return None;
+        }
         if !s.button {
             self.pressed_at = None;
             self.nose.button_is_up();
@@ -676,6 +697,11 @@ impl App {
                 self.blot.button_down(p);
             }
             Msg::Release => self.blot.button_up(),
+            Msg::GrabBall(x, y) => {
+                let p = self.world(x, y);
+                self.blot.grab_ball(p);
+            }
+            Msg::DropBall => self.blot.drop_ball(&self.senses),
             Msg::Menu => self.want_menu = true,
             Msg::Call => {
                 self.away_until = None;
@@ -737,6 +763,9 @@ impl App {
         self.tray.keep();
         self.sprite.look_again();
         self.prints.look_again();
+        if let Some(t) = &mut self.toy {
+            t.look_again();
+        }
         self.sprite.to_front();
         self.behind = None;
         self.last = Instant::now();
@@ -930,6 +959,7 @@ impl App {
             Item::Do(SHAPES, "Turn into something else".into()),
             Item::Do(DIARY, format!("Read {}'s diary", diary.who())),
             Item::Do(NAME, if diary.name.is_empty() { "Give it a name" } else { "Change its name" }.into()),
+            Item::Do(BALL, if self.blot.ball_out() { "Put the ball away" } else { "Take out the ball" }.into()),
             Item::Line,
             Item::Do(CLIP, clip),
             Item::Do(CLIPS, "Show saved clips".into()),
@@ -954,6 +984,7 @@ impl App {
                 let p = self.blot.position() * self.eyes.scale;
                 book::open(POINT { x: p.x as i32, y: p.y as i32 }, &self.blot.mind.diary, clips_folder(), id == NAME);
             }
+            BALL => self.fetch_ball(),
             CLIP => self.save_clip(),
             CLIPS => {
                 let dir = clips_folder();
@@ -983,6 +1014,22 @@ impl App {
                     self.give_back(when);
                 }
             }
+        }
+    }
+
+    fn fetch_ball(&mut self) {
+        if self.blot.ball_out() {
+            self.blot.put_away_ball();
+            return;
+        }
+        if self.toy.is_none() {
+            self.toy = Toy::new().ok();
+            self.eyes.own.extend(self.toy.iter().flat_map(|t| t.windows()));
+        }
+        if self.toy.is_some() {
+            self.away_until = None;
+            self.blot.take_out_ball(&self.senses);
+            self.raised -= Duration::from_secs(2);
         }
     }
 

@@ -108,6 +108,19 @@ impl Food {
     }
 }
 
+/// What it can do with a ball.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Game {
+    Kick,
+    Pounce,
+    Fetch,
+    Juggle,
+}
+
+impl Game {
+    pub const ALL: [Game; 4] = [Game::Kick, Game::Pounce, Game::Fetch, Game::Juggle];
+}
+
 pub const HABIT: f32 = 3.0;
 const DAY: f64 = 86_400.0;
 
@@ -145,6 +158,8 @@ pub struct Mind {
     pub bed: Option<Bed>,
     pub last_seen: f64,
     pub diary: Diary,
+    /// How often each game with the ball made somebody join in.
+    pub play: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -173,6 +188,7 @@ impl Mind {
             bed: None,
             last_seen: unix,
             diary: Diary::default(),
+            play: [0.0; 4],
         }
     }
 
@@ -180,6 +196,22 @@ impl Mind {
         let mut r = Rng::new(self.seed);
         r.next();
         Quirks { bold: r.f(), lazy: r.f(), nosy: r.f(), silly: r.f() }
+    }
+
+    /// How much it likes each game. It starts with its nature and grows with company.
+    pub fn games(&self) -> [f32; 4] {
+        let q = self.quirks();
+        let born = [0.4 + 1.6 * q.bold, 0.4 + 1.6 * q.nosy, 0.4 + 1.2 * (1.0 - q.lazy), 0.4 + 1.6 * q.silly];
+        [0, 1, 2, 3].map(|i| born[i] + self.play[i])
+    }
+
+    /// Somebody took the ball right after this game.
+    pub fn enjoyed(&mut self, game: Game) {
+        for k in &mut self.play {
+            *k *= 0.95;
+        }
+        self.play[game as usize] = (self.play[game as usize] + 0.7).min(6.0);
+        self.diary.note(Note::Played);
     }
 
     pub fn days_old(&self, unix: f64) -> f32 {
@@ -363,6 +395,9 @@ impl Mind {
             let _ = writeln!(s, "bed {:.4} {:.1} {}", b.along, b.x, b.app);
         }
         self.diary.save_today(&mut s);
+        if self.play.iter().any(|k| *k > 0.0) {
+            let _ = writeln!(s, "play {}", list(&self.play));
+        }
         s
     }
 
@@ -408,6 +443,7 @@ impl Mind {
                 }
                 "hours" => fill(&mut m.hours, rest, 1.0e5),
                 "diet" => fill(&mut m.diet, rest, 1.0e5),
+                "play" => fill(&mut m.play, rest, 6.0),
                 "place" => {
                     if let (Some(k), true) = (num(first), rest.len() > 1 && m.places.len() < 12) {
                         m.places.push((rest[1..].join(" "), k.max(0.0)));
@@ -478,6 +514,7 @@ mod tests {
         m.reward(Trick::Spin, None);
         m.like_place("windowsterminal", 2.0);
         m.bed = Some(Bed { app: "some app".into(), along: 0.4, x: 300.0 });
+        m.enjoyed(Game::Fetch);
         let text = m.save();
         let back = Mind::load(&text).unwrap();
         assert_eq!(back.save(), text);
