@@ -8,7 +8,7 @@ import uiautomation as ui
 
 u = ctypes.windll.user32
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
-WHO = sys.argv[1]; FOOD = r'C:\food'; SPARE = r'C:\spare'; GOT = r'C:\got.txt'; DESK = os.path.expanduser(r'~\Desktop')
+WHO = sys.argv[1]; FOOD = r'C:\food'; GOT = r'C:\got.txt'; DESK = os.path.expanduser(r'~\Desktop')
 
 if WHO == 'window':
     import pythoncom, win32api, win32con, win32gui
@@ -29,37 +29,45 @@ if WHO == 'window':
 def move(x, y): u.SetCursorPos(int(x), int(y)); u.mouse_event(1, 0, 0, 0, 0)
 def button(down): u.mouse_event(2 if down else 4, 0, 0, 0, 0)
 def where():
+    # With the net around him the window is a big square and he is in the middle of it.
     r = w.RECT(); u.GetWindowRect(u.FindWindowW('Blot' if WHO == 'blot' else 'Plain', None), ctypes.byref(r))
-    return (r.left + r.right) / 2, r.bottom - 40
+    return (r.left + r.right) / 2, (r.top + r.bottom) / 2 if r.bottom - r.top > 125 else r.bottom - 36
 def under(x, y):
     h = u.WindowFromPoint(w.POINT(int(x), int(y))); b = ctypes.create_unicode_buffer(99); u.GetClassNameW(h, b, 99); return b.value
 
-if WHO == 'plain': subprocess.Popen([sys.executable, __file__, 'window']); time.sleep(4)
-os.makedirs('shots', exist_ok=True); os.makedirs(SPARE, exist_ok=True)
-# Made early, so that nothing is still looking at them when they are thrown.
-for i in range(1, 37): open(f'{SPARE}\\n{i}.txt', 'w').write('hi')
-os.makedirs(FOOD, exist_ok=True); open(FOOD + r'\n0.txt', 'w').write('hi')
+if WHO == 'plain': subprocess.Popen([sys.executable, __file__, 'window', '']); time.sleep(4)
+os.makedirs('shots', exist_ok=True); os.makedirs(FOOD, exist_ok=True)
+for i in range(1, 25): open(f'{FOOD}\\n{i}.txt', 'w').write('hi')
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
-win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus(); u.MoveWindow(win.NativeWindowHandle, 60, 40, 760, 480, True); time.sleep(1.5)
-item = win.ListItemControl(Name='n0.txt'); item = item if item.Exists(2) else win.ListItemControl(Name='n0'); r = item.BoundingRectangle; X, Y = r.left + 24, (r.top + r.bottom) / 2
-os.remove(FOOD + r'\n0.txt')
+win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus(); u.MoveWindow(win.NativeWindowHandle, 60, 40, 700, 880, True); time.sleep(1.5)
+def place(name):
+    for n in (name, name[:-4]) * 3:
+        try:
+            item = win.ListItemControl(Name=n)
+            if item.Exists(.8, .1): r = item.BoundingRectangle; return r.left + 24, (r.top + r.bottom) / 2
+        except Exception as e: print('Explorer did not answer', e, flush=True); time.sleep(.5)
+def carrying():
+    h = u.FindWindowW('SysDragImage', None); return bool(h and u.IsWindowVisible(h))
 
-ends = collections.defaultdict(collections.Counter); n = 0
-for turn in range(3):
-    for secs in (.12, .25, .4, .8):
+# Right on him, and where a hand lets go when the file covers him.
+AIM = [(0, 0), (20, 12), (-24, 8), (0, 24)]
+ends = collections.defaultdict(collections.Counter); n = thrown = 0
+for off in AIM:
+    for secs in {'quick': (.12, .25), 'easy': (.4, .8)}[sys.argv[2]]:
         for hold in (0, .06, .2):
-            n += 1; name = f'n{n}.txt'; p = f'{FOOD}\\{name}'; os.rename(f'{SPARE}\\{name}', p); time.sleep(.9)
-            move(X, Y); time.sleep(.15); button(True); time.sleep(.12)
+            n += 1; name = f'n{n}.txt'; p = f'{FOOD}\\{name}'; at = place(name)
+            if not at: print('the file did not show up', name, flush=True); ImageGrab.grab().save(f'shots/{n:02}-lost.png'); continue
+            thrown += 1; X, Y = at; move(X, Y); time.sleep(.15); button(True); time.sleep(.12)
             for i in range(1, int(secs * 60) + 1):
-                k = i / int(secs * 60); k = k * k * (3 - 2 * k); bx, by = where(); move(X + (bx - X) * k, Y + (by - Y) * k); time.sleep(1 / 60)
-            time.sleep(hold); over = under(bx, by); button(False); let_go = time.time(); got = False
+                k = i / int(secs * 60); k = k * k * (3 - 2 * k); bx, by = where(); bx += off[0]; by += off[1]; move(X + (bx - X) * k, Y + (by - Y) * k); time.sleep(1 / 60)
+            time.sleep(hold); over = under(bx, by); real = carrying(); button(False); let_go = time.time(); got = False
             time.sleep(.7); x = int(where()[0]); ImageGrab.grab((x - 200, 760, x + 200, 1050)).save(f'shots/{n:02}.png')
             while not got and time.time() - let_go < 5:
                 got = not os.path.exists(p) and not os.path.exists(f'{DESK}\\{name}') if WHO == 'blot' else name in (open(GOT).read() if os.path.exists(GOT) else '')
                 time.sleep(.05)
-            took = time.time() - let_go
             end = 'taken' if got else 'DESKTOP' if os.path.exists(f'{DESK}\\{name}') else 'STAYED'
-            ends[secs, hold][end] += 1; print(f'{secs:4} s, held {hold:4} s, over {over:22} {end} after {took:.1f} s, picture {n:02}', flush=True)
-            for q in (p, f'{DESK}\\{name}'):
-                if os.path.exists(q): os.remove(q)
+            ends[secs, hold][end] += 1; print(f'{secs:4} s, held {hold:4} s, off {off}, picture up {real}, over {over} {end} after {time.time() - let_go:.1f} s, picture {n:02}', flush=True)
+            if not got: ImageGrab.grab().save(f'shots/{n:02}-missed.png')
+            if os.path.exists(f'{DESK}\\{name}'): os.remove(f'{DESK}\\{name}')
 for k, c in sorted(ends.items()): print('SUM', k, dict(c))
+missed = thrown - sum(c['taken'] for c in ends.values()); print(f'SUM {thrown} thrown, {missed} missed', flush=True); sys.exit(bool(missed) or thrown < 20)

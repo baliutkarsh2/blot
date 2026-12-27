@@ -68,6 +68,10 @@ impl Nose {
         }
     }
 
+    pub fn has_file(&self) -> bool {
+        matches!(self.load, Load::File(_))
+    }
+
     /// Carrying something that is no file.
     pub fn puzzled(&self) -> bool {
         self.load == Load::Other && self.inside

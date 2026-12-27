@@ -39,6 +39,9 @@ use crate::store::{Settings, Store};
 use crate::toy::Toy;
 use crate::voice::Voice;
 
+/// How long the net stays out after the button came up.
+const LINGER: Duration = Duration::from_millis(500);
+
 const HELLO: u32 = WM_APP + 2;
 const SAVED: u32 = WM_APP + 3;
 
@@ -184,6 +187,10 @@ pub struct App {
     mischief: Option<(Instant, Prank)>,
     want_menu: bool,
     menu_open: bool,
+    /// When the net around him was last out, and how far it went.
+    cast: Option<(Instant, f32)>,
+    /// The button went down over a folder or the desktop.
+    from_files: bool,
     pub(crate) quit: bool,
 }
 
@@ -509,6 +516,8 @@ impl App {
             mischief: None,
             want_menu: false,
             menu_open: false,
+            cast: None,
+            from_files: false,
             quit: false,
         })
     }
@@ -694,14 +703,25 @@ impl App {
         }
         if !s.button {
             self.pressed_at = None;
+            self.from_files = false;
             self.nose.button_is_up();
-            return None;
+            // Whoever carries the file finds out a moment later than he does that it
+            // was let go, and by then the net still has to be there.
+            return self.cast.filter(|c| c.0.elapsed() < LINGER).map(|c| c.1);
+        }
+        if self.pressed_at.is_none() {
+            self.from_files = eyes::over_files();
         }
         let from = *self.pressed_at.get_or_insert(s.cursor);
         let holding = self.blot.act == Act::Held;
         let near = s.cursor.dist(self.blot.position()) < HALO * 2.2;
         let carrying = near && !holding && !eyes::dragging_window() && from.dist(s.cursor) > 10.0 && !self.blot.touches(from);
-        self.nose.net().filter(|_| carrying)
+        let net = self.nose.net().filter(|_| carrying);
+        // Only for something that is really being carried. After selecting text or
+        // drawing a line the next press has to go where it always goes.
+        let file = self.from_files || self.nose.has_file() || eyes::drag_picture();
+        self.cast = net.filter(|_| file).map(|r| (Instant::now(), r));
+        net
     }
 
     fn speak(&mut self, him: Option<Rect>, k: f32) {
@@ -794,9 +814,15 @@ impl App {
             Msg::FoodGone => {
                 if self.nose.left() {
                     self.blot.food_near(None);
+                    if self.cast.take().is_some() && !self.senses.button {
+                        self.talk.tell(talk::MISSED);
+                    }
                 }
             }
-            Msg::Dropped(x, y, paths) => self.taste(self.world(x, y), paths),
+            Msg::Dropped(x, y, paths) => {
+                self.cast = None;
+                self.taste(self.world(x, y), paths)
+            }
             Msg::Press(x, y) => {
                 let p = self.world(x, y);
                 self.blot.press_on(p);
