@@ -1,6 +1,7 @@
 #![cfg(windows)]
 pub mod app;
 pub mod bin;
+pub mod chooser;
 pub mod eyes;
 pub mod menu;
 pub mod mouth;

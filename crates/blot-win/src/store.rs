@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
 
-use blot_core::{Food, Mind, FOODS};
+use blot_core::{shapes, Food, Mind, Shape, FOODS};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::Com::*;
@@ -31,10 +31,27 @@ impl Meal {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
     pub calm: bool,
     pub sound: bool,
+    pub shape: &'static Shape,
+}
+
+impl Settings {
+    pub fn read(text: &str) -> Settings {
+        let find = |key: &str| text.lines().filter_map(|l| l.split_once(' ')).find(|(k, _)| *k == key).map(|(_, v)| v.trim());
+        Settings {
+            calm: find("calm") == Some("on"),
+            sound: find("sound") == Some("on"),
+            shape: find("shape").and_then(shapes::named).unwrap_or(shapes::blot()),
+        }
+    }
+
+    pub fn write(&self) -> String {
+        let on = |b| if b { "on" } else { "off" };
+        format!("calm {}\nsound {}\nshape {}\n", on(self.calm), on(self.sound), self.shape.name)
+    }
 }
 
 pub struct Store {
@@ -66,12 +83,10 @@ impl Store {
     }
 
     pub fn settings(&self) -> Settings {
-        let t = std::fs::read_to_string(self.home.join("settings.txt")).unwrap_or_default();
-        Settings { calm: t.contains("calm on"), sound: t.contains("sound on") }
+        Settings::read(&std::fs::read_to_string(self.home.join("settings.txt")).unwrap_or_default())
     }
     pub fn save_settings(&self, s: Settings) {
-        let on = |b| if b { "on" } else { "off" };
-        write_whole(&self.home.join("settings.txt"), &format!("calm {}\nsound {}\n", on(s.calm), on(s.sound)));
+        write_whole(&self.home.join("settings.txt"), &s.write());
     }
 
     pub fn meals(&self) -> Vec<Meal> {
@@ -180,4 +195,35 @@ fn digest(paths: Vec<PathBuf>, sure: bool, when: u64) -> Reply {
     }
     let left = paths.len() - bites.len();
     Reply::Eaten { meal: Meal { when, food, bytes, bites }, left }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_come_back_for_every_shape() {
+        for shape in shapes::all() {
+            let s = Settings { calm: true, sound: false, shape };
+            assert_eq!(Settings::read(&s.write()), s);
+        }
+    }
+
+    /// The Mac version reads the same file.
+    #[test]
+    fn the_shape_is_one_line_with_its_full_name() {
+        let s = Settings::read("calm off\nsound on\nshape Midnight cat\n");
+        assert_eq!((s.sound, s.shape.name), (true, "Midnight cat"));
+        assert_eq!(s.write(), "calm off\nsound on\nshape Midnight cat\n");
+    }
+
+    #[test]
+    fn missing_or_strange_settings_mean_plain_blot() {
+        for text in ["", "shape\n", "shape Nobody\ncalm maybe\n", "calm off\nsound off\n", "\u{0}\u{1}garbage"] {
+            let s = Settings::read(text);
+            assert_eq!((s.calm, s.sound, s.shape.name), (false, false, "Blot"), "{text:?}");
+        }
+        // Files from before there were shapes.
+        assert!(Settings::read("calm on\nsound off\n").calm);
+    }
 }
