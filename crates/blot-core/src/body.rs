@@ -1,6 +1,6 @@
 use crate::math::*;
 use crate::pose::*;
-use crate::shape::{Build, Root, Shape};
+use crate::shape::{Build, Gait, Root, Shape};
 
 pub const RIM: usize = 16;
 pub const CURL: usize = 5;
@@ -135,6 +135,17 @@ impl Body {
         for j in 0..2 {
             let f = self.foot_home(j);
             self.feet[j] = Foot { pos: f, from: f, to: f, t: 1.0, dur: 0.2 };
+        }
+    }
+
+    /// Swaps the shape while everything is flat, so only the soft parts notice.
+    pub fn become_shape(&mut self, shape: &'static Shape) {
+        self.shape = shape;
+        let p = self.springs.now();
+        (self.tuft, self.tuft_v) = (self.crown(), self.vel);
+        for i in 0..CURL {
+            self.curl[i] = self.curl_target(&p, i);
+            self.curl_v[i] = self.vel;
         }
     }
 
@@ -344,8 +355,10 @@ impl Body {
     /// Steps whichever foot has been left behind. Returns the foot that just landed.
     pub fn walk_feet(&mut self, speed: f32) -> Option<usize> {
         let dir = self.right();
-        let stride = 7.0 + speed.abs() * 0.085;
-        let dur = (0.22 - speed.abs() * 0.00045).clamp(0.09, 0.22);
+        // Short legs take small slow steps.
+        let (short, slow) = if self.shape.gait == Gait::Waddle { (0.7, 1.35) } else { (1.0, 1.0) };
+        let stride = (7.0 + speed.abs() * 0.085) * short;
+        let dur = (0.22 - speed.abs() * 0.00045).clamp(0.09, 0.22) * slow;
         let mut landed = None;
         for j in 0..2 {
             if self.feet[j].t < 1.0 {
