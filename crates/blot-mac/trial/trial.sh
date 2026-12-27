@@ -189,6 +189,7 @@ read -r x y <<< "$(ball)"; echo "ball at $x $y"
 "$hands" move "$x" "$y"; sleep .4; "$hands" down "$x" "$y"; sleep .2; "$hands" drag $((x - 60)) $((y - 250)) .5; sleep .2; shot 19-ball-in-hand; echo "held at $(ball)"
 "$hands" drag $((x + 60)) $((y - 350)) .1; "$hands" up $((x + 60)) $((y - 350)); "$hands" button; sleep .2; shot 19-ball-thrown; sleep 2; echo "came down at $(ball)"
 say "pick 10" 2; say "pick 11" 4; shot 20-focus; say menu; grep '^menu' "$play/log.txt" | tail -18; say "pick 13" 1
+say "focus 6" 8; shot 20-time-is-up; last; say "pick 1" 5; shot 20-clip; ls "$play" "$play/clips" 2>/dev/null | tail -3
 say "pick 8" 2; shot 21-diary; say "pick 9" 2; shot 22-name; ask -e 'tell application "System Events" to key code 53' >/dev/null 2>&1; sleep .5
 last; head -c 600 "$play/diary.txt"; echo
 mkdir "$scrap/many"; for n in $(seq 1500); do echo $n > "$scrap/many/$n"; done

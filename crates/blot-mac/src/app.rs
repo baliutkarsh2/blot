@@ -5,6 +5,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::fs::File;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -189,7 +191,10 @@ pub(crate) struct App {
     keeper: Retained<Keeper>,
     timer: Retained<NSTimer>,
     link: Retained<CADisplayLink>,
-    _status: Retained<NSStatusItem>,
+    status: Retained<NSStatusItem>,
+    /// Since when the menu bar says that the time is up.
+    rang: Option<Instant>,
+    clip: Arc<AtomicBool>,
     _lock: Option<File>,
     pub(crate) blot: Blot,
     pub(crate) senses: Senses,
@@ -345,7 +350,9 @@ impl App {
             keeper,
             timer,
             link,
-            _status: status,
+            status,
+            rang: None,
+            clip: Arc::default(),
             _lock: lock,
             blot,
             senses,
@@ -402,6 +409,13 @@ impl App {
     fn step(&mut self) -> Duration {
         while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
             self.hear(m);
+        }
+        if self.rang.is_some_and(|t| t.elapsed() > Duration::from_secs(120)) {
+            self.rang = None;
+            self.sign(None);
+        }
+        if self.clip.swap(false, Ordering::Relaxed) {
+            self.talk.tell(talk::CLIP);
         }
         while let Some(r) = self.stomach.reply() {
             self.swallow(r);
@@ -468,6 +482,17 @@ impl App {
         if self.blot.rings(&self.senses) {
             self.note = Some("Time’s up. Nice. Go stretch for a bit".into());
             self.talk.tell(talk::TIME_IS_UP);
+            self.rang = Some(Instant::now());
+            self.sign(Some("Time’s up"));
+        }
+    }
+
+    /// Words beside the drop in the menu bar, which can be seen when he cannot.
+    fn sign(&self, text: Option<&str>) {
+        self.status.setLength(if text.is_some() { NSVariableStatusItemLength } else { NSSquareStatusItemLength });
+        if let Some(b) = self.status.button(self.mtm) {
+            b.setTitle(&NSString::from_str(text.unwrap_or("")));
+            b.setImagePosition(if text.is_some() { NSCellImagePosition::ImageLeading } else { NSCellImagePosition::ImageOnly });
         }
     }
 
@@ -736,6 +761,9 @@ impl App {
     }
 
     pub(crate) fn items(&mut self) -> Vec<Item> {
+        if self.rang.take().is_some() {
+            self.sign(None);
+        }
         self.pantry.cross_out(trash::gone);
         let mut meals = self.pantry.all();
         // Those on a disk that is not plugged in are kept, but there is no point in showing them.
@@ -907,13 +935,14 @@ impl App {
         let when = NSDateFormatter::new();
         when.setDateFormat(Some(ns_string!("yyyy-MM-dd HH.mm.ss")));
         let name = format!("Blot {}.gif", when.stringFromDate(&NSDate::now()));
-        let dir = self.store.clips();
+        let (dir, done) = (self.store.clips(), self.clip.clone());
         self.blot.perform(Trick::Bow);
         std::thread::spawn(move || {
             let _ = std::fs::create_dir_all(&dir);
             let part = dir.join(format!("{name}.part"));
             if std::fs::write(&part, film.gif()).is_ok() {
-                let _ = std::fs::rename(part, dir.join(name));
+                let saved = std::fs::rename(part, dir.join(name)).is_ok();
+                done.store(saved, Ordering::Relaxed);
             }
         });
     }

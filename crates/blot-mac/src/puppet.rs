@@ -82,6 +82,7 @@ pub(crate) fn act(app: &mut App) {
                 }
             }
             "nap" => app.blot.nap(),
+            "focus" => app.blot.focus(nums[0], &app.senses),
             "name" => post(Msg::Named(rest.into())),
             "screen" => post(Msg::ScreenOff(rest == "off")),
             "away" => post(Msg::Away(rest == "on")),

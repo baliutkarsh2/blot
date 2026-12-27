@@ -17,6 +17,7 @@ pub const TWICE: &str = "that’s a lot. drop it again if you mean it";
 pub const BACK: &str = "here you go";
 pub const UNDO: &str = "yum. click me to get it back";
 pub const TIME_IS_UP: &str = "time’s up. go stretch";
+pub const CLIP: &str = "saved. it’s with your pictures";
 pub const LOUD: &str = "ok i can make noise now";
 pub const MIC: &str = "i stay quiet while your mic is on";
 

@@ -798,6 +798,7 @@ impl App {
             Msg::Saved => {
                 self.told = Some(clips_folder());
                 self.tray.tell("The clip is saved. Click here to see it.");
+                self.talk.tell(talk::CLIP);
             }
             Msg::Told => {
                 if let Some(f) = &self.told {

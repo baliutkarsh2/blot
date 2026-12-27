@@ -24,13 +24,17 @@ The Mac version is younger. It does not dance to music yet, and you can get a su
 
 ## Living with it
 
-Stroke it with the mouse and it is happy. Do that right after a trick, three times, and it learns the trick. You can also pick it up and throw it.
+Blot talks in a small bubble over its head. It tells you how to get a file back while there is still time, why it will not eat something, and now and then what is on its mind. A click on the bubble makes it go away, and Chatting in the menu turns the small talk off.
+
+Stroke it with the mouse and it is happy. Do that right after a trick, three times, and it learns the trick. Every trick is in the menu too, if you would rather just ask. You can also pick it up and throw it.
+
+It makes small noises, and goes quiet on its own while something uses your microphone.
 
 It has a ball, which bounces off your real windows. When music plays it dances, and when you type it taps along. If you need to get something done, ask it to focus with you. It sits down with a pot of ink and drinks it slowly until the time is up.
 
 It keeps a diary, one page a day, mostly about you. You can give it a name and it will use it there.
 
-Right click it for all of that, and to choose another shape, get an older meal back, turn on calm mode or sound, or stop it from starting with Windows. Press Win+Shift+K to save its last fifteen seconds as a clip in your Pictures folder.
+Right click it for all of that, and to choose another shape, get an older meal back, turn on calm mode, turn off the sound, or stop it from starting with Windows. Press Win+Shift+K to save its last fifteen seconds as a clip in your Pictures folder.
 
 ## What it will never do
 
