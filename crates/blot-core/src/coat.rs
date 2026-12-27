@@ -2,7 +2,7 @@
 //! so they travel around it when it turns and never bunch up at the edges.
 
 use crate::blot::Shot;
-use crate::limb::{facing, mix};
+use crate::limb::facing;
 use crate::math::*;
 use crate::paint::atan2;
 use crate::shape::*;
@@ -27,30 +27,113 @@ struct Dot {
     id: f32,
 }
 
-/// Points spread evenly over the body, sorted into squares as seen from here.
-struct Scatter {
-    squares: Vec<Vec<Dot>>,
-    across: usize,
-    corner: V2,
-    inv: f32,
+/// How many spots are coloured together.
+pub const RUN: usize = 16;
+pub type Run = [f32; RUN];
+
+#[inline(always)]
+pub fn run(f: impl Fn(usize) -> f32) -> Run {
+    let mut out = [0.0; RUN];
+    for (n, slot) in out.iter_mut().enumerate() {
+        *slot = f(n);
+    }
+    out
 }
 
-pub struct Coat {
-    base: C3,
-    patterns: &'static [Pattern],
-    sin: f32,
-    cos: f32,
+/// Hands over numbered spots, `RUN` at a time. The last few come with copies of
+/// nothing after them.
+pub fn in_runs(mut spots: impl Iterator<Item = (usize, V2)>, mut f: impl FnMut(&[usize], &[V2; RUN])) {
+    loop {
+        let (mut at, mut q, mut len) = ([0; RUN], [V2::ZERO; RUN], 0);
+        while len < RUN {
+            let Some(spot) = spots.next() else { break };
+            (at[len], q[len]) = spot;
+            len += 1;
+        }
+        if len > 0 {
+            f(&at[..len], &q);
+        }
+        if len < RUN {
+            return;
+        }
+    }
+}
+
+/// Paints one colour over what is there, this much of it at each spot.
+pub fn lay(c: &mut [Run; 3], k: C3, much: &Run) {
+    for (c, k) in c.iter_mut().zip(k) {
+        for n in 0..RUN {
+            c[n] = lerp(c[n], k, much[n]);
+        }
+    }
+}
+
+const LANES: usize = 4;
+
+/// A few dots side by side, so they are compared all at once.
+#[derive(Clone, Copy)]
+struct Few {
+    x: [f32; LANES],
+    y: [f32; LANES],
+    z: [f32; LANES],
+    id: [f32; LANES],
+}
+
+/// The dots that matter to one square of the body.
+#[derive(Clone, Default)]
+struct Square {
+    dots: Vec<Few>,
+    n: usize,
+}
+
+impl Square {
+    fn push(&mut self, d: Dot) {
+        const NONE: [f32; LANES] = [1.0e4; LANES];
+        let lane = self.n % LANES;
+        if lane == 0 {
+            self.dots.push(Few { x: NONE, y: NONE, z: NONE, id: NONE });
+        }
+        let few = &mut self.dots[self.n / LANES];
+        (few.x[lane], few.y[lane], few.z[lane], few.id[lane]) = (d.x, d.y, d.z, d.id);
+        self.n += 1;
+    }
+}
+
+/// Points spread evenly over the body, sorted into squares as seen from here.
+struct Scatter {
+    /// Before the body turns. `x` and `z` are a direction, and the last number is
+    /// how far out the dot lies.
+    dots: Vec<(Dot, f32)>,
+    /// How the body was turned and how far the dots reached when they were sorted.
+    sorted: ((f32, f32), f32),
+    squares: Vec<Square>,
+    across: usize,
+    down: usize,
+    corner: V2,
+    gap: f32,
+}
+
+/// Everything about a coat that stays the same while it is worn.
+pub struct Pelt {
+    pub shape: &'static Shape,
     /// Half the body's width at each height.
     wide: [f32; LINES],
     low: f32,
     step: f32,
+    scatter: Vec<Option<Scatter>>,
+    /// The middle of each patch, or the tilt of the marks around the eyes.
+    fixed: Vec<[f32; 3]>,
+}
+
+/// A coat as it looks at one moment.
+pub struct Coat<'a> {
+    pelt: &'a Pelt,
+    sin: f32,
+    cos: f32,
     time: f32,
     eyes: [EyeSpot; 2],
     /// One pixel, in the body's own units.
     fine: f32,
-    scatter: Vec<Option<Scatter>>,
-    /// The middle of each patch, or the tilt of the marks around the eyes.
-    fixed: Vec<[f32; 3]>,
 }
 
 fn hash(x: i32, y: i32) -> f32 {
@@ -60,6 +143,7 @@ fn hash(x: i32, y: i32) -> f32 {
 }
 
 /// Smooth bumps in three directions, between 0 and 1.
+#[inline(always)]
 fn bumps(x: f32, y: f32, z: f32) -> f32 {
     let (fx, fy, fz) = (x.floor(), y.floor(), z.floor());
     let ease = |t: f32| t * t * (3.0 - 2.0 * t);
@@ -72,79 +156,104 @@ fn bumps(x: f32, y: f32, z: f32) -> f32 {
 
 impl Scatter {
     /// `gap` is the usual distance between neighbours and `loose` how uneven it is.
-    /// Points further than `reach` from a pixel make no difference to it.
-    fn new(shape: &Shape, gap: f32, loose: f32, reach: f32, turn: (f32, f32)) -> Scatter {
+    fn new(shape: &Shape, gap: f32, loose: f32) -> Scatter {
         let tall = 24.5 * shape.build.tall;
         let n = (4.0 * PI * R * R * shape.build.wide.max(shape.build.tall) / (gap * gap)).clamp(8.0, 260.0) as i32;
         let corner = v(-30.0 * shape.build.wide - gap, -tall - gap);
         let across = (-2.0 * corner.x / gap).ceil() as usize + 1;
         let down = (-2.0 * corner.y / gap).ceil() as usize + 1;
-        let mut squares = vec![Vec::new(); across * down];
-        for i in 0..n {
+        let dot = |i: i32| {
             let (a, b) = (hash(i, 7), hash(i, 91));
             let y = tall * (1.0 - 2.0 * (i as f32 + 0.5 + (a - 0.5) * loose * 4.0).clamp(0.2, n as f32 - 0.2) / n as f32);
             let r = shape.half_width(y);
-            let spin = i as f32 * 2.399_963 + (b - 0.5) * loose * gap / r.max(4.0);
-            let (s, c) = spin.sin_cos();
-            // Turned with the body, so a pixel can be compared directly.
-            let (x, z) = (r * (s * turn.1 + c * turn.0), r * (c * turn.1 - s * turn.0));
+            let (x, z) = (i as f32 * 2.399_963 + (b - 0.5) * loose * gap / r.max(4.0)).sin_cos();
+            (Dot { x, y, z, id: hash(i, 43) }, r)
+        };
+        let squares = vec![Square::default(); across * down];
+        Scatter { dots: (0..n).map(dot).collect(), sorted: ((0.0, 0.0), 0.0), squares, across, down, corner, gap }
+    }
+
+    /// Turns the dots with the body, so a pixel can be compared directly. Points
+    /// further than `reach` from a pixel make no difference to it.
+    fn sort(&mut self, turn: (f32, f32), reach: f32) {
+        // In steps, so breathing does not sort them all again.
+        let reach = ((reach * 4.0).ceil() * 0.25).min(self.gap);
+        if self.sorted == (turn, reach) {
+            return;
+        }
+        self.sorted = (turn, reach);
+        for s in &mut self.squares {
+            s.dots.clear();
+            s.n = 0;
+        }
+        let (gap, corner) = (self.gap, self.corner);
+        let square = |at: f32, from: f32, most: usize| (((at - from) / gap).max(0.0) as usize).min(most - 1);
+        for (d, r) in &self.dots {
+            let (x, z) = (r * (d.x * turn.1 + d.z * turn.0), r * (d.z * turn.1 - d.x * turn.0));
             if z < -gap * 0.7 {
                 continue;
             }
-            let dot = Dot { x, y, z, id: hash(i, 43) };
-            let square = |at: f32, from: f32, most: usize| (((at - from) / gap).max(0.0) as usize).min(most - 1);
-            for k in square(y - reach, corner.y, down)..=square(y + reach, corner.y, down) {
-                for c in square(x - reach, corner.x, across)..=square(x + reach, corner.x, across) {
-                    squares[k * across + c].push(dot);
+            for k in square(d.y - reach, corner.y, self.down)..=square(d.y + reach, corner.y, self.down) {
+                for c in square(x - reach, corner.x, self.across)..=square(x + reach, corner.x, self.across) {
+                    self.squares[k * self.across + c].push(Dot { x, z, ..*d });
                 }
             }
         }
-        Scatter { squares, across, corner, inv: 1.0 / gap }
     }
 
     /// Distance to the nearest point, its own number, and how much further the
     /// second nearest is.
-    fn near(&self, x: f32, y: f32, z: f32) -> (f32, f32, f32) {
-        let cx = (((x - self.corner.x) * self.inv).max(0.0) as usize).min(self.across - 1);
-        let cy = ((y - self.corner.y) * self.inv).max(0.0) as usize;
+    fn near(&self, x: &Run, y: &Run, z: &Run) -> [Run; 3] {
+        let mut out = [[0.0; RUN]; 3];
+        for n in 0..RUN {
+            [out[0][n], out[1][n], out[2][n]] = self.nearest(x[n], y[n], z[n]);
+        }
+        out
+    }
+
+    fn nearest(&self, x: f32, y: f32, z: f32) -> [f32; 3] {
+        let inv = 1.0 / self.gap;
+        let cx = (((x - self.corner.x) * inv).max(0.0) as usize).min(self.across - 1);
+        let cy = ((y - self.corner.y) * inv).max(0.0) as usize;
         let k = (cy * self.across + cx).min(self.squares.len() - 1);
-        let (mut best, mut next, mut id) = (1.0e4f32, 1.0e4f32, 0.0);
-        for d in &self.squares[k] {
-            let (a, b, c) = (x - d.x, y - d.y, z - d.z);
-            let q = a * a + b * b + c * c;
-            if q < best {
-                (next, best, id) = (best, q, d.id);
-            } else if q < next {
-                next = q;
+        let less = |a: f32, b: f32| if a < b { a } else { b };
+        let (mut best, mut next, mut id) = ([1.0e4f32; LANES], [1.0e4f32; LANES], [0.0; LANES]);
+        for d in &self.squares[k].dots {
+            for n in 0..LANES {
+                let (a, b, c) = (x - d.x[n], y - d.y[n], z - d.z[n]);
+                let q = a * a + b * b + c * c;
+                let closer = q < best[n];
+                next[n] = less(if closer { best[n] } else { q }, next[n]);
+                id[n] = if closer { d.id[n] } else { id[n] };
+                best[n] = if closer { q } else { best[n] };
             }
         }
-        let best = best.sqrt();
-        (best, id, next.sqrt() - best)
+        for n in 1..LANES {
+            if best[n] < best[0] {
+                (next[0], best[0], id[0]) = (less(best[0], next[n]), best[n], id[n]);
+            } else {
+                next[0] = less(next[0], best[n]);
+            }
+        }
+        let best = best[0].sqrt();
+        [best, id[0], next[0].sqrt() - best]
     }
 }
 
-impl Coat {
-    pub fn new(s: &Shot, eyes: [EyeSpot; 2], scale: f32) -> Coat {
-        let (sin, cos) = facing(s).sin_cos();
-        let grow = (s.frame.ax.len() * s.frame.ay.len()).sqrt().max(0.3);
-        Coat::made(s.shape, (sin, cos), eyes, 1.0 / (scale * grow), s.time)
-    }
-
-    fn made(shape: &'static Shape, turn: (f32, f32), eyes: [EyeSpot; 2], fine: f32, time: f32) -> Coat {
+impl Pelt {
+    pub fn new(shape: &'static Shape) -> Pelt {
         let low = -25.5 * shape.build.tall;
         let step = -2.0 * low / (LINES - 1) as f32;
-        // The widest soft edge anything is painted with.
-        let soft = fine * 2.4 + 0.1;
         let scatter = shape
             .patterns
             .iter()
             .map(|p| match *p {
-                Pattern::Dots(_, size, gap) => Some(Scatter::new(shape, gap, 0.5, (size * 1.22 + soft).min(gap), turn)),
-                Pattern::Rosettes(_, _, gap) => Some(Scatter::new(shape, gap, 0.4, (gap * 0.46 + soft).min(gap), turn)),
-                Pattern::Tiles(_, gap) => Some(Scatter::new(shape, gap, 1.4, gap, turn)),
-                Pattern::Wool(_, gap) => Some(Scatter::new(shape, gap, 1.0, gap, turn)),
-                Pattern::Quills(_, gap) => Some(Scatter::new(shape, gap, 0.6, (gap * 0.52 + 1.6).min(gap), turn)),
-                Pattern::Stars(_) => Some(Scatter::new(shape, 6.4, 0.9, 6.4, turn)),
+                Pattern::Dots(_, _, gap) => Some(Scatter::new(shape, gap, 0.5)),
+                Pattern::Rosettes(_, _, gap) => Some(Scatter::new(shape, gap, 0.4)),
+                Pattern::Tiles(_, gap) => Some(Scatter::new(shape, gap, 1.4)),
+                Pattern::Wool(_, gap) => Some(Scatter::new(shape, gap, 1.0)),
+                Pattern::Quills(_, gap) => Some(Scatter::new(shape, gap, 0.6)),
+                Pattern::Stars(_) => Some(Scatter::new(shape, 6.4, 0.9)),
                 _ => None,
             })
             .collect();
@@ -166,171 +275,199 @@ impl Coat {
                 _ => [0.0; 3],
             })
             .collect();
-        Coat {
-            base: shape.coat,
-            patterns: &shape.patterns,
-            sin: turn.0,
-            cos: turn.1,
-            wide,
-            low,
-            step,
-            time,
-            eyes,
-            fine,
-            scatter,
-            fixed,
-        }
+        Pelt { shape, wide, low, step, scatter, fixed }
     }
 
     /// The colour at a spot on the resting body, facing you, without speckles.
-    pub fn plain(shape: &'static Shape, q: V2) -> C3 {
-        let mut coat = Coat::made(shape, (0.0, 1.0), [EyeSpot::default(); 2], 1.0, 0.0);
-        coat.scatter.iter_mut().for_each(|s| *s = None);
-        coat.at(q)
+    pub fn plain(&self, q: V2) -> C3 {
+        let coat = Coat { pelt: self, sin: 0.0, cos: 1.0, time: 0.0, eyes: Default::default(), fine: 1.0 };
+        coat.colours(&[q; RUN], false).map(|c| c[0])
+    }
+}
+
+impl Coat<'_> {
+    pub fn new<'a>(pelt: &'a mut Pelt, s: &Shot, eyes: [EyeSpot; 2], scale: f32) -> Coat<'a> {
+        let (sin, cos) = facing(s).sin_cos();
+        let grow = (s.frame.ax.len() * s.frame.ay.len()).sqrt().max(0.3);
+        let fine = 1.0 / (scale * grow);
+        // The widest soft edge anything is painted with.
+        let soft = fine * 2.4 + 0.1;
+        for (p, scatter) in pelt.shape.patterns.iter().zip(&mut pelt.scatter) {
+            let Some(scatter) = scatter else { continue };
+            let reach = match *p {
+                Pattern::Dots(_, size, _) => size * 1.22 + soft,
+                Pattern::Rosettes(_, _, gap) => gap * 0.46 + soft,
+                Pattern::Quills(_, gap) => gap * 0.52 + 1.6,
+                _ => scatter.gap,
+            };
+            scatter.sort((sin, cos), reach);
+        }
+        Coat { pelt, sin, cos, time: s.time, eyes, fine }
     }
 
-    pub fn at(&self, q: V2) -> C3 {
-        let mut c = self.base;
-        if self.patterns.is_empty() {
+    /// Fills in the colours at these spots on the body, each at its own number.
+    /// `light` gets the numbers, the spots and their colours, and finishes them.
+    pub fn fill(&self, spots: impl Iterator<Item = (usize, V2)>, light: impl Fn(&[usize], &[V2; RUN], &mut [Run; 3]), out: &mut [C3]) {
+        in_runs(spots, |at, q| {
+            let mut c = self.colours(q, true);
+            light(at, q, &mut c);
+            for (n, i) in at.iter().enumerate() {
+                out[*i] = c.map(|c| c[n]);
+            }
+        });
+    }
+
+    /// Each step runs over all the spots before the next one begins, which lets the
+    /// processor work on several of them at once.
+    fn colours(&self, q: &[V2; RUN], speckled: bool) -> [Run; 3] {
+        let pelt = self.pelt;
+        let mut c = pelt.shape.coat.map(|k| [k; RUN]);
+        if pelt.shape.patterns.is_empty() {
             return c;
         }
-        let y = q.y;
-        let n = ((y - self.low) / self.step).clamp(0.0, LINES as f32 - 1.001);
-        let wide = lerp(self.wide[n as usize], self.wide[n as usize + 1], n.fract());
+        let (qx, y) = (run(|n| q[n].x), run(|n| q[n].y));
+        let high = run(|n| ((y[n] - pelt.low) / pelt.step).clamp(0.0, LINES as f32 - 1.001));
+        let wide = run(|n| lerp(pelt.wide[high[n] as usize], pelt.wide[high[n] as usize + 1], high[n].fract()));
         // Slightly flattened, so nothing is ever seen completely edge on.
-        let t = (q.x / wide).clamp(-1.0, 1.0) * 0.965;
-        let deep = (1.0 - t * t).sqrt();
-        let (vx, vz) = (q.x * 0.965, deep * wide);
+        let t = run(|n| (qx[n] / wide[n]).clamp(-1.0, 1.0) * 0.965);
+        let deep = run(|n| (1.0 - t[n] * t[n]).sqrt());
+        let (vx, vz) = (run(|n| qx[n] * 0.965), run(|n| deep[n] * wide[n]));
         // Undo the turn. `x` is to its own left or right and `z` is forwards.
-        let (x, z) = (vx * self.cos - vz * self.sin, vz * self.cos + vx * self.sin);
-        let (sa, ca) = (t * self.cos - deep * self.sin, deep * self.cos + t * self.sin);
-        let blur = self.fine * 0.62 / deep;
-        let edge = |d: f32| smooth(blur, -blur, d);
-        for ((p, scatter), fixed) in self.patterns.iter().zip(&self.scatter).zip(&self.fixed) {
-            match *p {
+        let x = run(|n| vx[n] * self.cos - vz[n] * self.sin);
+        let z = run(|n| vz[n] * self.cos + vx[n] * self.sin);
+        let sa = run(|n| t[n] * self.cos - deep[n] * self.sin);
+        let ca = run(|n| deep[n] * self.cos + t[n] * self.sin);
+        let blur = run(|n| self.fine * 0.62 / deep[n]);
+        let edge = |n: usize, d: f32| smooth(blur[n], -blur[n], d);
+        for ((p, scatter), fixed) in pelt.shape.patterns.iter().zip(&pelt.scatter).zip(&pelt.fixed) {
+            let near = match scatter {
+                Some(_) if !speckled => continue,
+                Some(s) if matches!(p, Pattern::Quills(..)) => s.near(&run(|n| vx[n] * 0.98), &run(|n| y[n] - 1.0), &vz),
+                Some(s) => s.near(&vx, &y, &vz),
+                None => [[0.0; RUN]; 3],
+            };
+            let [d, id, seam] = &near;
+            let (k, much) = match *p {
                 Pattern::Front(k, _, mid, h) => {
                     let w = fixed[0];
-                    let n = v(x / w, (y - mid) / h);
-                    if n.x.abs().max(n.y.abs()) > 1.3 {
-                        continue;
-                    }
-                    let l = n.len().max(1e-3);
-                    let grad = v(n.x / w, n.y / h).len() / l;
-                    c = mix(c, k, edge((l - 1.0) / grad.max(0.01)) * smooth(-2.0, 1.0, z));
+                    let much = |n: usize| {
+                        let e = v(x[n] / w, (y[n] - mid) / h);
+                        let l = e.len().max(1e-3);
+                        let grad = v(e.x / w, e.y / h).len() / l;
+                        let inside = edge(n, (l - 1.0) / grad.max(0.01)) * smooth(-2.0, 1.0, z[n]);
+                        if e.x.abs().max(e.y.abs()) > 1.3 { 0.0 } else { inside }
+                    };
+                    (k, run(much))
                 }
                 Pattern::Patch(k, size, slant) => {
                     for (i, e) in self.eyes.iter().enumerate().filter(|e| e.1.show > 0.0) {
                         let side = if i == 0 { -1.0 } else { 1.0 };
-                        let d = q - e.at - v(side * slant * 2.0 * e.narrow, -slant * 1.6);
+                        let at = e.at + v(side * slant * 2.0 * e.narrow, -slant * 1.6);
                         let (rx, ry) = (8.6 * size * e.narrow, 10.6 * size);
-                        if d.x.abs().max(d.y.abs()) > ry * 1.2 {
-                            continue;
-                        }
-                        let d = v(d.x * fixed[1] + d.y * side * fixed[0], d.y * fixed[1] - d.x * side * fixed[0]);
-                        c = mix(c, k, edge((v(d.x / rx, d.y / ry).len() - 1.0) * rx.min(ry)) * e.show);
+                        let much = |n: usize| {
+                            let d = v(qx[n] - at.x, y[n] - at.y);
+                            let l = v((d.x * fixed[1] + d.y * side * fixed[0]) / rx, (d.y * fixed[1] - d.x * side * fixed[0]) / ry).len();
+                            let inside = edge(n, (l - 1.0) * rx.min(ry)) * e.show;
+                            if d.x.abs().max(d.y.abs()) > ry * 1.2 { 0.0 } else { inside }
+                        };
+                        lay(&mut c, k, &run(much));
                     }
+                    continue;
                 }
                 Pattern::Bars(k, w) => {
-                    let off = (x.abs() - 8.6 - y * 0.10).abs() - w * smooth(-13.0, 0.0, y).sqrt();
-                    c = mix(c, k, edge(off) * smooth(0.0, 4.0, z) * smooth(-13.0, -12.0, y));
+                    let off = |n: usize| (x[n].abs() - 8.6 - y[n] * 0.10).abs() - w * smooth(-13.0, 0.0, y[n]).sqrt();
+                    (k, run(|n| edge(n, off(n)) * smooth(0.0, 4.0, z[n]) * smooth(-13.0, -12.0, y[n])))
                 }
                 Pattern::Blaze(k, w) => {
                     // Runs from the crown to the nose and ends in a soft point.
-                    let w = w * R * (0.72 + 0.7 * smooth(2.0, 20.0, y)) * smooth(-8.0, 3.0, y).sqrt();
-                    c = mix(c, k, edge(x.abs() - w) * smooth(-3.0, 1.0, z) * smooth(-8.0, -5.0, y));
+                    let w = |y: f32| w * R * (0.72 + 0.7 * smooth(2.0, 20.0, y)) * smooth(-8.0, 3.0, y).sqrt();
+                    (k, run(|n| edge(n, x[n].abs() - w(y[n])) * smooth(-3.0, 1.0, z[n]) * smooth(-8.0, -5.0, y[n])))
                 }
                 Pattern::Saddle(k, w) => {
-                    let w = w * R * (0.8 + 0.3 * smooth(20.0, -10.0, y));
-                    c = mix(c, k, edge(x.abs() - w) * smooth(1.0, -3.0, z));
+                    let w = |y: f32| w * R * (0.8 + 0.3 * smooth(20.0, -10.0, y));
+                    (k, run(|n| edge(n, x[n].abs() - w(y[n])) * smooth(1.0, -3.0, z[n])))
                 }
-                Pattern::Cap(k, at, dip) => c = mix(c, k, edge(at + dip * ca.max(0.0) - y)),
-                Pattern::Belt(k, at, half) => c = mix(c, k, edge((y - at).abs() - half)),
-                Pattern::Dip(k, at) => c = mix(c, k, edge(y + (x * 0.42).sin() * 0.7 - at)),
+                Pattern::Cap(k, at, dip) => (k, run(|n| edge(n, at + dip * ca[n].max(0.0) - y[n]))),
+                Pattern::Belt(k, at, half) => (k, run(|n| edge(n, (y[n] - at).abs() - half))),
+                Pattern::Dip(k, at) => (k, run(|n| edge(n, y[n] + (x[n] * 0.42).sin() * 0.7 - at))),
                 Pattern::Tiger(k, gap) => {
                     // Thick on the sides, tapering to nothing at the front and
                     // thinner over the spine.
-                    let side = smooth(0.88, 0.32, ca) * lerp(1.0, 0.72, smooth(-0.45, -0.95, ca));
-                    let w = ((y / gap + sa * ca * 0.34 + 0.24 * sa).rem_euclid(1.0) - 0.5).abs() * gap;
-                    let half = side * 0.25 * gap;
-                    let mut m = edge(w - half) * smooth(0.1, 0.35, side);
+                    let sides = run(|n| {
+                        let side = smooth(0.88, 0.32, ca[n]) * lerp(1.0, 0.72, smooth(-0.45, -0.95, ca[n]));
+                        let w = (past_whole(y[n] / gap + sa[n] * ca[n] * 0.34 + 0.24 * sa[n]) - 0.5).abs() * gap;
+                        edge(n, w - side * 0.25 * gap) * smooth(0.1, 0.35, side)
+                    });
                     // Three short strokes on the forehead, the middle one longest.
-                    let u = (x / 4.9).round().clamp(-1.0, 1.0);
-                    let tall = 14.6 + u.abs() * 1.6;
-                    let half = 1.35 * smooth(tall - 0.5, tall + 4.5, y);
-                    m = m.max(edge((x - u * 4.9).abs() - half) * smooth(0.0, 3.0, z) * smooth(tall - 0.5, tall + 0.6, y));
-                    c = mix(c, k, m);
+                    let brow = run(|n| {
+                        let u = (x[n] / 4.9).round().clamp(-1.0, 1.0);
+                        let tall = 14.6 + u.abs() * 1.6;
+                        let half = 1.35 * smooth(tall - 0.5, tall + 4.5, y[n]);
+                        edge(n, (x[n] - u * 4.9).abs() - half) * smooth(0.0, 3.0, z[n]) * smooth(tall - 0.5, tall + 0.6, y[n])
+                    });
+                    (k, run(|n| sides[n].max(brow[n])))
                 }
                 Pattern::Zebra(k, gap) => {
                     // Up and down, leaning a little, either side of a pale face.
                     let long = 2.5 * gap;
-                    let u = (atan2(sa, ca).abs() * R + y * 0.30 + (y * 0.32).sin() * 1.3) / long;
-                    let w = ((u - 0.12).rem_euclid(1.0) - 0.5).abs() * long * wide / R;
-                    let thin = smooth(-22.0, -8.0, y);
-                    c = mix(c, k, edge(w - 0.26 * long * wide / R * thin) * thin);
+                    let lean = run(|n| (y[n] * 0.32).sin() * 1.3);
+                    let much = |n: usize| {
+                        let u = (atan2(sa[n], ca[n]).abs() * R + y[n] * 0.30 + lean[n]) / long;
+                        let w = (past_whole(u - 0.12) - 0.5).abs() * long * wide[n] / R;
+                        let thin = smooth(-22.0, -8.0, y[n]);
+                        edge(n, w - 0.26 * long * wide[n] / R * thin) * thin
+                    };
+                    (k, run(much))
                 }
                 Pattern::Bands(k, gap) => {
-                    let w = ((y / gap - 0.12 * ca).rem_euclid(1.0) - 0.5).abs() * gap;
-                    c = mix(c, k, edge(w - 0.245 * gap));
+                    let w = |n: usize| (past_whole(y[n] / gap - 0.12 * ca[n]) - 0.5).abs() * gap;
+                    (k, run(|n| edge(n, w(n) - 0.245 * gap)))
                 }
-                Pattern::Dots(k, size, _) => {
-                    let Some(s) = scatter else { continue };
-                    let (d, id, _) = s.near(vx, y, vz);
-                    c = mix(c, k, edge(d - size * (0.72 + 0.5 * id)));
-                }
+                Pattern::Dots(k, size, _) => (k, run(|n| edge(n, d[n] - size * (0.72 + 0.5 * id[n])))),
                 Pattern::Rosettes(k, inside, gap) => {
-                    let Some(s) = scatter else { continue };
-                    let (d, id, _) = s.near(vx, y, vz);
-                    let r = gap * (0.29 + 0.08 * id);
-                    c = mix(c, inside, edge(d - r));
-                    let broken = smooth(0.30, 0.42, bumps(x * 0.42 + id * 40.0, y * 0.42, z * 0.42));
-                    c = mix(c, k, edge((d - r).abs() - gap * 0.085) * broken);
+                    let r = run(|n| gap * (0.29 + 0.08 * id[n]));
+                    lay(&mut c, inside, &run(|n| edge(n, d[n] - r[n])));
+                    let broken = run(|n| bumps(x[n] * 0.42 + id[n] * 40.0, y[n] * 0.42, z[n] * 0.42));
+                    (k, run(|n| edge(n, (d[n] - r[n]).abs() - gap * 0.085) * smooth(0.30, 0.42, broken[n])))
                 }
                 Pattern::Patches(k, share, size) => {
                     let s = 1.0 / size;
-                    let n = bumps(x * s + 3.7, y * s + 9.1, z * s + 5.0) * 0.78 + bumps(x * 2.0 * s, y * 2.0 * s + 4.0, z * 2.0 * s) * 0.22;
-                    let soft = (blur * s * 0.9).max(0.012);
-                    c = mix(c, k, smooth(1.0 - share - soft, 1.0 - share + soft, n));
+                    let big = run(|n| bumps(x[n] * s + 3.7, y[n] * s + 9.1, z[n] * s + 5.0));
+                    let small = run(|n| bumps(x[n] * 2.0 * s, y[n] * 2.0 * s + 4.0, z[n] * 2.0 * s));
+                    let soft = |n: usize| (blur[n] * s * 0.9).max(0.012);
+                    (k, run(|n| smooth(1.0 - share - soft(n), 1.0 - share + soft(n), big[n] * 0.78 + small[n] * 0.22)))
                 }
                 Pattern::Spot(k, turn, _, r) => {
-                    let (dx, dy, dz) = (x - fixed[0], y - fixed[1], z - fixed[2]);
-                    let far = dx * dx + dy * dy + dz * dz;
-                    if far < r * r * 1.7 {
-                        let rough = bumps(x * 0.12 + turn * 9.0, y * 0.12, z * 0.12) - 0.5;
-                        c = mix(c, k, edge((far.sqrt() - r * (1.0 + rough * 0.55)) * 0.9));
+                    let far = run(|n| {
+                        let (dx, dy, dz) = (x[n] - fixed[0], y[n] - fixed[1], z[n] - fixed[2]);
+                        dx * dx + dy * dy + dz * dz
+                    });
+                    if far.iter().all(|far| *far >= r * r * 1.7) {
+                        continue;
                     }
+                    let rough = run(|n| bumps(x[n] * 0.12 + turn * 9.0, y[n] * 0.12, z[n] * 0.12) - 0.5);
+                    let much = |n: usize| edge(n, (far[n].sqrt() - r * (1.0 + rough[n] * 0.55)) * 0.9);
+                    (k, run(|n| if far[n] < r * r * 1.7 { much(n) } else { 0.0 }))
                 }
-                Pattern::Tiles(k, gap) => {
-                    let Some(s) = scatter else { continue };
-                    let (_, _, seam) = s.near(vx, y, vz);
-                    c = mix(c, k, edge(gap * 0.15 - seam) * smooth(-24.0, -19.0, y));
-                }
+                Pattern::Tiles(k, gap) => (k, run(|n| edge(n, gap * 0.15 - seam[n]) * smooth(-24.0, -19.0, y[n]))),
                 Pattern::Wool(k, gap) => {
                     // Each curl is a soft mound with a shadow around its edge.
-                    let Some(s) = scatter else { continue };
-                    let (d, _, seam) = s.near(vx, y, vz);
-                    let crease = smooth(gap * 0.42, 0.0, seam) * smooth(gap * 0.2, gap * 0.55, d);
-                    c = mix(c, k, crease * smooth(16.0, -8.0, vx + y) * 0.75);
+                    let crease = |n: usize| smooth(gap * 0.42, 0.0, seam[n]) * smooth(gap * 0.2, gap * 0.55, d[n]);
+                    (k, run(|n| crease(n) * smooth(16.0, -8.0, vx[n] + y[n]) * 0.75))
                 }
-                Pattern::Quills(k, gap) => {
-                    // Short strokes, all combed away from the face.
-                    let Some(s) = scatter else { continue };
-                    let (d, id, _) = s.near(vx * 0.98, y - 1.0, vz);
-                    let lit = smooth(gap * 0.52, gap * 0.1, d) * (0.45 + 0.55 * id);
-                    c = mix(c, k, lit);
-                }
-                Pattern::Ribs(k, n) => {
-                    let a = atan2(sa, ca);
-                    let w = (a * n.ceil()).sin().abs();
-                    c = mix(c, k, (1.0 - smooth(0.0, 0.5, w)) * 0.7);
+                // Short strokes, all combed away from the face.
+                Pattern::Quills(k, gap) => (k, run(|n| smooth(gap * 0.52, gap * 0.1, d[n]) * (0.45 + 0.55 * id[n]))),
+                Pattern::Ribs(k, count) => {
+                    let w = run(|n| (atan2(sa[n], ca[n]) * count.ceil()).sin().abs());
+                    (k, run(|n| (1.0 - smooth(0.0, 0.5, w[n])) * 0.7))
                 }
                 Pattern::Stars(k) => {
-                    let Some(s) = scatter else { continue };
-                    let (d, id, _) = s.near(vx, y, vz);
-                    let blink = 0.55 + 0.45 * (self.time * (1.0 + id * 2.0) + id * 40.0).sin();
-                    c = mix(c, k, edge(d - 0.45 - 0.5 * id) * blink);
+                    let blink = run(|n| 0.55 + 0.45 * (self.time * (1.0 + id[n] * 2.0) + id[n] * 40.0).sin());
+                    (k, run(|n| edge(n, d[n] - 0.45 - 0.5 * id[n]) * blink[n]))
                 }
-                Pattern::Fade(k) => c = mix(c, k, smooth(14.0, -22.0, y)),
-            }
+                Pattern::Fade(k) => (k, run(|n| smooth(14.0, -22.0, y[n]))),
+            };
+            lay(&mut c, k, &much);
         }
         c
     }

@@ -1,6 +1,6 @@
 use crate::blot::Shot;
 use crate::body::*;
-use crate::coat::{Coat, EyeSpot};
+use crate::coat::*;
 use crate::ink::*;
 use crate::limb::*;
 use crate::math::*;
@@ -42,34 +42,38 @@ pub struct Painter {
     /// The same distances blurred, so light rolls over creases.
     soft: Vec<f32>,
     row: Vec<f32>,
+    sums: Vec<f32>,
     /// How far along the curl each pixel is.
     tip: Vec<f32>,
     coarse: Vec<(f32, f32)>,
     /// Dye colour and wisp strength at every second pixel.
     dyes: Vec<[f32; 4]>,
+    /// The coat it drew last, since it is nearly always the same one.
+    pelt: Option<Pelt>,
+    /// The colours of that coat along one row, with light and feet.
+    hues: Vec<C3>,
 }
 
+/// Blue, green, red and alpha, with the colour already multiplied by alpha.
 #[derive(Clone, Copy)]
-pub(crate) struct Px {
-    c: C3,
-    a: f32,
-}
+pub(crate) struct Px([f32; 4]);
 
 impl Px {
+    const NONE: Px = Px([0.0; 4]);
+
     pub fn flat(c: C3, a: f32) -> Px {
-        Px { c: [c[0] * a, c[1] * a, c[2] * a], a }
+        Px([c[2] * a, c[1] * a, c[0] * a, a])
     }
 
     /// Lays this over a finished pixel.
-    pub fn onto(mut self, slot: &mut u32) {
-        let b = *slot;
-        if b != 0 {
-            let ch = |n: u32| ((b >> n) & 255) as f32 / 255.0;
-            let under = 1.0 - self.a;
-            self.c = [self.c[0] + ch(16) * under, self.c[1] + ch(8) * under, self.c[2] + ch(0) * under];
-            self.a += ch(24) * under;
+    pub fn onto(self, slot: &mut u32) {
+        let under = 1.0 - self.0[3];
+        if *slot == 0 || under <= 0.0 {
+            *slot = self.pack();
+            return;
         }
-        *slot = self.pack();
+        let below = slot.to_le_bytes().map(|b| b as f32 / 255.0);
+        *slot = Px(std::array::from_fn(|n| self.0[n] + below[n] * under)).pack();
     }
 
     fn over(&mut self, c: C3, a: f32) {
@@ -77,14 +81,14 @@ impl Px {
         if a <= 0.0 {
             return;
         }
-        for i in 0..3 {
-            self.c[i] = c[i] * a + self.c[i] * (1.0 - a);
+        let c = [c[2], c[1], c[0], 1.0];
+        for n in 0..4 {
+            self.0[n] = c[n] * a + self.0[n] * (1.0 - a);
         }
-        self.a = a + self.a * (1.0 - a);
     }
+
     fn pack(&self) -> u32 {
-        let k = |x: f32| (clamp01(x) * 255.0 + 0.5) as u32;
-        k(self.a) << 24 | k(self.c[0]) << 16 | k(self.c[1]) << 8 | k(self.c[2])
+        u32::from_le_bytes(self.0.map(|x| (x.max(0.0).min(1.0) * 255.0 + 0.5) as i32).map(|x| x as u8))
     }
 }
 
@@ -381,15 +385,18 @@ fn body_bounds(s: &Shot) -> Rect {
 
 /// The area this moment covers, in the same units as the screen.
 pub fn bounds(s: &Shot) -> Rect {
+    reach(s, &limbs(s))
+}
+
+fn reach(s: &Shot, limbs: &[Limb]) -> Rect {
     let mut r = body_bounds(s);
     if !s.shape.is_ink() {
         let mut add = |b: Rect| {
             r.include(v(b.x0, b.y0), 0.0);
             r.include(v(b.x1, b.y1), 0.0);
         };
-        let limbs = limbs(s);
         limbs.iter().for_each(|l| add(l.bounds(3.0)));
-        sail_bounds(s, &limbs).into_iter().for_each(&mut add);
+        sail_bounds(s, limbs).into_iter().for_each(&mut add);
         s.shape.ruff.iter().for_each(|x| add(ruff_bounds(s, x)));
     }
     r
@@ -407,17 +414,22 @@ struct Room {
 
 impl Painter {
     pub fn draw(&mut self, s: &Shot, scale: f32, out: &mut Canvas) {
-        let r = bounds(s);
+        let limbs = limbs(s);
+        let r = reach(s, &limbs);
         let x = (r.x0 * scale).floor() as i32 - 2;
         let y = (r.y0 * scale).floor() as i32 - 2;
         let w = ((r.x1 * scale).ceil() as i32 + 2 - x).clamp(1, 4000) as usize;
         let h = ((r.y1 * scale).ceil() as i32 + 2 - y).clamp(1, 4000) as usize;
         out.reset(x, y, w, h);
-        self.draw_into(s, scale, out);
+        self.draw_with(s, &limbs, scale, out);
     }
 
     /// Draws over whatever part of the scene the canvas covers.
     pub fn draw_into(&mut self, s: &Shot, scale: f32, out: &mut Canvas) {
+        self.draw_with(s, &limbs(s), scale, out);
+    }
+
+    fn draw_with(&mut self, s: &Shot, limbs: &[Limb], scale: f32, out: &mut Canvas) {
         let (w, h) = (out.w, out.h);
         let k = 1.0 / scale;
         let shape = Outline::new(&s.rim);
@@ -432,7 +444,6 @@ impl Painter {
 
         let (ox, oy) = (out.x as f32, out.y as f32);
         let world = |i: usize, j: usize| v((ox + i as f32 - 0.5) * k, (oy + j as f32 - 0.5) * k);
-        let limbs = limbs(s);
         let joined: Vec<(Bones, Rect)> = limbs.iter().filter(|l| l.joined).map(|l| (Bones::new(l), l.bounds(9.0))).collect();
         let line = mix(outline_colour(s.shape), RIM_LIGHT, s.melt);
         let is_ink = s.shape.is_ink();
@@ -509,36 +520,42 @@ impl Painter {
             Room { x: span(b.x0, b.x1, ox, w), y: span(b.y0, b.y1, oy, h) }
         };
         self.measure(w + 2, h + 2, room, k, world, probe);
-        for (_, room) in &joined {
-            // Tips are too thin to be guessed from their neighbours.
+        // Tips are too thin to be guessed from their neighbours.
+        let tips = joined.iter().map(|(_, room)| {
             let b = room.grow(-7.0);
             let across = |from: f32, to: f32, at: f32, most: usize| {
                 let k = |x: f32| (x * scale - at).clamp(0.0, most as f32) as usize;
                 k(from)..k(to) + 1
             };
-            for j in across(b.y0, b.y1, oy, h + 1) {
-                for i in across(b.x0, b.x1, ox, w + 1) {
+            (across(b.x0, b.x1, ox, w + 1), across(b.y0, b.y1, oy, h + 1))
+        });
+        let tips: Vec<_> = tips.collect();
+        for (n, (x, y)) in tips.iter().enumerate() {
+            for j in y.clone() {
+                for i in x.clone() {
                     let at = j * (w + 2) + i;
-                    if (-4.0..7.0).contains(&self.field[at]) {
+                    let done = || tips[..n].iter().any(|(x, y)| x.contains(&i) && y.contains(&j));
+                    if (-4.0..7.0).contains(&self.field[at]) && !done() {
                         self.field[at] = probe(world(i, j)).0;
                     }
                 }
             }
         }
         if !is_ink {
-            paint_behind(s, &limbs, line, scale, Field { d: &self.field, w }, out);
+            paint_behind(s, limbs, line, scale, &self.field, out);
         }
 
         self.soften(w + 2, room, (1.7 * scale * size).round().max(1.0) as usize);
 
         let gape = clamp01(s.pose.gape);
         let page = s.noodle.as_ref().map(|n| page(n, s.frame.to_world(v(0.0, -7.0)), size));
-        let face = Face::new(s);
+        let mut pelt = self.pelt.take().filter(|p| std::ptr::eq(p.shape, s.shape)).unwrap_or_else(|| Pelt::new(s.shape));
+        let face = Face::new(s, &pelt);
         let origin = s.frame.to_local(V2::ZERO);
         let (qx, qy) = (s.frame.to_local(v(1.0, 0.0)) - origin, s.frame.to_local(v(0.0, 1.0)) - origin);
         let coat = (!is_ink).then(|| {
             let spot = |e: &Eye| EyeSpot { at: e.c, narrow: e.narrow, show: e.show };
-            Coat::new(s, [spot(&face.eyes[0]), spot(&face.eyes[1])], scale)
+            Coat::new(&mut pelt, s, [spot(&face.eyes[0]), spot(&face.eyes[1])], scale)
         });
         let shine = v(-0.52 * s.shape.half_width(13.0 * s.shape.build.tall), 14.5 * s.shape.build.tall);
         let tilt = 0.62f32.sin_cos();
@@ -565,9 +582,56 @@ impl Painter {
         }
         let lead = if s.stains[0].1 > 0.0 { s.stains[0].0 } else { [0.36, 0.45, 0.95] };
 
+        let mut hues = std::mem::take(&mut self.hues);
+        hues.resize(w, [0.0; 3]);
         for j in room.y.0..room.y.1 {
+            if let Some(coat) = &coat {
+                let row = &self.field[beside(w, 0, j)..];
+                let spot = |i: usize| {
+                    let p = world(i + 1, j + 1);
+                    (i, origin + qx * p.x + qy * p.y)
+                };
+                let light = |at: &[usize], q: &[V2; RUN], c: &mut [Run; 3]| {
+                    let depth = run(|n| at.get(n).map_or(0.0, |i| (-row[*i]).max(0.0)));
+                    let slope = |n: usize| {
+                        let Some(i) = at.get(n) else { return V2::ZERO };
+                        let at = beside(w, *i, j);
+                        v(self.soft[at + 1] - self.soft[at - 1], self.soft[at + w + 2] - self.soft[at - w - 2])
+                    };
+                    let slope: [V2; RUN] = std::array::from_fn(slope);
+                    if has_feet && q.iter().any(|q| q.y < -10.0) {
+                        let f = run(|n| {
+                            let Some(i) = at.get(n).filter(|_| q[n].y < -10.0) else { return 9.0 };
+                            let p = world(i + 1, j + 1);
+                            foot(0, p).min(foot(1, p))
+                        });
+                        lay(c, sock, &run(|n| smooth(0.6, -0.6, f[n])));
+                        let crease = run(|n| 1.0 - 0.18 * (smooth(2.4, 0.2, f[n]) * smooth(-1.2, 0.2, f[n]) * smooth(0.0, 2.0, depth[n])));
+                        for c in c.iter_mut() {
+                            *c = run(|n| c[n] * crease[n]);
+                        }
+                    }
+                    if s.melt > 0.0 {
+                        lay(c, crate::shapes::blot().coat, &[s.melt; RUN]);
+                    }
+                    let [r, g, b] = c;
+                    for n in 0..RUN {
+                        let [nx, ny, nz] = normal(slope[n] * (0.5 * scale), depth[n] / (17.0 * size));
+                        [r[n], g[n], b[n]] = lit([r[n], g[n], b[n]], nx, ny, nz, 0.0);
+                    }
+                    // One clean highlight, whatever grows out of the head.
+                    let bright = run(|n| {
+                        let g = v(q[n].x - shine.x, q[n].y - shine.y);
+                        let g = v(g.x * tilt.1 + g.y * tilt.0, g.y * tilt.1 - g.x * tilt.0);
+                        1.0 - smooth(0.55, 1.0, v(g.x / 7.4, g.y / 3.3).len())
+                    });
+                    lay(c, [1.0; 3], &run(|n| bright[n] * 0.62 * s.shape.gloss));
+                    lay(c, [1.0, 0.95, 0.75], &[s.glow * 0.25; RUN]);
+                };
+                coat.fill((room.x.0..room.x.1).filter(|i| row[*i] * scale < 0.5).map(spot), light, &mut hues);
+            }
             for i in room.x.0..room.x.1 {
-                let at = (j + 1) * (w + 2) + i + 1;
+                let at = beside(w, i, j);
                 let d = self.field[at];
                 let p = world(i + 1, j + 1);
                 let q = p - s.base;
@@ -575,7 +639,7 @@ impl Painter {
                 if bare && d > 1.6 && !near_floor {
                     continue;
                 }
-                let mut px = Px { c: [0.0; 3], a: 0.0 };
+                let mut px = Px::NONE;
 
                 if near_floor {
                     let a = v(q.dot(right) / (30.0 * s.pose.wide * size), q.dot(s.normal) / 3.6);
@@ -591,32 +655,13 @@ impl Painter {
                     px.over(line, halo.min(1.0) * 0.62);
                 }
                 if cov > 0.0 {
-                    let gx = (self.soft[at + 1] - self.soft[at - 1]) * 0.5 * scale;
-                    let gy = (self.soft[at + w + 2] - self.soft[at - w - 2]) * 0.5 * scale;
                     let depth = (-d).max(0.0);
-                    let t = clamp01(depth / (17.0 * size));
-                    let slope = (1.0 - t) * (1.0 - t).sqrt().sqrt();
-                    let g = v(gx, gy).clamp_len(1.0);
-                    let (nx, ny) = (g.x * slope, g.y * slope);
-                    let nz = (1.0 - (nx * nx + ny * ny).min(0.98)).sqrt();
-
                     let q = origin + qx * p.x + qy * p.y;
-                    let c = if let Some(coat) = &coat {
-                        let mut c = coat.at(q);
-                        if has_feet && q.y < -10.0 {
-                            let f = foot(0, p).min(foot(1, p));
-                            c = mix(c, sock, smooth(0.6, -0.6, f));
-                            let crease = smooth(2.4, 0.2, f) * smooth(-1.2, 0.2, f) * smooth(0.0, 2.0, depth);
-                            c = c.map(|x| x * (1.0 - 0.18 * crease));
-                        }
-                        let c = lit(melted(s, c), nx, ny, nz, 0.0);
-                        // One clean highlight, whatever grows out of the head.
-                        let g = q - shine;
-                        let g = v(g.x * tilt.1 + g.y * tilt.0, g.y * tilt.1 - g.x * tilt.0);
-                        let g = 1.0 - smooth(0.55, 1.0, v(g.x / 7.4, g.y / 3.3).len());
-                        let c = mix(c, [1.0; 3], g * 0.62 * s.shape.gloss);
-                        mix(c, [1.0, 0.95, 0.75], s.glow * 0.25)
+                    let c = if !is_ink {
+                        hues[i]
                     } else {
+                        let slope = v(self.soft[at + 1] - self.soft[at - 1], self.soft[at + w + 2] - self.soft[at - w - 2]);
+                        let [nx, ny, nz] = normal(slope * (0.5 * scale), depth / (17.0 * size));
                         let high = clamp01((q.y + 26.0) / 60.0);
                         let mut glow = EDGE;
                         let mut lit = [0.36, 0.46, 1.0];
@@ -692,14 +737,15 @@ impl Painter {
                     let a = clamp01(1.4 - q) * (1.0 - ring.age / 0.6);
                     px.over([0.72, 0.8, 1.0], a * 0.85);
                 }
-                if px.a > 0.0 {
+                if px.0[3] > 0.0 {
                     px.onto(&mut out.px[j * w + i]);
                 }
             }
         }
+        (self.pelt, self.hues) = (Some(pelt), hues);
         if !s.shape.is_ink() {
             if s.shape.sails.iter().any(Sail::is_hat) {
-                paint_sails(s, &limbs, Sail::is_hat, line, scale, &|_| false, out);
+                paint_sails(s, limbs, Sail::is_hat, line, scale, |_| false, out);
                 // The eyes stay in front of a brim, also when they are pushed up under it.
                 for e in &face.eyes {
                     let c = s.frame.to_world(e.c);
@@ -712,9 +758,9 @@ impl Painter {
                         for i in span(c.x, out.x, w) {
                             let p = world(i + 1, j + 1);
                             let cov = clamp01(0.5 - self.field[(j + 1) * (w + 2) + i + 1] * scale);
-                            let mut px = Px { c: [0.0; 3], a: 0.0 };
+                            let mut px = Px::NONE;
                             face.eye(e, &mut px, origin + qx * p.x + qy * p.y, cov, scale);
-                            if px.a > 0.0 {
+                            if px.0[3] > 0.0 {
                                 px.onto(&mut out.px[j * w + i]);
                             }
                         }
@@ -722,8 +768,8 @@ impl Painter {
                 }
             }
             let front: Vec<&Limb> = limbs.iter().filter(|l| l.front && !l.joined).collect();
-            paint_limbs(&front, line, scale, s.shape.gloss, Field { d: &self.field, w }, true, out);
-            paint_sails(s, &limbs, |f| f.front && !f.is_hat(), line, scale, &|_| false, out);
+            paint_limbs(&front, line, scale, s.shape.gloss, &self.field, true, out);
+            paint_sails(s, limbs, |f| f.front && !f.is_hat(), line, scale, |_| false, out);
         }
     }
 
@@ -776,24 +822,40 @@ impl Painter {
     }
 
     fn soften(&mut self, w: usize, room: Room, r: usize) {
-        self.soft.clear();
-        self.soft.extend(self.field.iter().map(|d| d.min(6.0)));
         // One field pixel wider than the room on each side.
-        let (x, y) = ((room.x.0, room.x.1 + 2), (room.y.0, room.y.1 + 2));
-        for pass in 0..2 {
-            let (lines, along, stride, jump) = if pass == 0 { (y, x, 1, w) } else { (x, y, w, 1) };
-            let len = along.1 - along.0;
-            for l in lines.0..lines.1 {
-                let at = |i: usize| l * jump + (along.0 + i) * stride;
-                self.row.clear();
-                self.row.extend((0..len).map(|i| self.soft[at(i)]));
-                let mut sum: f32 = (0..=r).map(|i| self.row[i.min(len - 1)]).sum::<f32>() + self.row[0] * r as f32;
-                for i in 0..len {
-                    self.soft[at(i)] = sum / (2 * r + 1) as f32;
-                    sum += self.row[(i + r + 1).min(len - 1)] - self.row[i.saturating_sub(r)];
-                }
+        let (x, y) = (room.x.0..room.x.1 + 2, room.y.0..room.y.1 + 2);
+        let (across, down) = (x.len(), y.len());
+        let share = (2 * r + 1) as f32;
+        self.soft.resize(self.field.len(), 0.0);
+        // Along each row first, into a sheet as wide as the room.
+        let mut sheet = std::mem::take(&mut self.row);
+        sheet.resize(across * down, 0.0);
+        for (line, j) in sheet.chunks_exact_mut(across).zip(y.clone()) {
+            let from = &self.field[j * w..][x.clone()];
+            let at = |i: usize| from[i.min(across - 1)].min(6.0);
+            let mut sum = (0..=r).map(at).sum::<f32>() + at(0) * r as f32;
+            for (i, slot) in line.iter_mut().enumerate() {
+                *slot = sum / share;
+                sum += at(i + r + 1) - at(i.saturating_sub(r));
             }
         }
+        // Then down all columns at once.
+        let row = |j: usize| &sheet[j.min(down - 1) * across..][..across];
+        self.sums.clear();
+        self.sums.resize(across, 0.0);
+        for j in 0..=r {
+            self.sums.iter_mut().zip(row(j)).for_each(|(sum, d)| *sum += d);
+        }
+        self.sums.iter_mut().zip(row(0)).for_each(|(sum, d)| *sum += d * r as f32);
+        for j in 0..down {
+            let to = &mut self.soft[(y.start + j) * w..][x.clone()];
+            let (next, last) = (row(j + r + 1), row(j.saturating_sub(r)));
+            for (((slot, sum), a), b) in to.iter_mut().zip(&mut self.sums).zip(next).zip(last) {
+                *slot = *sum / share;
+                *sum += a - b;
+            }
+        }
+        self.row = sheet;
     }
 
     /// Footprints, drawn separately because they stay behind.
@@ -817,7 +879,7 @@ impl Painter {
                         continue;
                     }
                     let edge = clamp01(1.0 + d * 0.7);
-                    let mut px = Px { c: [0.0; 3], a: 0.0 };
+                    let mut px = Px::NONE;
                     px.over(m.tint.map_or(mix(CORE, EDGE, 0.25 + edge * 0.35), |t| mix(t.map(|x| x * 0.8), t, edge)), a);
                     let shine = clamp01(1.0 - (q - v(-1.6, -0.9)).len() * 0.8) * m.wet();
                     px.over([0.9, 0.94, 1.0], shine * a);
@@ -826,6 +888,15 @@ impl Painter {
             }
         }
     }
+}
+
+/// Which way the body faces, from how the distance changes there. `deep` is 1 where
+/// it is flat.
+#[inline(always)]
+fn normal(slope: V2, deep: f32) -> [f32; 3] {
+    let t = clamp01(deep);
+    let g = slope.clamp_len(1.0) * ((1.0 - t) * (1.0 - t).sqrt().sqrt());
+    [g.x, g.y, (1.0 - g.dot(g).min(0.98)).sqrt()]
 }
 
 /// A soft line around the edge. Pale on dark coats and dark on pale ones, so it
@@ -844,12 +915,12 @@ fn outline_colour(shape: &Shape) -> C3 {
 }
 
 /// The tail is always furthest back, then the collar, then ears and wings.
-fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, body: Field, out: &mut Canvas) {
+fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, body: &[f32], out: &mut Canvas) {
     let gloss = s.shape.gloss;
     let behind: Vec<&Limb> = limbs.iter().filter(|l| !l.front && !l.joined).collect();
     let tails = behind.iter().take_while(|l| l.group == 0).count();
     paint_limbs(&behind[..tails], line, scale, gloss, body, false, out);
-    paint_sails(s, limbs, |f| !f.front, line, scale, &|i| body.at(i) < -0.75, out);
+    paint_sails(s, limbs, |f| !f.front, line, scale, |i| body[i] < -0.75, out);
     if let Some(r) = &s.shape.ruff {
         paint_ruff(s, r, line, scale, gloss, body, out);
     }
@@ -930,7 +1001,7 @@ struct Face {
 }
 
 impl Face {
-    fn new(s: &Shot) -> Face {
+    fn new(s: &Shot, pelt: &Pelt) -> Face {
         let p = &s.pose;
         let gape = clamp01(p.gape);
         // Eyes keep their own shape when the body is squashed flat or stretched.
@@ -965,7 +1036,7 @@ impl Face {
         };
         let show = smooth(0.0, 0.3, a.cos());
         let beak = s.shape.parts.iter().any(|p| p.forward && p.turn == 0.0 && p.y < 6.0);
-        let (ink, lash) = face_lines(s.shape);
+        let (ink, lash) = face_lines(pelt);
         Face {
             eyes: [eye(-1.0), eye(1.0)],
             look: v(p.look_x, p.look_y),
@@ -1186,7 +1257,8 @@ impl Face {
 
 /// Colours for the mouth and for a closed eye. Pale on dark coats and dark on
 /// pale ones.
-fn face_lines(shape: &'static Shape) -> (C3, C3) {
+fn face_lines(pelt: &Pelt) -> (C3, C3) {
+    let shape = pelt.shape;
     const PALE: C3 = [0.80, 0.84, 1.0];
     if shape.is_ink() {
         return (PALE, PALE);
@@ -1196,7 +1268,7 @@ fn face_lines(shape: &'static Shape) -> (C3, C3) {
         Pattern::Patch(c, ..) | Pattern::Bars(c, _) => Some(*c),
         _ => None,
     });
-    let cheek = |x: f32, y: f32| Coat::plain(shape, v(x, y));
+    let cheek = |x: f32, y: f32| pelt.plain(v(x, y));
     (on(shape.look.muzzle.unwrap_or_else(|| cheek(0.0, -6.0))), on(around.unwrap_or_else(|| cheek(9.6, 5.0))))
 }
 

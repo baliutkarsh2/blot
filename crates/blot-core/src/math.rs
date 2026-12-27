@@ -126,6 +126,10 @@ impl Rect {
 pub fn clamp01(t: f32) -> f32 {
     t.clamp(0.0, 1.0)
 }
+/// How far past the last whole number this is.
+pub fn past_whole(t: f32) -> f32 {
+    t - t.floor()
+}
 pub fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
