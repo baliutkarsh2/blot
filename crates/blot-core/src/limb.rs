@@ -3,7 +3,7 @@
 
 use crate::blot::Shot;
 use crate::math::*;
-use crate::paint::{Canvas, Px};
+use crate::paint::{atan2, Canvas, Px};
 use crate::shape::*;
 
 pub const DOTS: usize = 9;
@@ -57,43 +57,6 @@ impl Limb {
         b
     }
 
-    /// Distance to the surface, distance to the middle line, thickness there, and
-    /// how far along it is.
-    pub fn at(&self, q: V2) -> (f32, V2, f32, f32) {
-        if self.web {
-            return self.web_at(q);
-        }
-        let (mut best, mut o, mut r, mut n, mut along) = (f32::MAX, V2::ZERO, 1.0, 0, 0.0);
-        // Every piece has a say in how far along this is, so stripes bend evenly.
-        let (mut sum, mut share) = (0.0, 0.0);
-        for i in 0..self.n - 1 {
-            let ab = self.p[i + 1] - self.p[i];
-            let (w, long) = (q - self.p[i], ab.dot(ab).max(1e-4));
-            // The nearest spot on a tapering piece lies a little towards its thick end.
-            let taper = (self.r[i] - self.r[i + 1]) / long.sqrt();
-            let beside = (w.x * ab.y - w.y * ab.x).abs() / long;
-            let u = clamp01(w.dot(ab) / long - beside * taper / (1.0 - (taper * taper).min(0.8)).sqrt());
-            let thick = lerp(self.r[i], self.r[i + 1], u);
-            let off = w - ab * u;
-            let near = off.dot(off);
-            let weight = (1.0 / (near + 0.3)).powi(4);
-            (sum, share) = (sum + weight * (i as f32 + u), share + weight);
-            let d = near.sqrt() - thick;
-            if d < best {
-                (best, o, r, n, along) = (d, off, thick, i, u);
-            }
-        }
-        let last = self.n - 2;
-        if (n > 0 || along > 0.0) && (n < last || along < 1.0) {
-            // Turn smoothly across the joints, so light runs along it unbroken.
-            let way = |i: usize| (self.p[(i + 1).min(last + 1)] - self.p[i.saturating_sub(1)]).norm();
-            let t = way(n).lerp(way(n + 1), along).norm();
-            let side = v(-t.y, t.x);
-            o = side * if side.dot(o) < 0.0 { -o.len() } else { o.len() };
-        }
-        (best, o, r, sum / share.max(1e-30) / (self.n - 1) as f32)
-    }
-
     /// A polygon with a bite taken out between each pair of fingers.
     fn web_at(&self, q: V2) -> (f32, V2, f32, f32) {
         let p = &self.p[..self.n];
@@ -122,6 +85,92 @@ impl Limb {
         }
         let long = p[2] - p[0];
         (d, V2::ZERO, 1.0, clamp01((q - p[0]).dot(long) / long.dot(long).max(1e-3)))
+    }
+}
+
+const BONES: usize = DOTS - 1;
+
+/// The pieces of a limb laid out so that all of them are measured at once.
+pub struct Bones {
+    x: [f32; BONES],
+    y: [f32; BONES],
+    dx: [f32; BONES],
+    dy: [f32; BONES],
+    inv: [f32; BONES],
+    /// The nearest spot on a tapering piece lies a little towards its thick end.
+    lean: [f32; BONES],
+    r: [f32; BONES],
+    dr: [f32; BONES],
+    /// Direction at each joint, so light runs across them unbroken.
+    way: [V2; DOTS],
+    n: usize,
+}
+
+impl Bones {
+    pub fn new(l: &Limb) -> Bones {
+        const NONE: [f32; BONES] = [0.0; BONES];
+        let mut b = Bones { x: [1.0e4; BONES], y: NONE, dx: NONE, dy: NONE, inv: NONE, lean: NONE, r: NONE, dr: NONE, way: [V2::ZERO; DOTS], n: l.n - 1 };
+        for i in 0..b.n {
+            let d = l.p[i + 1] - l.p[i];
+            let long = d.dot(d).max(1e-4);
+            let taper = (l.r[i] - l.r[i + 1]) / long.sqrt();
+            (b.x[i], b.y[i], b.dx[i], b.dy[i], b.inv[i]) = (l.p[i].x, l.p[i].y, d.x, d.y, 1.0 / long);
+            (b.r[i], b.dr[i]) = (l.r[i], l.r[i + 1] - l.r[i]);
+            b.lean[i] = taper / (1.0 - (taper * taper).min(0.8)).sqrt() / long;
+        }
+        for i in 0..l.n {
+            b.way[i] = (l.p[(i + 1).min(b.n)] - l.p[i.saturating_sub(1)]).norm();
+        }
+        b
+    }
+
+    /// Distance to the surface only.
+    pub fn distance(&self, q: V2) -> f32 {
+        let mut best = f32::MAX;
+        for i in 0..BONES {
+            let (wx, wy) = (q.x - self.x[i], q.y - self.y[i]);
+            let beside = (wx * self.dy[i] - wy * self.dx[i]).abs();
+            let u = ((wx * self.dx[i] + wy * self.dy[i]) * self.inv[i] - beside * self.lean[i]).max(0.0).min(1.0);
+            let (ox, oy) = (wx - self.dx[i] * u, wy - self.dy[i] * u);
+            best = best.min((ox * ox + oy * oy).sqrt() - self.r[i] - self.dr[i] * u);
+        }
+        best
+    }
+
+    /// Distance to the surface, distance to the middle line, thickness there, and
+    /// how far along it is.
+    fn at(&self, q: V2) -> (f32, V2, f32, f32) {
+        let mut d = [0.0f32; BONES];
+        let mut along = [0.0f32; BONES];
+        let (mut sum, mut share) = ([0.0f32; BONES], [0.0f32; BONES]);
+        for i in 0..BONES {
+            let (wx, wy) = (q.x - self.x[i], q.y - self.y[i]);
+            let beside = (wx * self.dy[i] - wy * self.dx[i]).abs();
+            let u = ((wx * self.dx[i] + wy * self.dy[i]) * self.inv[i] - beside * self.lean[i]).max(0.0).min(1.0);
+            let (ox, oy) = (wx - self.dx[i] * u, wy - self.dy[i] * u);
+            let near = ox * ox + oy * oy;
+            d[i] = near.sqrt() - self.r[i] - self.dr[i] * u;
+            along[i] = u;
+            // Every piece has a say in how far along this is, so stripes bend evenly.
+            let w = 1.0 / (near + 0.3);
+            let w = w * w * w * w;
+            (sum[i], share[i]) = (w * (i as f32 + u), w);
+        }
+        let mut n = 0;
+        for i in 1..self.n {
+            if d[i] < d[n] {
+                n = i;
+            }
+        }
+        let u = along[n];
+        let mut o = v(q.x - self.x[n] - self.dx[n] * u, q.y - self.y[n] - self.dy[n] * u);
+        if (n > 0 || u > 0.0) && (n + 1 < self.n || u < 1.0) {
+            let t = self.way[n].lerp(self.way[n + 1], u).norm();
+            let side = v(-t.y, t.x);
+            o = side * if side.dot(o) < 0.0 { -o.len() } else { o.len() };
+        }
+        let far = sum.iter().sum::<f32>() / share.iter().sum::<f32>().max(1e-30);
+        (d[n], o, self.r[n] + self.dr[n] * u, far / self.n as f32)
     }
 }
 
@@ -368,88 +417,153 @@ pub fn lit(c: C3, nx: f32, ny: f32, nz: f32, gloss: f32) -> C3 {
     o
 }
 
-fn each_pixel(b: Rect, scale: f32, out: &Canvas, mut f: impl FnMut(usize, V2)) {
-    let k = 1.0 / scale;
-    let x0 = ((b.x0 * scale).floor() as i32 - out.x).clamp(0, out.w as i32);
-    let x1 = ((b.x1 * scale).ceil() as i32 + 1 - out.x).clamp(0, out.w as i32);
-    let y0 = ((b.y0 * scale).floor() as i32 - out.y).clamp(0, out.h as i32);
-    let y1 = ((b.y1 * scale).ceil() as i32 + 1 - out.y).clamp(0, out.h as i32);
+fn each_pixel(b: Rect, scale: f32, out: &mut Canvas, mut f: impl FnMut(usize, V2, &mut u32)) {
+    let (y0, y1) = rows(b, scale, out);
     for y in y0..y1 {
-        for x in x0..x1 {
-            f(y as usize * out.w + x as usize, v((x + out.x) as f32 + 0.5, (y + out.y) as f32 + 0.5) * k);
+        each_in_row(y, b.x0, b.x1, scale, out, &mut f);
+    }
+}
+
+fn rows(b: Rect, scale: f32, out: &Canvas) -> (i32, i32) {
+    let k = |y: f32| (y as i32 - out.y).clamp(0, out.h as i32);
+    (k((b.y0 * scale).floor()), k((b.y1 * scale).ceil() + 1.0))
+}
+
+fn each_in_row(y: i32, from: f32, to: f32, scale: f32, out: &mut Canvas, f: &mut impl FnMut(usize, V2, &mut u32)) {
+    let k = 1.0 / scale;
+    let x0 = ((from * scale).floor() as i32 - out.x).clamp(0, out.w as i32);
+    let x1 = ((to * scale).ceil() as i32 + 1 - out.x).clamp(0, out.w as i32);
+    let start = y as usize * out.w;
+    for x in x0..x1 {
+        let i = start + x as usize;
+        f(i, v((x + out.x) as f32 + 0.5, (y + out.y) as f32 + 0.5) * k, &mut out.px[i]);
+    }
+}
+
+impl Limb {
+    /// Visits the pixels near it, row by row.
+    fn each_near(&self, more: f32, scale: f32, out: &mut Canvas, mut f: impl FnMut(usize, V2, &mut u32)) {
+        let b = self.bounds(more);
+        if self.web {
+            return each_pixel(b, scale, out, f);
+        }
+        let (y0, y1) = rows(b, scale, out);
+        for row in y0..y1 {
+            let y = ((row + out.y) as f32 + 0.5) / scale;
+            let (mut from, mut to) = (f32::MAX, f32::MIN);
+            for i in 0..self.n - 1 {
+                let (a, b) = (self.p[i], self.p[i + 1]);
+                let r = self.r[i].max(self.r[i + 1]) + more;
+                let d = b - a;
+                let (mut u, mut w) = (0.0, 1.0);
+                if d.y.abs() > 1e-3 {
+                    let (s, t) = ((y - r - a.y) / d.y, (y + r - a.y) / d.y);
+                    (u, w) = (clamp01(s.min(t)), clamp01(s.max(t)));
+                }
+                if y < a.y.min(b.y) - r || y > a.y.max(b.y) + r {
+                    continue;
+                }
+                let (s, t) = (a.x + d.x * u, a.x + d.x * w);
+                (from, to) = (from.min(s.min(t) - r), to.max(s.max(t) + r));
+            }
+            if from < to {
+                each_in_row(row, from, to, scale, out, &mut f);
+            }
         }
     }
 }
 
-/// The thin outline that keeps it visible on any background. `body` holds the
-/// distance to the body. Where the limb lies over the body it casts a soft shadow
-/// there instead.
-fn paint_line(l: &Limb, line: C3, scale: f32, body: Option<&dyn Fn(usize) -> f32>, out: &mut Canvas) {
-    let mut spots = Vec::new();
-    each_pixel(l.bounds(3.0), scale, out, |i, p| {
-        let d = l.at(p).0;
-        let outside = body.map_or(1.0, |f| smooth(-0.5, 1.2, f(i)));
-        let a = clamp01(1.55 - d) * clamp01(d * scale + 1.0) * 0.62 * outside;
-        let shade = (1.0 - smooth(-0.5, 2.6, d)) * 0.34 * (1.0 - outside);
-        if a + shade > 0.0 {
-            spots.push((i, a, shade));
-        }
-    });
-    for (i, a, shade) in spots {
-        Px::flat([0.10, 0.05, 0.10], shade).onto(&mut out.px[i]);
-        Px::flat(line, a).onto(&mut out.px[i]);
+/// Distances to the body, one for each pixel with a border of one.
+#[derive(Clone, Copy)]
+pub struct Field<'a> {
+    pub d: &'a [f32],
+    pub w: usize,
+}
+
+impl Field<'_> {
+    fn at(self, i: usize) -> f32 {
+        self.d[(i / self.w + 1) * (self.w + 2) + i % self.w + 1]
     }
 }
 
 /// Draws limbs in order. Those of one group are outlined together, so an antler
-/// has no lines across its joints.
-pub fn paint_limbs(all: &[&Limb], line: C3, scale: f32, gloss: f32, body: Option<&dyn Fn(usize) -> f32>, out: &mut Canvas) {
+/// has no lines across its joints. In front of the body they cast a soft shadow
+/// on it, and behind it whatever it covers is skipped.
+pub fn paint_limbs(all: &[&Limb], line: C3, scale: f32, gloss: f32, body: Field, front: bool, out: &mut Canvas) {
+    let edge = |d: f32, i: usize, slot: &mut u32| {
+        if d < -1.0 || d > 2.6 {
+            return;
+        }
+        let outside = if front { smooth(-0.5, 1.2, body.at(i)) } else { 1.0 };
+        let shade = (1.0 - smooth(-0.5, 2.6, d)) * 0.34 * (1.0 - outside);
+        if shade > 0.0 {
+            Px::flat([0.10, 0.05, 0.10], shade).onto(slot);
+        }
+        let a = clamp01(1.55 - d) * clamp01(d * scale + 1.0) * 0.62 * outside;
+        if a > 0.0 {
+            Px::flat(line, a).onto(slot);
+        }
+    };
+    let hidden = |i: usize| !front && body.at(i) < -0.75;
     for group in all.chunk_by(|a, b| a.group == b.group) {
-        for l in group.iter().filter(|l| !l.inlay) {
-            paint_line(l, line, scale, body, out);
+        let alone = group.iter().filter(|l| !l.inlay).count() == 1;
+        if !alone {
+            for l in group.iter().filter(|l| !l.inlay) {
+                let bones = Bones::new(l);
+                l.each_near(2.6, scale, out, |i, p, slot| {
+                    if !hidden(i) {
+                        edge(if l.web { l.web_at(p).0 } else { bones.distance(p) }, i, slot);
+                    }
+                });
+            }
         }
         for l in group {
-            paint_limb(l, scale, gloss, out);
+            let bones = Bones::new(l);
+            let outlined = alone && !l.inlay;
+            l.each_near(if outlined { 2.6 } else { 0.8 }, scale, out, |i, p, slot| {
+                if hidden(i) {
+                    return;
+                }
+                let spot = if l.web { l.web_at(p) } else { bones.at(p) };
+                if outlined {
+                    edge(spot.0, i, slot);
+                }
+                let a = clamp01(0.5 - spot.0 * scale);
+                if a > 0.0 {
+                    let (c, a) = l.shade(p, spot, a, gloss);
+                    Px::flat(c, a).onto(slot);
+                }
+            });
         }
     }
 }
 
-fn paint_limb(l: &Limb, scale: f32, gloss: f32, out: &mut Canvas) {
-    let mut spots = Vec::new();
-    each_pixel(l.bounds(1.0), scale, out, |i, p| {
-        let (d, o, r, u) = l.at(p);
-        let a = clamp01(0.5 - d * scale);
-        if a <= 0.0 {
-            return;
-        }
-        let mut c = l.colour;
-        if l.web {
-            let bone = (2..5).map(|n| to_line(p, l.p[1], l.p[n])).fold(to_line(p, l.p[0], l.p[1]), f32::min);
+impl Limb {
+    fn shade(&self, p: V2, (d, o, r, u): (f32, V2, f32, f32), a: f32, gloss: f32) -> (C3, f32) {
+        let mut c = self.colour;
+        if self.web {
+            let bone = (2..5).map(|n| to_line(p, self.p[1], self.p[n])).fold(to_line(p, self.p[0], self.p[1]), f32::min);
             c = mix(c, c.map(|x| x * 0.72), smooth(-0.2, -4.0, d) * 0.5);
-            c = mix(c, c.map(|x| x + (1.0 - x) * 0.22), 1.0 - smooth(0.5, 1.4, bone));
-            spots.push((i, c, a));
-            return;
+            return (mix(c, c.map(|x| x + (1.0 - x) * 0.22), 1.0 - smooth(0.5, 1.4, bone)), a);
         }
         let k = 1.0 / r.max(0.3);
         let (nx, ny) = (o.x * k, o.y * k);
         let nz = (1.0 - (nx * nx + ny * ny).min(0.97)).sqrt();
-        if let Some((other, n)) = l.rings {
+        if let Some((other, n)) = self.rings {
             let w = ((u * n - ny * 0.12).fract() - 0.5).abs() * 2.0;
             let dark = if other == [0.0; 3] { c.map(|x| x * 0.74) } else { other };
             c = mix(c, dark, smooth(0.38, 0.56, w));
         }
-        if let Some((t, from)) = l.tip {
+        if let Some((t, from)) = self.tip {
             c = mix(c, t, smooth(from - 0.05, from + 0.05, u + nx * 0.03));
         }
-        if let Some((t, much)) = l.stain {
+        if let Some((t, much)) = self.stain {
             c = mix(c, t, much * smooth(0.70, 0.92, u));
         }
-        let a = if l.melt { a * smooth(0.04, 0.5, u) } else { a };
-        let c = if l.inlay && !l.melt { mix(c, c.map(|x| x * 0.8), smooth(0.4, 1.0, nx * nx + ny * ny)) } else { lit(c, nx, ny, nz, gloss) };
-        spots.push((i, c, a));
-    });
-    for (i, c, a) in spots {
-        Px::flat(c, a).onto(&mut out.px[i]);
+        if self.inlay && !self.melt {
+            return (mix(c, c.map(|x| x * 0.8), smooth(0.4, 1.0, nx * nx + ny * ny)), a);
+        }
+        (lit(c, nx, ny, nz, gloss), if self.melt { a * smooth(0.04, 0.5, u) } else { a })
     }
 }
 
@@ -474,20 +588,29 @@ pub fn ruff_bounds(s: &Shot, r: &Ruff) -> Rect {
 }
 
 /// A mane, a wreath of petals, a coat of spines or a shell.
-pub fn paint_ruff(s: &Shot, r: &Ruff, line: C3, scale: f32, gloss: f32, out: &mut Canvas) {
+pub fn paint_ruff(s: &Shot, r: &Ruff, line: C3, scale: f32, gloss: f32, body: Field, out: &mut Canvas) {
     let c = ruff_place(s, r);
     let origin = s.frame.to_local(c);
     let spin = facing(s) * 0.35;
-    let mut spots = Vec::new();
-    each_pixel(ruff_bounds(s, r), scale, out, |i, p| {
+    let most = r.r + r.deep + 6.0;
+    each_pixel(ruff_bounds(s, r), scale, out, |i, p, slot| {
+        if body.at(i) < -0.75 {
+            return;
+        }
         let q = s.frame.to_local(p) - origin;
         let len = q.len();
-        let a = q.x.atan2(q.y);
+        if len > most {
+            return;
+        }
+        let a = atan2(q.x, q.y);
         let mut edge = r.r;
         let mut lump = 0.0;
         if r.lumps > 0.0 {
             let u = ((a + spin) * r.lumps / TAU).rem_euclid(1.0) - 0.5;
-            lump = lerp((u * PI).cos().powf(0.7), 1.0 - 2.0 * u.abs(), r.sharp);
+            lump = 1.0 - 2.0 * u.abs();
+            if r.sharp < 1.0 {
+                lump = lerp((u * PI).cos().powf(0.7), lump, r.sharp);
+            }
             edge += r.deep * lump;
         }
         edge -= (r.r * 0.35 + r.deep) * r.open * smooth(-0.15, -0.95, q.y / len.max(0.01));
@@ -511,12 +634,9 @@ pub fn paint_ruff(s: &Shot, r: &Ruff, line: C3, scale: f32, gloss: f32, out: &mu
             let w = (len / r.r * 2.6 - a / TAU * s.side).rem_euclid(1.0);
             col = mix(col, r.edge.map(|x| x * 0.75), 1.0 - smooth(0.06, 0.2, (w - 0.5).abs()));
         }
-        spots.push((i, halo, lit(col, nx, ny, nz, gloss), cov));
+        Px::flat(line, halo).onto(slot);
+        Px::flat(lit(col, nx, ny, nz, gloss), cov).onto(slot);
     });
-    for (i, halo, col, cov) in spots {
-        Px::flat(line, halo).onto(&mut out.px[i]);
-        Px::flat(col, cov).onto(&mut out.px[i]);
-    }
 }
 
 pub fn hat_bounds(s: &Shot, h: &Hat) -> Rect {
@@ -529,8 +649,7 @@ pub fn hat_bounds(s: &Shot, h: &Hat) -> Rect {
 
 pub fn paint_hat(s: &Shot, h: &Hat, line: C3, scale: f32, gloss: f32, out: &mut Canvas) {
     let turn = facing(s);
-    let mut spots = Vec::new();
-    each_pixel(hat_bounds(s, h), scale, out, |i, p| {
+    each_pixel(hat_bounds(s, h), scale, out, |_, p, slot| {
         let q = s.frame.to_local(p) - v(turn.sin() * 2.0, h.y);
         let tall = if q.y > 0.0 { h.tall } else { h.tall * 0.24 };
         let n = v(q.x / h.wide, q.y / tall);
@@ -555,10 +674,7 @@ pub fn paint_hat(s: &Shot, h: &Hat, line: C3, scale: f32, gloss: f32, out: &mut 
                 col = mix(col, c, clamp01(0.5 - e * scale));
             }
         }
-        spots.push((i, halo, lit(col, nx, ny, nz, gloss), cov));
+        Px::flat(line, halo).onto(slot);
+        Px::flat(lit(col, nx, ny, nz, gloss), cov).onto(slot);
     });
-    for (i, halo, col, cov) in spots {
-        Px::flat(line, halo).onto(&mut out.px[i]);
-        Px::flat(col, cov).onto(&mut out.px[i]);
-    }
 }

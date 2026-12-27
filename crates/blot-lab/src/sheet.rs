@@ -355,4 +355,30 @@ pub fn speed() {
         let draw = start.elapsed().as_secs_f32() * 1000.0 / n as f32;
         println!("scale {scale}: think {think:.3} ms, draw {draw:.3} ms, {}x{}", c.w, c.h);
     }
+    // Every shape at the size of a common laptop screen, slowest first.
+    let mut all: Vec<(f32, &str)> = shapes::all()
+        .iter()
+        .map(|shape| {
+            f.b.wear(shape);
+            f.step();
+            let shot = f.b.shot();
+            let mut best = f32::MAX;
+            for _ in 0..5 {
+                let start = std::time::Instant::now();
+                for _ in 0..40 {
+                    f.painter.draw(&shot, 1.25, &mut c);
+                }
+                best = best.min(start.elapsed().as_secs_f32() * 1000.0 / 40.0);
+            }
+            (best, shape.name)
+        })
+        .collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mean = all.iter().map(|a| a.0).sum::<f32>() / all.len() as f32;
+    println!("shapes at 1.25: mean {mean:.3} ms");
+    for (ms, name) in all.iter().take(10) {
+        println!("  {ms:.3} ms {name}");
+    }
+    let ink = all.iter().find(|a| a.1 == "Blot").unwrap().0;
+    println!("  {ink:.3} ms Blot");
 }

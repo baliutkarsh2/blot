@@ -173,7 +173,7 @@ impl Outline {
     }
 }
 
-fn atan2(y: f32, x: f32) -> f32 {
+pub(crate) fn atan2(y: f32, x: f32) -> f32 {
     let (ax, ay) = (x.abs(), y.abs());
     let a = ax.min(ay) / ax.max(ay).max(1e-6);
     let s = a * a;
@@ -218,19 +218,21 @@ struct Lock {
     dx: [f32; LOCK],
     dy: [f32; LOCK],
     inv: [f32; LOCK],
+    lean: [f32; LOCK],
     r: [f32; LOCK],
     dr: [f32; LOCK],
     room: Rect,
 }
 
 impl Lock {
-    fn new(line: &[V2; LOCK + 1], size: f32) -> Lock {
+    fn new(line: &[V2; LOCK + 1], size: f32, scale: f32) -> Lock {
         let mut k = Lock {
             x: [0.0; LOCK],
             y: [0.0; LOCK],
             dx: [0.0; LOCK],
             dy: [0.0; LOCK],
             inv: [0.0; LOCK],
+            lean: [0.0; LOCK],
             r: [0.0; LOCK],
             dr: [0.0; LOCK],
             room: Rect::empty_at(line[0]),
@@ -244,6 +246,10 @@ impl Lock {
             k.inv[n] = 1.0 / d.dot(d).max(1e-4);
             k.r[n] = curl_radius(n) * size;
             k.dr[n] = curl_radius(n + 1) * size - k.r[n];
+            // The nearest spot lies a little towards the thick end. Leaving that out
+            // only shows on very sharp screens, where the edge would look scalloped.
+            let taper = -k.dr[n] * k.inv[n].sqrt();
+            k.lean[n] = taper / (1.0 - (taper * taper).min(0.8)).sqrt() * k.inv[n] * smooth(2.1, 2.8, scale);
         }
         k
     }
@@ -253,7 +259,8 @@ impl Lock {
         let (mut q, mut t) = ([0.0f32; LOCK], [0.0f32; LOCK]);
         for n in 0..LOCK {
             let (x, y) = (p.x - self.x[n], p.y - self.y[n]);
-            let u = ((x * self.dx[n] + y * self.dy[n]) * self.inv[n]).max(0.0).min(1.0);
+            let beside = (x * self.dy[n] - y * self.dx[n]).abs();
+            let u = ((x * self.dx[n] + y * self.dy[n]) * self.inv[n] - beside * self.lean[n]).max(0.0).min(1.0);
             let (x, y) = (x - self.dx[n] * u, y - self.dy[n] * u);
             q[n] = (x * x + y * y).sqrt() - self.r[n] - self.dr[n] * u;
             t[n] = u;
@@ -400,7 +407,7 @@ impl Painter {
         let up = (s.rim[0] - s.frame.c).norm();
         let curl = curl_line(s, up);
         let clen = clamp01(s.pose.curl_len * 1.4);
-        let lock = Lock::new(&curl, clen * size);
+        let lock = Lock::new(&curl, clen * size, scale);
         let right = v(-s.normal.y, s.normal.x);
         let across = v(-s.up.y, s.up.x);
         let drops: Vec<(V2, f32)> = s.drops.iter().map(|d| (d.shown, d.r * smooth(0.0, 0.14, d.life))).collect();
@@ -408,7 +415,7 @@ impl Painter {
         let (ox, oy) = (out.x as f32, out.y as f32);
         let world = |i: usize, j: usize| v((ox + i as f32 - 0.5) * k, (oy + j as f32 - 0.5) * k);
         let limbs = limbs(s);
-        let joined: Vec<(&Limb, Rect)> = limbs.iter().filter(|l| l.joined).map(|l| (l, l.bounds(9.0))).collect();
+        let joined: Vec<(Bones, Rect)> = limbs.iter().filter(|l| l.joined).map(|l| (Bones::new(l), l.bounds(9.0))).collect();
         let line = outline_colour(s.shape);
         let is_ink = s.shape.is_ink();
         let has_feet = s.legs > 0.02 && s.shape.feet.is_some();
@@ -428,12 +435,12 @@ impl Painter {
             let mut tip = 0.0;
             if curls > 0.0 && d.abs() < deep + 6.0 {
                 let q = p - s.frame.c;
-                let a = q.dot(right).atan2(q.dot(s.normal));
+                let a = atan2(q.dot(right), q.dot(s.normal));
                 d -= deep * size * ((a * curls * 0.5).cos().abs().sqrt() - 0.62);
             }
             for (l, room) in &joined {
                 if d > -9.0 && room.contains(p) {
-                    d = smin(d, l.at(p).0, 3.2);
+                    d = smin(d, l.distance(p), 3.2);
                 }
             }
             if is_ink && clen > 0.12 && d > -14.0 && lock.room.contains(p) {
@@ -463,9 +470,9 @@ impl Painter {
             (d, tip)
         };
         self.measure(w + 2, h + 2, k, world, probe);
-        for (l, _) in &joined {
+        for (_, room) in &joined {
             // Tips are too thin to be guessed from their neighbours.
-            let b = l.bounds(2.0);
+            let b = room.grow(-7.0);
             let across = |from: f32, to: f32, at: f32, most: usize| {
                 let k = |x: f32| (x * scale - at).clamp(0.0, most as f32) as usize;
                 k(from)..k(to) + 1
@@ -481,7 +488,7 @@ impl Painter {
         }
         let bare = page_free(s);
         if !is_ink {
-            paint_behind(s, &limbs, line, scale, out);
+            paint_behind(s, &limbs, line, scale, Field { d: &self.field, w }, out);
         }
 
         self.soften(w + 2, h + 2, (1.7 * scale * size).round().max(1.0) as usize);
@@ -496,6 +503,7 @@ impl Painter {
             Coat::new(s, [spot(&face.eyes[0]), spot(&face.eyes[1])], scale)
         });
         let shine = v(-0.52 * s.shape.half_width(13.0 * s.shape.build.tall), 14.5 * s.shape.build.tall);
+        let tilt = 0.62f32.sin_cos();
         let sock = s.shape.feet.unwrap_or(s.shape.coat);
         let lip = if is_ink { [0.42, 0.48, 0.9] } else { s.shape.coat.map(|x| x * 0.42) };
         let light = v(-0.54, -0.84);
@@ -565,7 +573,8 @@ impl Painter {
                         }
                         let c = lit(c, nx, ny, nz, 0.0);
                         // One clean highlight, whatever grows out of the head.
-                        let g = (q - shine).rotate(-0.62);
+                        let g = q - shine;
+                        let g = v(g.x * tilt.1 + g.y * tilt.0, g.y * tilt.1 - g.x * tilt.0);
                         let g = 1.0 - smooth(0.55, 1.0, v(g.x / 7.4, g.y / 3.3).len());
                         let c = mix(c, [1.0; 3], g * 0.62 * s.shape.gloss);
                         mix(c, [1.0, 0.95, 0.75], s.glow * 0.25)
@@ -651,10 +660,8 @@ impl Painter {
             }
         }
         if !s.shape.is_ink() {
-            let field = &self.field;
-            let body = |i: usize| field[(i / w + 1) * (w + 2) + i % w + 1];
             let front: Vec<&Limb> = limbs.iter().filter(|l| l.front && !l.joined).collect();
-            paint_limbs(&front, line, scale, s.shape.gloss, Some(&body), out);
+            paint_limbs(&front, line, scale, s.shape.gloss, Field { d: &self.field, w }, true, out);
             if let Some(h) = &s.shape.hat {
                 paint_hat(s, h, line, scale, s.shape.gloss, out);
             }
@@ -772,15 +779,15 @@ fn outline_colour(shape: &Shape) -> C3 {
 }
 
 /// The tail is always furthest back, then the collar, then ears and wings.
-fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, out: &mut Canvas) {
+fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, body: Field, out: &mut Canvas) {
     let gloss = s.shape.gloss;
     let behind: Vec<&Limb> = limbs.iter().filter(|l| !l.front && !l.joined).collect();
     let tails = behind.iter().take_while(|l| l.group == 0).count();
-    paint_limbs(&behind[..tails], line, scale, gloss, None, out);
+    paint_limbs(&behind[..tails], line, scale, gloss, body, false, out);
     if let Some(r) = &s.shape.ruff {
-        paint_ruff(s, r, line, scale, gloss, out);
+        paint_ruff(s, r, line, scale, gloss, body, out);
     }
-    paint_limbs(&behind[tails..], line, scale, gloss, None, out);
+    paint_limbs(&behind[tails..], line, scale, gloss, body, false, out);
 }
 
 /// Nothing is drawn away from the body itself.
@@ -993,6 +1000,9 @@ impl Face {
         if let Some(c) = has.cheeks {
             for e in &self.eyes {
                 let d = q - e.c - v(e.side * 4.6 * e.narrow, -9.6 - has.eye_lift * 0.9);
+                if d.x.abs() > 9.0 || d.y.abs() > 9.0 {
+                    continue;
+                }
                 let l = v(d.x / (4.2 * e.narrow * self.keep.x), d.y / (2.8 * self.keep.y)).len();
                 px.over(c, (1.0 - smooth(0.5, 1.15, l)) * 0.85 * cov * self.alpha * e.show * (1.0 - smooth(0.1, 0.4, self.gape)));
             }
@@ -1002,6 +1012,9 @@ impl Face {
         let r = v(lerp(has.muzzle_size.x, 25.0, open) * self.narrow * self.keep.x, lerp(has.muzzle_size.y, 20.0, open) * self.keep.y);
         let e = self.middle(q, 1.6);
         let e = v(e.x / r.x, e.y / r.y);
+        if e.x.abs() > 1.2 || e.y.abs() > 1.2 {
+            return;
+        }
         let l = e.len();
         let a = clamp01(0.5 - (l - 1.0) * r.x.min(r.y) * aa) * k * (1.0 - smooth(0.4, 0.8, self.gape));
         if a > 0.0 {
@@ -1018,6 +1031,10 @@ impl Face {
     fn nose(&self, px: &mut Px, q: V2, cov: f32, scale: f32) {
         let (k, has, aa) = (cov * self.alpha * self.show, &self.has, scale.max(0.6));
         if k <= 0.0 {
+            return;
+        }
+        // Nothing on the nose reaches this far.
+        if (q.x - self.mouth.x).abs() > 26.0 || (q.y - self.mouth.y).abs() > 34.0 {
             return;
         }
         let closed = 1.0 - smooth(0.05, 0.35, self.gape);

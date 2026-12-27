@@ -4,6 +4,7 @@
 use crate::blot::Shot;
 use crate::limb::{facing, mix};
 use crate::math::*;
+use crate::paint::atan2;
 use crate::shape::*;
 
 const LINES: usize = 40;
@@ -26,11 +27,12 @@ struct Dot {
     id: f32,
 }
 
-/// Points spread evenly over the body, sorted into bands by height.
+/// Points spread evenly over the body, sorted into squares as seen from here.
 struct Scatter {
-    bands: Vec<Vec<Dot>>,
-    low: f32,
-    band: f32,
+    squares: Vec<Vec<Dot>>,
+    across: usize,
+    corner: V2,
+    inv: f32,
 }
 
 pub struct Coat {
@@ -47,6 +49,8 @@ pub struct Coat {
     /// One pixel, in the body's own units.
     fine: f32,
     scatter: Vec<Option<Scatter>>,
+    /// The middle of each patch, or the tilt of the marks around the eyes.
+    fixed: Vec<[f32; 3]>,
 }
 
 fn hash(x: i32, y: i32) -> f32 {
@@ -71,9 +75,10 @@ impl Scatter {
     fn new(shape: &Shape, gap: f32, loose: f32, turn: (f32, f32)) -> Scatter {
         let tall = 24.5 * shape.build.tall;
         let n = (4.0 * PI * R * R * shape.build.wide.max(shape.build.tall) / (gap * gap)).clamp(8.0, 260.0) as i32;
-        let band = gap;
-        let count = (2.0 * tall / band).ceil() as usize + 1;
-        let mut bands = vec![Vec::new(); count];
+        let corner = v(-30.0 * shape.build.wide - gap, -tall - gap);
+        let across = (-2.0 * corner.x / gap).ceil() as usize + 1;
+        let down = (-2.0 * corner.y / gap).ceil() as usize + 1;
+        let mut squares = vec![Vec::new(); across * down];
         for i in 0..n {
             let (a, b) = (hash(i, 7), hash(i, 91));
             let y = tall * (1.0 - 2.0 * (i as f32 + 0.5 + (a - 0.5) * loose * 4.0).clamp(0.2, n as f32 - 0.2) / n as f32);
@@ -86,22 +91,24 @@ impl Scatter {
                 continue;
             }
             let dot = Dot { x, y, z, id: hash(i, 43) };
-            let home = ((y + tall) / band) as i32;
-            for k in home - 1..=home + 1 {
-                if k >= 0 && (k as usize) < count {
-                    bands[k as usize].push(dot);
+            let (cx, cy) = (((x - corner.x) / gap) as i32, ((y - corner.y) / gap) as i32);
+            for k in (cy - 1).max(0)..=(cy + 1).min(down as i32 - 1) {
+                for c in (cx - 1).max(0)..=(cx + 1).min(across as i32 - 1) {
+                    squares[k as usize * across + c as usize].push(dot);
                 }
             }
         }
-        Scatter { bands, low: -tall, band }
+        Scatter { squares, across, corner, inv: 1.0 / gap }
     }
 
     /// Distance to the nearest point, its own number, and how much further the
     /// second nearest is.
     fn near(&self, x: f32, y: f32, z: f32) -> (f32, f32, f32) {
-        let k = (((y - self.low) / self.band).max(0.0) as usize).min(self.bands.len() - 1);
+        let cx = (((x - self.corner.x) * self.inv).max(0.0) as usize).min(self.across - 1);
+        let cy = ((y - self.corner.y) * self.inv).max(0.0) as usize;
+        let k = (cy * self.across + cx).min(self.squares.len() - 1);
         let (mut best, mut next, mut id) = (1.0e4f32, 1.0e4f32, 0.0);
-        for d in &self.bands[k] {
+        for d in &self.squares[k] {
             let (a, b, c) = (x - d.x, y - d.y, z - d.z);
             let q = a * a + b * b + c * c;
             if q < best {
@@ -138,18 +145,37 @@ impl Coat {
                 _ => None,
             })
             .collect();
+        let wide: [f32; LINES] = std::array::from_fn(|i| shape.half_width(low + step * i as f32).max(3.0) + 0.6);
+        let fixed = shape
+            .patterns
+            .iter()
+            .map(|p| match *p {
+                Pattern::Spot(_, turn, high, _) => {
+                    let (a, b) = turn.sin_cos();
+                    let wide = wide[((high - low) / step).clamp(0.0, LINES as f32 - 1.0) as usize];
+                    [a * wide, high, b * wide]
+                }
+                Pattern::Patch(_, _, slant) => {
+                    let (a, b) = (slant * 0.7).sin_cos();
+                    [a, b, 0.0]
+                }
+                Pattern::Front(_, w, ..) => [R * w.min(1.5).sin(), 0.0, 0.0],
+                _ => [0.0; 3],
+            })
+            .collect();
         Coat {
             base: shape.coat,
             patterns: &shape.patterns,
             sin: turn.0,
             cos: turn.1,
-            wide: std::array::from_fn(|i| shape.half_width(low + step * i as f32).max(3.0) + 0.6),
+            wide,
             low,
             step,
             time,
             eyes,
             fine,
             scatter,
+            fixed,
         }
     }
 
@@ -177,11 +203,14 @@ impl Coat {
         let (sa, ca) = (t * self.cos - deep * self.sin, deep * self.cos + t * self.sin);
         let blur = self.fine * 0.62 / deep;
         let edge = |d: f32| smooth(blur, -blur, d);
-        for (p, scatter) in self.patterns.iter().zip(&self.scatter) {
+        for ((p, scatter), fixed) in self.patterns.iter().zip(&self.scatter).zip(&self.fixed) {
             match *p {
-                Pattern::Front(k, w, mid, h) => {
-                    let w = R * w.min(1.5).sin();
+                Pattern::Front(k, _, mid, h) => {
+                    let w = fixed[0];
                     let n = v(x / w, (y - mid) / h);
+                    if n.x.abs().max(n.y.abs()) > 1.3 {
+                        continue;
+                    }
                     let l = n.len().max(1e-3);
                     let grad = v(n.x / w, n.y / h).len() / l;
                     c = mix(c, k, edge((l - 1.0) / grad.max(0.01)) * smooth(-2.0, 1.0, z));
@@ -190,8 +219,11 @@ impl Coat {
                     for (i, e) in self.eyes.iter().enumerate().filter(|e| e.1.show > 0.0) {
                         let side = if i == 0 { -1.0 } else { 1.0 };
                         let d = q - e.at - v(side * slant * 2.0 * e.narrow, -slant * 1.6);
-                        let d = d.rotate(-side * slant * 0.7);
                         let (rx, ry) = (8.6 * size * e.narrow, 10.6 * size);
+                        if d.x.abs().max(d.y.abs()) > ry * 1.2 {
+                            continue;
+                        }
+                        let d = v(d.x * fixed[1] + d.y * side * fixed[0], d.y * fixed[1] - d.x * side * fixed[0]);
                         c = mix(c, k, edge((v(d.x / rx, d.y / ry).len() - 1.0) * rx.min(ry)) * e.show);
                     }
                 }
@@ -228,7 +260,7 @@ impl Coat {
                 Pattern::Zebra(k, gap) => {
                     // Up and down, leaning a little, either side of a pale face.
                     let long = 2.5 * gap;
-                    let u = (sa.atan2(ca).abs() * R + y * 0.30 + (y * 0.32).sin() * 1.3) / long;
+                    let u = (atan2(sa, ca).abs() * R + y * 0.30 + (y * 0.32).sin() * 1.3) / long;
                     let w = ((u - 0.12).rem_euclid(1.0) - 0.5).abs() * long * wide / R;
                     let thin = smooth(-22.0, -8.0, y);
                     c = mix(c, k, edge(w - 0.26 * long * wide / R * thin) * thin);
@@ -256,10 +288,8 @@ impl Coat {
                     let soft = (blur * s * 0.9).max(0.012);
                     c = mix(c, k, smooth(1.0 - share - soft, 1.0 - share + soft, n));
                 }
-                Pattern::Spot(k, turn, high, r) => {
-                    let (a, b) = turn.sin_cos();
-                    let wide = self.wide[((high - self.low) / self.step).clamp(0.0, LINES as f32 - 1.0) as usize];
-                    let (dx, dy, dz) = (x - a * wide, y - high, z - b * wide);
+                Pattern::Spot(k, turn, _, r) => {
+                    let (dx, dy, dz) = (x - fixed[0], y - fixed[1], z - fixed[2]);
                     let far = dx * dx + dy * dy + dz * dz;
                     if far < r * r * 1.7 {
                         let rough = bumps(x * 0.12 + turn * 9.0, y * 0.12, z * 0.12) - 0.5;
@@ -286,7 +316,7 @@ impl Coat {
                     c = mix(c, k, lit);
                 }
                 Pattern::Ribs(k, n) => {
-                    let a = sa.atan2(ca);
+                    let a = atan2(sa, ca);
                     let w = (a * n.ceil()).sin().abs();
                     c = mix(c, k, (1.0 - smooth(0.0, 0.5, w)) * 0.7);
                 }
