@@ -37,10 +37,10 @@ cp LICENSE THIRD-PARTY.md "$app/Contents/Resources/"
 icons=$(mktemp -d)/Blot.iconset
 mkdir -p "$icons"
 for n in 16 32 128 256; do
-    sips -z $n $n assets/blot.png --out "$icons/icon_${n}x${n}.png" >/dev/null
-    sips -z $((n * 2)) $((n * 2)) assets/blot.png --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
+    sips -z $n $n crates/blot-mac/pack/icon.png --out "$icons/icon_${n}x${n}.png" >/dev/null
+    sips -z $((n * 2)) $((n * 2)) crates/blot-mac/pack/icon.png --out "$icons/icon_${n}x${n}@2x.png" >/dev/null
 done
-sips -z 512 512 assets/blot.png --out "$icons/icon_512x512.png" >/dev/null
+sips -z 512 512 crates/blot-mac/pack/icon.png --out "$icons/icon_512x512.png" >/dev/null
 iconutil -c icns "$icons" -o "$app/Contents/Resources/Blot.icns"
 
 why="Blot moves the files you drop on it to the Trash, and back when you ask."

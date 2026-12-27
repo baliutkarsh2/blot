@@ -79,17 +79,18 @@ footprint -p "$pid" 2>/dev/null | grep -m1 -i footprint
 
 t "A real drag"
 echo "keep me safe" > "$scrap/letter.txt"; before=$(shasum < "$scrap/letter.txt"; stat -f '%i %m %p' "$scrap/letter.txt")
-"$hands" source "$scrap/letter.txt" 300 620 200 160 >> "$out/drags.txt" 2>&1 & src=$!
+"$hands" source "$scrap/letter.txt" 300 400 200 160 >> "$out/drags.txt" 2>&1 & src=$!
 sleep 1.5
 feed() {
     local x y
-    "$hands" move 400 640; "$hands" down 400 640; sleep .2; "$hands" drag 420 610 .3
+    "$hands" move 400 500; "$hands" down 400 500; sleep .2; "$hands" drag 420 530 .3
     at; "$hands" drag $((x + 130)) "$y" .7; sleep .5; shot "$1-coming"
     at; "$hands" drag "$x" "$y" .4; sleep .6; shot "$1-open"
     [ "${2:-}" = beside ] && { "$hands" drag $((x + 75)) $((y - 40)) .3; sleep .3; x=$((x + 75)); y=$((y - 40)); }
     "$hands" up "$x" "$y"
 }
-feed 06-beside beside; sleep 1.5; ls "$scrap"; echo "that was a drop beside it"
+feed 06-beside beside; sleep 1.5; echo "beside it the letter went to $(ls "$scrap/letter.txt" "$HOME/Desktop/letter.txt" 2>/dev/null)"
+[ -e "$HOME/Desktop/letter.txt" ] && mv "$HOME/Desktop/letter.txt" "$scrap/"; sleep 1
 feed 07-meal; sleep .8; shot 07-eating; ls "$scrap"; cat "$home/meals.txt" 2>/dev/null
 if [ ! -e "$scrap/letter.txt" ]; then
     sleep 4.5; at; "$hands" click "$x" $((y + 8)); sleep .8; shot 08-giving-back; sleep 1.5
@@ -139,23 +140,25 @@ say menu .5; grep '^menu' "$play/log.txt" | tail -14
 say "pick 100" 3; ls -R "$scrap"; last
 say "drop 0 0 $scrap/b.txt" 5; echo new > "$scrap/b.txt"; say menu; say "pick 100" 3; head "$scrap"/b*.txt; last; shot 15-came-back-renamed
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
-mkdir "$scrap/many"; for n in $(seq 3000); do echo $n > "$scrap/many/$n"; done
+mkdir "$scrap/many"; for n in $(seq 1500); do echo $n > "$scrap/many/$n"; done
 all=$(ls "$scrap/many" | sed "s|^|$scrap/many/|" | paste -sd'|' -)
-say "drop 0 0 $all" 1; say "drop 0 0 $all" .15; ask -e 'tell application "BlotTest" to quit' 2>/dev/null || pkill -x BlotTest
+say "drop 0 0 $all" 1.5; last; say "drop 0 0 $all" .7; ask -e 'tell application "BlotTest" to quit' 2>/dev/null || pkill -x BlotTest
 wait_for 8 '! pgrep -qx BlotTest'; echo "left mid meal with $(ls "$scrap/many" | wc -l) files not eaten and $(wc -l < "$play/meals.txt") written down"
 cut -f5 "$play/meals.txt" | while read -r f; do [ -e "$f" ] && rm -rf "$f"; done
 cp "$play/log.txt" "$out/strings.txt"
 
+t "Crash reports"
+ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -i blot || echo none
+cp ~/Library/Logs/DiagnosticReports/*lot* "$out/" 2>/dev/null
 t "What macOS says to a stranger"
 rm -rf /Applications/Blot.app; hdiutil attach -quiet -noautoopen "$dmg"; ditto /Volumes/Blot/Blot.app /Applications/Blot.app; hdiutil detach -quiet /Volumes/Blot
 xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)" /Applications/Blot.app
 spctl --assess --verbose=2 /Applications/Blot.app
 spctl --status
-open /Applications/Blot.app; sleep 5; shot 16-first-warning; pgrep -lx Blot || echo "macOS did not let it start"
-open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"; sleep 5; shot 17-settings
+# The command waits until somebody answers.
+open /Applications/Blot.app & sleep 6; shot 16-first-warning; pgrep -lx Blot || echo "macOS did not let it start"
+open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security" & sleep 6; shot 17-settings
 
-t "Crash reports"
-ls ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports 2>/dev/null | grep -i blot || echo none
-cp ~/Library/Logs/DiagnosticReports/*lot* "$out/" 2>/dev/null
 t "Done"
 kill $(jobs -p) 2>/dev/null
+exit 0

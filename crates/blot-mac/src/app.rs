@@ -540,7 +540,11 @@ impl App {
             Msg::Pick(p) => self.pick(p),
             Msg::ScreenOff(b) => self.screen_off = b,
             Msg::Away(b) => self.elsewhere = b,
-            Msg::Display => self.eyes.note_change(),
+            Msg::Display => {
+                self.eyes.note_change();
+                // Footprints would hang in the air where the floor used to be.
+                self.blot.marks.clear();
+            }
         }
     }
 
