@@ -22,7 +22,8 @@ $bag = Join-Path $out 'bag'
 New-Item -ItemType Directory $bag | Out-Null
 Copy-Item 'target\release\blot.exe' "$bag\Blot.exe"
 Copy-Item "$PSScriptRoot\READ-ME.txt" $bag
-if (Test-Path 'LICENSE') { Copy-Item 'LICENSE' "$bag\LICENSE.txt" }
+Copy-Item 'LICENSE' "$bag\LICENSE.txt"
+Copy-Item 'THIRD-PARTY.md' "$bag\THIRD-PARTY.txt"
 Compress-Archive "$bag\*" "$out\Blot-portable.zip"
 Remove-Item $bag -Recurse
 
