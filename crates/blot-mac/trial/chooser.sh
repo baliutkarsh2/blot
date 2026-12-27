@@ -83,7 +83,7 @@ ax "get name of actions of $fox"; ax "perform action \"AXPress\" of $fox"; sleep
 ok "VoiceOver can press a creature" '[ "$(shape)" = Fox ]'
 
 echo "-- The mixer"
-press_tool "Surprise me"; sleep 1; shot 39-surprise; ok "Surprise me makes a mix" '[[ $(shape) == *+*+*+* ]]'; shape
+press_tool "Surprise me"; sleep 1; shot 39-surprise; ok "Surprise me picks somebody else" '[[ -n $(shape) && $(shape) != Fox && $(shape) != *+* && $(now) == *"page All"* ]]'; shape
 press_tool "Mix your own"; shot 40-mixer; ok "the toolbar leads to the mixer" '[[ $(now) == *"page Mix"* ]]'; mixer
 old=$(shape); click dice 1.5; shot 41-rolled; ok "the dice make a mix" '[[ $(shape) == *+*+*+* && $(shape) != "$old" ]]'
 IFS=+ read -r body head tail coat <<< "$(shape)"; echo "$body $head $tail $coat"
