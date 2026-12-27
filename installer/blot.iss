@@ -36,7 +36,8 @@ SolidCompression=yes
 
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; DestName: "Blot.exe"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
+Source: "..\THIRD-PARTY.md"; DestDir: "{app}"; DestName: "THIRD-PARTY.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{userprograms}\Blot"; Filename: "{app}\Blot.exe"

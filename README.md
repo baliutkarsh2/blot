@@ -24,7 +24,7 @@ There is no download for a Mac yet.
 
 Stroke it with the mouse and it is happy. Do that right after a trick, three times, and it learns the trick. You can also pick it up and throw it.
 
-Right click it to choose another shape, get an older meal back, turn on calm mode or sound, or stop it from starting with Windows. Press Ctrl+Alt+B to save its last fifteen seconds as a clip in your Pictures folder.
+Right click it to choose another shape, get an older meal back, turn on calm mode or sound, or stop it from starting with Windows. Press Win+Shift+K to save its last fifteen seconds as a clip in your Pictures folder.
 
 ## What it will never do
 
