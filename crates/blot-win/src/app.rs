@@ -720,7 +720,7 @@ impl App {
         let net = self.nose.net().filter(|_| carrying);
         // Only for something that is really being carried. After selecting text or
         // drawing a line the next press has to go where it always goes.
-        let file = self.from_files || self.nose.has_file() || eyes::drag_picture();
+        let file = self.from_files || self.nose.has_file();
         self.cast = net.filter(|_| file).map(|r| (Instant::now(), r));
         net
     }

@@ -49,10 +49,6 @@ pub fn over_files() -> bool {
         ["CabinetWClass", "Progman", "WorkerW"].contains(&String::from_utf16_lossy(&name[..n]).as_str())
     }
 }
-/// Whether Windows is showing the picture of something that is being dragged.
-pub fn drag_picture() -> bool {
-    unsafe { FindWindowW(w!("SysDragImage"), None).is_ok_and(|w| IsWindowVisible(w).as_bool()) }
-}
 pub fn dragging_window() -> bool {
     MOVING.load(Ordering::Relaxed)
 }
