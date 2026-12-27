@@ -271,6 +271,10 @@ pub struct Blot {
     cursor: V2,
     cursor_v: V2,
     cursor_still: f32,
+    /// Where the button went down, unless that was on him.
+    pressed: Option<Option<V2>>,
+    /// For how long he still waits for somebody who comes his way with the button down.
+    wait: f32,
     /// Where the pointer was when it was last on him, and for how long he has been gone from there.
     hand: Option<(V2, f32)>,
     stroke: f32,
@@ -405,6 +409,8 @@ impl Blot {
             cursor: V2::ZERO,
             cursor_v: V2::ZERO,
             cursor_still: 9.0,
+            pressed: None,
+            wait: 0.0,
             hand: None,
             stroke: 0.0,
             stroke_dir: V2::ZERO,
@@ -1085,6 +1091,8 @@ impl Blot {
         self.cursor_v = self.cursor_v.lerp(vel, clamp01(dt * 18.0));
         self.cursor_still = if d.len() > 0.5 && !first { 0.0 } else { self.cursor_still + dt };
 
+        self.expect(dt, s);
+
         self.since_typed = if s.typed { 0.0 } else { self.since_typed + dt };
         // Someone who has just opened a window or gone to another is about to use it.
         let changed = self.focus != s.focus || self.seen.len() != s.windows.len();
@@ -1165,6 +1173,36 @@ impl Blot {
                 self.interrupt(Act::Caught);
             }
         }
+    }
+
+    /// Whoever comes his way with the button down may be bringing him something, so
+    /// he doesn't walk off just before it arrives.
+    fn expect(&mut self, dt: f32, s: &Senses) {
+        self.wait = (self.wait - dt).max(0.0);
+        if !s.button {
+            self.pressed = None;
+            return;
+        }
+        let from = *self.pressed.get_or_insert((!self.touches(self.cursor)).then_some(self.cursor));
+        if from.is_none_or(|f| f.dist(self.cursor) < 24.0) || self.act == Act::Held || self.ball_held() {
+            return;
+        }
+        let to = self.position() - self.cursor;
+        let dir = self.cursor_v.norm();
+        let coming = self.cursor_v.len() > 120.0 && dir.dot(to) > 0.0 && (to - dir * dir.dot(to)).len() < 140.0;
+        let beside = to.len() < 260.0 && self.cursor_still < 2.0;
+        if !coming && !beside {
+            return;
+        }
+        self.wait = 0.8;
+        if self.act.on_foot() && !self.act.is_prank() && self.grounded() {
+            self.plan.clear();
+            self.set(Act::Rest { dur: self.wait });
+        }
+    }
+
+    fn grounded(&self) -> bool {
+        matches!(self.on, On::Floor | On::Edge(_)) && self.alt <= 0.0
     }
 
     /// On days that matter it throws itself a small party, once.
@@ -1565,6 +1603,16 @@ impl Blot {
     // Deciding what to want next.
 
     fn next(&mut self, s: &Senses) {
+        let leaves = |a: &Act| a.on_foot() || matches!(a, Act::Leap { .. } | Act::Mount { .. } | Act::Peek { .. });
+        if self.wait > 0.0 && self.grounded() && self.plan.front().is_none_or(leaves) {
+            if let Act::Rest { dur } = &mut self.act {
+                // One long rest, because a new one may start with a wiggle.
+                *dur = self.t + self.wait;
+            } else {
+                self.set(Act::Rest { dur: self.wait });
+            }
+            return;
+        }
         if let Some(a) = self.plan.pop_front() {
             self.set(a);
             return;

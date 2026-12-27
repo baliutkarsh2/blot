@@ -147,3 +147,77 @@ fn he_does_not_walk_away_from_his_menu() {
         assert_eq!(b.act, act, "a menu doesn't stop that");
     }
 }
+
+/// Carries something from afar to where he stands and says how far he has gone from there by the time it arrives.
+fn bring(b: &mut Blot, s: &mut Senses, seconds: f32) -> f32 {
+    let (from, to) = (v(180.0, 190.0), b.position());
+    s.cursor = from;
+    (0..12).for_each(|_| tick(b, s));
+    s.button = true;
+    (0..6).for_each(|_| tick(b, s));
+    let steps = (seconds / DT) as usize;
+    for n in 1..=steps {
+        s.cursor = from + (to - from) * (n as f32 / steps as f32);
+        tick(b, s);
+    }
+    (0..18).for_each(|_| tick(b, s));
+    let gone = b.position().dist(to);
+    s.button = false;
+    (0..6).for_each(|_| tick(b, s));
+    gone
+}
+
+#[test]
+fn he_waits_for_what_is_being_brought_to_him() {
+    let mut left = 0;
+    for n in 0..60 {
+        let (mut b, mut s) = awake();
+        (0..n * 7).for_each(|_| tick(&mut b, &mut s));
+        b.strike(Act::Rest { dur: 0.3 + n as f32 % 10.0 * 0.12 });
+        left += (bring(&mut b, &mut s, [0.5, 0.7, 1.2][n % 3]) > 40.0) as u32;
+    }
+    assert_eq!(left, 0, "of 60 times he walked away from it");
+}
+
+#[test]
+fn he_stands_quietly_while_somebody_makes_up_their_mind() {
+    let (mut b, mut s) = awake();
+    let at = b.position();
+    b.strike(Act::Rest { dur: 0.3 });
+    s.cursor = v(180.0, 190.0);
+    (0..6).for_each(|_| tick(&mut b, &mut s));
+    s.button = true;
+    tick(&mut b, &mut s);
+    let (mut rests, mut last) = (0, f32::MAX);
+    for n in 0..1200 {
+        s.cursor = at + v(-150.0 + (n as f32 * 0.05).sin() * 20.0, 60.0);
+        tick(&mut b, &mut s);
+        if let Act::Rest { dur } = b.act {
+            // The rest he is in only gets longer.
+            rests += (dur < last) as u32;
+            last = dur;
+        }
+        assert!(b.position().dist(at) < 40.0, "he left after {n} frames, {:?}", b.act);
+    }
+    assert!(rests <= 1, "he started to rest {rests} times");
+}
+
+#[test]
+fn he_stops_for_it_and_walks_on_when_nothing_comes() {
+    for to in [1400.0, 80.0] {
+        let (mut b, mut s) = awake();
+        b.strike(Act::Walk { to, speed: 70.0 });
+        (0..40).for_each(|_| tick(&mut b, &mut s));
+        assert!(bring(&mut b, &mut s, 0.7) < 60.0, "he went on to {to}");
+
+        let (mut b, mut s) = awake();
+        s.cursor = v(700.0, 300.0);
+        s.button = true;
+        b.strike(Act::Walk { to, speed: 70.0 });
+        for _ in 0..60 {
+            s.cursor.y -= 4.0;
+            tick(&mut b, &mut s);
+        }
+        assert!(matches!(b.act, Act::Walk { .. }), "that was not for him, and he does {:?}", b.act);
+    }
+}
