@@ -17,7 +17,14 @@ now() { say "chooser tell" .7; grep '^chooser' "$play/log.txt" | tail -1; }
 shape() { sed -n 's/^shape //p' "$play/settings.txt"; }
 ok() { checks=$((checks + 1)); if eval "$2"; then echo "ok, $1"; else fails=$((fails + 1)); echo "FAIL $1"; now; echo "shape $(shape)"; shot "30-fail-$fails"; fi; }
 where() { say "chooser where $1" .7; grep '^chooser where' "$play/log.txt" | tail -1 | cut -d' ' -f3-4; }
-click() { local x y; read -r x y <<< "$(where "$1")"; "$hands" click "$x" "$y"; sleep "${2:-.6}"; }
+# He may stand in front of a button, and then a person puts him somewhere else first.
+clear_off() {
+    local _ bx by to=900; read -r _ bx by _ <<< "$(grep '^now' "$play/log.txt" | tail -1)"
+    [ $((($1 - bx) ** 2)) -lt 4900 ] && [ $((($2 - by) ** 2)) -lt 8100 ] || return
+    [ "$bx" -gt 500 ] && to=60; echo "he stands in front of it, so he is carried away"
+    "$hands" move "$bx" "$by"; sleep .3; "$hands" down "$bx" "$by"; sleep .2; "$hands" drag $to 640 .8; sleep .2; "$hands" up $to 640; sleep 2
+}
+click() { local x y; read -r x y <<< "$(where "$1")"; clear_off "$x" "$y"; "$hands" click "$x" "$y"; sleep "${2:-.6}"; }
 busy() { local a b; a=$(ps -o time= -p "$pid"); sleep "$2"; b=$(ps -o time= -p "$pid"); echo "$1, processor time $a to $b in $2 s, memory $(ps -o rss= -p "$pid") KB"; }
 # Finds him, opens his menu with the real pointer and picks the entry by its name.
 # Nothing else will do, because macOS only brings an app forward for a real hand.
