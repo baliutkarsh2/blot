@@ -600,7 +600,9 @@ mod tests {
                 let s = print(&Boxes, &paper(&p, look), 1.0);
                 assert_eq!((s.c.w, s.c.h), (PAGE_W as usize, PAGE_H as usize));
                 assert!(s.c.px.iter().all(|p| p >> 24 == 255));
-                let bare = { let mut b = Sheet::new(PAGE_W, PAGE_H, 1.0); b.page(&Boxes, V2::ZERO, &p, false, "Pip", look); b.solid() };
+                let mut bare = Sheet::new(PAGE_W, PAGE_H, 1.0);
+                bare.page(&Boxes, V2::ZERO, &p, false, "Pip", look);
+                let bare = bare.solid();
                 let him = s.c.px.iter().zip(&bare.c.px).filter(|(a, b)| a != b).count();
                 assert!(him > 1500, "{scene:?} {him}");
                 // He stays on the part of the page that is drawn again and again.

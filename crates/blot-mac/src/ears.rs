@@ -31,7 +31,8 @@ define_class!(
         #[unsafe(method(said:))]
         fn said(&self, n: &NSNotification) {
             let name = n.name().to_string();
-            let state = n.userInfo().and_then(|i| i.objectForKey(ns_string!("Player State"))).and_then(|s| s.downcast::<NSString>().ok());
+            let state = n.userInfo().and_then(|i| i.objectForKey(ns_string!("Player State")));
+            let state = state.and_then(|s| s.downcast::<NSString>().ok());
             if let (Some(who), Some(state)) = (TALKERS.iter().position(|t| t.1 == name), state) {
                 post(Msg::Player(who, state.to_string() == "Playing"));
             }
@@ -59,11 +60,12 @@ impl Ears {
         let all = NSDistributedNotificationCenter::defaultCenter();
         for (_, name) in TALKERS {
             // An app that is not in front would otherwise hear all of it much later.
-            let now = NSNotificationSuspensionBehavior::DeliverImmediately;
-            unsafe { all.addObserver_selector_name_object_suspensionBehavior(&l, sel!(said:), Some(&NSString::from_str(name)), None, now) };
+            let (name, now) = (NSString::from_str(name), NSNotificationSuspensionBehavior::DeliverImmediately);
+            unsafe { all.addObserver_selector_name_object_suspensionBehavior(&l, sel!(said:), Some(&name), None, now) };
         }
+        let apps = NSWorkspace::sharedWorkspace().notificationCenter();
         let gone = unsafe { NSWorkspaceDidTerminateApplicationNotification };
-        unsafe { NSWorkspace::sharedWorkspace().notificationCenter().addObserver_selector_name_object(&l, sel!(quit:), Some(gone), None) };
+        unsafe { apps.addObserver_selector_name_object(&l, sel!(quit:), Some(gone), None) };
         Ears { tune: Tune::default(), _listener: l }
     }
 
