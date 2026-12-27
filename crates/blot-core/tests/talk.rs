@@ -1,5 +1,5 @@
 use blot_core::paint::Canvas;
-use blot_core::talk::{self, Words};
+use blot_core::talk::{self, Spot, Words};
 use blot_core::{sound, v, Act, Blot, Event, Food, Mind, Rect, Screen, Senses, Sound, Talk};
 
 const DT: f32 = 1.0 / 60.0;
@@ -176,7 +176,7 @@ fn the_bubble_stays_on_the_screen() {
     for tip in [v(960.0, 700.0), v(3.0, 500.0), v(1918.0, 500.0), v(900.0, 12.0), v(4.0, 3.0)] {
         let him = Rect::new(tip.x - 45.0, tip.y, tip.x + 45.0, tip.y + 90.0);
         let mut c = Canvas::default();
-        talk::draw(&words, &shown, him, room, 1.25, &mut c);
+        talk::draw(&words, &shown, &mut Spot::default(), him, room, 1.25, &mut c);
         assert!(c.px.iter().any(|p| p >> 24 == 255));
         let solid = talk::outline(&c).unwrap();
         assert!(solid.y1 <= him.y1 + 1.0, "{tip:?} covers what he stands on");
@@ -204,4 +204,33 @@ fn he_dances_without_music_when_asked_and_then_stops() {
     assert_eq!(d.b.act, Act::Dance);
     d.run(30.0);
     assert_ne!(d.b.act, Act::Dance);
+}
+
+/// In the middle of the screen both sides are as good, and he breathes.
+#[test]
+fn the_bubble_does_not_jump_from_side_to_side() {
+    let words = Words { w: 104, h: 40, ink: vec![255; 104 * 40] };
+    let room = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+    let shown = talk::Shown { text: "", up: 1.0, time: Some(0.5) };
+    let mut c = Canvas::default();
+    let mut left = |spot: &mut Spot, x: f32, top: f32| {
+        talk::draw(&words, &shown, spot, Rect::new(930.0 + x, top, 990.0 + x, 111.0), room, 1.0, &mut c);
+        talk::outline(&c).unwrap()
+    };
+    let (a, b) = (left(&mut Spot::default(), -1.0, 40.0), left(&mut Spot::default(), 1.0, 40.0));
+    assert!(a.x0 > 980.0 && b.x1 < 940.0, "both sides are possible here");
+    for top in [40.0, 72.0, 84.0, 90.0] {
+        let mut spot = Spot::default();
+        let first = left(&mut spot, 0.0, top);
+        for n in 0..60 {
+            let (x, up) = ((n as f32 * 0.7).sin() * 4.0, (n as f32 * 0.9).sin() * 3.0);
+            let now = left(&mut spot, x, top + up);
+            assert!(now.center().dist(first.center()) < 12.0, "it went from {first:?} to {now:?}");
+        }
+    }
+    // It still goes to the other side when there is no space left for it.
+    let mut spot = Spot::default();
+    assert!(left(&mut spot, -100.0, 40.0).x0 > 850.0);
+    assert!(left(&mut spot, 860.0, 40.0).x1 < 1800.0);
+    assert!(left(&mut spot, 860.0, 200.0).y1 < 200.0);
 }

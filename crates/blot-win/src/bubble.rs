@@ -56,7 +56,7 @@ impl Bubble {
             return;
         }
         self.drawn = Some(now);
-        talk::draw(&self.words, &shown, him, room, k, &mut self.canvas);
+        talk::draw(&self.words, &shown, &mut self.spot, him, room, k, &mut self.canvas);
         self.sprite.show(&self.canvas);
     }
 

@@ -185,12 +185,23 @@ pub fn outline(c: &Canvas) -> Option<Rect> {
 /// Where he is, for the bubble. He breathes and bobs, and words that did the
 /// same could not be read.
 #[derive(Default)]
-pub struct Spot(Option<Rect>);
+pub struct Spot {
+    him: Option<Rect>,
+    side: Option<Side>,
+}
+
+/// Which side of him the bubble is on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Side {
+    Above,
+    Left,
+    Right,
+}
 
 impl Spot {
     pub fn follow(&mut self, him: Rect, k: f32) -> Rect {
         let top = |r: Rect| v(r.center().x, r.y0);
-        let now = match self.0 {
+        let now = match self.him {
             Some(r) if top(r).dist(top(him)) < 5.0 * k => r,
             Some(r) if top(r).dist(top(him)) < 160.0 * k => {
                 let to = |a: f32, b: f32| lerp(a, b, 0.35);
@@ -198,7 +209,25 @@ impl Spot {
             }
             _ => him,
         };
-        self.0 = Some(now);
+        self.him = Some(now);
+        now
+    }
+
+    /// `over` is how much space is left above it, and `wide` how much it takes up
+    /// beside him. It stays where it is while it fits there. In the middle of the
+    /// screen every breath makes the other side a little better, and nobody can
+    /// click on something that jumps to and fro.
+    fn side(&mut self, him: Rect, room: Rect, over: f32, wide: f32, k: f32) -> Side {
+        let (left, right) = (him.x0 - room.x0, room.x1 - him.x1);
+        let now = match self.side {
+            Some(Side::Above) if over > -6.0 * k => Side::Above,
+            Some(Side::Left) if over < 24.0 * k && left >= wide => Side::Left,
+            Some(Side::Right) if over < 24.0 * k && right >= wide => Side::Right,
+            _ if over >= 0.0 => Side::Above,
+            _ if right >= left => Side::Right,
+            _ => Side::Left,
+        };
+        self.side = Some(now);
         now
     }
 }
@@ -219,22 +248,22 @@ type V3 = (f32, f32, f32);
 
 /// Draws the bubble above `him`, inside `room`. All in pixels. With no space
 /// above it goes beside him, because below him is somebody's title bar.
-pub fn draw(words: &Words, shown: &Shown, him: Rect, room: Rect, k: f32, out: &mut Canvas) {
+pub fn draw(words: &Words, shown: &Shown, spot: &mut Spot, him: Rect, room: Rect, k: f32, out: &mut Canvas) {
     let (pad, tail, soft, gap) = (v(13.0, 8.0) * k, 8.0 * k, 5.0 * k, 3.0 * k);
     let bar = if shown.time.is_some() { 7.0 * k } else { 0.0 };
     let (w, h) = (words.w as f32 + pad.x * 2.0, words.h as f32 + pad.y * 2.0 + bar);
     let rise = (1.0 - shown.up) * 6.0 * k;
-    let beside = him.y0 - gap - tail - h - soft < room.y0;
-    let way = if room.x1 - him.x1 >= him.x0 - room.x0 { 1.0 } else { -1.0 };
-    let point = match (beside, way > 0.0) {
-        (false, _) => v(him.center().x, him.y0 - gap + rise),
-        (true, true) => v(him.x1 + gap - rise, him.center().y),
-        (true, false) => v(him.x0 - gap + rise, him.center().y),
+    let side = spot.side(him, room, him.y0 - gap - tail - h - soft - room.y0, gap + tail + w + soft, k);
+    let (beside, way) = (side != Side::Above, if side == Side::Left { -1.0 } else { 1.0 });
+    let point = match side {
+        Side::Above => v(him.center().x, him.y0 - gap + rise),
+        Side::Right => v(him.x1 + gap - rise, him.center().y),
+        Side::Left => v(him.x0 - gap + rise, him.center().y),
     };
-    let (x0, y0) = match (beside, way > 0.0) {
-        (false, _) => (point.x - w * 0.5, point.y - tail - h),
-        (true, true) => (point.x + tail, him.y1 - gap - h),
-        (true, false) => (point.x - tail - w, him.y1 - gap - h),
+    let (x0, y0) = match side {
+        Side::Above => (point.x - w * 0.5, point.y - tail - h),
+        Side::Right => (point.x + tail, him.y1 - gap - h),
+        Side::Left => (point.x - tail - w, him.y1 - gap - h),
     };
     let (x0, y0) = (x0.min(room.x1 - w - soft).max(room.x0 + soft), y0.min(room.y1 - h - soft).max(room.y0 + soft));
     let (left, top) = ((x0 - tail - soft).floor(), (y0 - tail - soft).floor());
