@@ -16,8 +16,12 @@ def check(what, ok): print(('ok    ' if ok else 'FAIL  ') + what, flush=True); f
 def move(x, y): u.SetCursorPos(int(x), int(y)); u.mouse_event(1, 0, 0, 0, 0)
 def button(down): u.mouse_event(2 if down else 4, 0, 0, 0, 0)
 def where():
-    r = w.RECT(); h = u.FindWindowW('Blot', None); u.GetWindowRect(h, ctypes.byref(r))
-    return (r.left + r.right) / 2, (r.top + r.bottom) / 2, r.right - r.left, r.bottom - r.top
+    """His middle. A file that flies out of his mouth is in the same window, and then he is where he was."""
+    global seen
+    r = w.RECT(); h = u.FindWindowW('Blot', None); u.GetWindowRect(h, ctypes.byref(r)); k = u.GetDpiForSystem() / 96
+    if r.bottom - r.top < 190 * k or not seen: seen = ((r.left + r.right) / 2, (r.top + r.bottom) / 2, r.right - r.left, r.bottom - r.top)
+    return seen
+seen = None
 def under(x, y):
     h = u.WindowFromPoint(w.POINT(int(x), int(y))); b = ctypes.create_unicode_buffer(99); u.GetClassNameW(h, b, 99); return b.value
 def read(name):
