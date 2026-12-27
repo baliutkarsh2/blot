@@ -284,6 +284,8 @@ pub struct Blot {
     pub tricks_done: u32,
     food_at: Option<(V2, Food)>,
     undo: f32,
+    /// Let go of gently, so he may still climb onto what he was held against.
+    set_down: bool,
     last_food: Food,
     full: f32,
     fade: f32,
@@ -410,6 +412,7 @@ impl Blot {
             tricks_done: 0,
             food_at: None,
             undo: 0.0,
+            set_down: false,
             last_food: Food::Other,
             full: 0.0,
             fade: 1.0,
@@ -540,6 +543,7 @@ impl Blot {
                 self.mind.diary.note(Note::Thrown);
             }
             self.vel = throw;
+            self.set_down = throw.len() < 260.0;
             self.on = On::Air;
             self.plan.clear();
             self.set(Act::Fall { spin: (throw.x * 0.0042).clamp(-11.0, 11.0), blame: false });
@@ -2413,6 +2417,13 @@ impl Blot {
     }
 
     fn run_fall(&mut self, spin: f32, blame: bool, s: &Senses, p: &mut Pose) -> bool {
+        if std::mem::take(&mut self.set_down) {
+            // He hangs from the pointer, so his feet are often past the edge he was meant to stand on.
+            let long = (TALL * self.body.shape.build.tall + 20.0) * self.body.size;
+            if let Some(l) = s.edge_across(self.anchor, long) {
+                self.vel = v(0.0, -(2.0 * GRAVITY * (self.anchor.y - l.y + 10.0)).sqrt());
+            }
+        }
         let mid = MID * self.body.size;
         let old = self.anchor;
         self.fly_step();

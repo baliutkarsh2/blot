@@ -106,7 +106,9 @@ t "Out of Finder, with a slow and shaky hand"
 fresh() { one="$HOME/Files/$n"; mkdir -p "$one"; echo "letter $n" > "$one/$1"; ask -e "tell application \"Finder\" to set target of front window to (POSIX file \"$one\")" >/dev/null; sleep 2; }
 mkdir -p "$HOME/Files"; open "$HOME/Files"; sleep 3
 ask -e 'tell application "Finder" to set bounds of front window to {60, 60, 620, 420}' >/dev/null
-fx=280 fy=157 n=0
+ask -e 'tell application "Finder" to set sidebar width of front window to 155' >/dev/null
+side=$(ask -e 'tell application "Finder" to get sidebar width of front window'); echo "the list on the left is ${side:-of unknown size} wide"
+fx=$((60 + ${side:-155} + 66)) fy=157 n=0
 for hold in .1 .7 1.6 bubble; do
     n=$((n + 1)); fresh "finder $n.txt"
     "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3

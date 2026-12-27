@@ -163,6 +163,12 @@ impl Senses {
         best
     }
 
+    /// The top of a window that crosses somebody this tall with their feet here.
+    pub fn edge_across(&self, feet: V2, tall: f32) -> Option<Ledge> {
+        let through = |l: &Ledge| l.y < feet.y && l.y > feet.y - tall && l.holds(feet.x);
+        self.ledges().into_iter().filter(through).max_by(|a, b| a.y.total_cmp(&b.y))
+    }
+
     /// The front window under a point.
     pub fn window_at(&self, p: V2) -> Option<&Win> {
         self.windows.iter().find(|w| w.rect.contains(p))
