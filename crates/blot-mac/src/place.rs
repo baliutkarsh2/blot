@@ -183,9 +183,12 @@ impl Clock {
 }
 
 /// How long until the next look. Blot may be dozing at a few frames a second, but
-/// a pointer close by has to be noticed in time to catch a click.
-pub fn pace(wait: f32, pointer_away: f32) -> f32 {
-    if pointer_away < 160.0 {
+/// a pointer close by has to be noticed in time to catch a click. With the button
+/// down somebody may be bringing a file, and quick hands take a tenth of a second.
+pub fn pace(wait: f32, pointer_away: f32, button: bool) -> f32 {
+    if button {
+        wait.min(1.0 / 60.0)
+    } else if pointer_away < 160.0 {
         wait.min(1.0 / 30.0)
     } else {
         wait
@@ -329,9 +332,10 @@ mod tests {
 
     #[test]
     fn a_pointer_close_by_wakes_it_up() {
-        assert_eq!(pace(0.125, 900.0), 0.125);
-        assert!(pace(0.125, 50.0) < 0.034);
-        assert!(pace(1.0 / 60.0, 50.0) < 0.017);
+        assert_eq!(pace(0.125, 900.0, false), 0.125);
+        assert!(pace(0.125, 900.0, true) < 0.017);
+        assert!(pace(0.125, 50.0, false) < 0.034);
+        assert!(pace(1.0 / 60.0, 50.0, false) < 0.017);
     }
 
     #[test]

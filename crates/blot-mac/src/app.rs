@@ -488,7 +488,7 @@ impl App {
         self.draw();
         let fps = self.blot.fps().min(if self.eyes.saving_power { 30.0 } else { 60.0 });
         let away = self.senses.cursor.dist(self.blot.position());
-        Duration::from_secs_f32(place::pace(1.0 / fps, away))
+        Duration::from_secs_f32(place::pace(1.0 / fps, away, self.senses.button))
     }
 
     /// Says that the time to focus is over, also when Blot cannot be seen.

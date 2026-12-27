@@ -614,7 +614,8 @@ impl App {
         lap(Some(2));
         self.draw();
         self.frames += 1;
-        let fps = self.blot.fps().min(if self.eyes.saving_power { 30.0 } else { 60.0 });
+        // With the button down somebody may be bringing a file.
+        let fps = if self.senses.button { 60.0 } else { self.blot.fps() }.min(if self.eyes.saving_power { 30.0 } else { 60.0 });
         Duration::from_secs_f32(1.0 / fps)
     }
 

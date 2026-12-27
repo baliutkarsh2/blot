@@ -102,13 +102,13 @@ fi
 kill $src
 
 t "Out of Finder, with a slow and shaky hand"
-one="$HOME/One file"; mkdir -p "$one"; echo "letter 1" > "$one/finder 1.txt"
-open "$one"; sleep 3
+# Every file gets a folder of its own, so that it is always shown in the same place.
+fresh() { one="$HOME/Files/$n"; mkdir -p "$one"; echo "letter $n" > "$one/$1"; ask -e "tell application \"Finder\" to set target of front window to (POSIX file \"$one\")" >/dev/null; sleep 2; }
+mkdir -p "$HOME/Files"; open "$HOME/Files"; sleep 3
 ask -e 'tell application "Finder" to set bounds of front window to {60, 60, 620, 420}' >/dev/null
-# A folder with one file in it always shows it in the same place.
 fx=280 fy=157 n=0
 for hold in .1 .7 1.6 bubble; do
-    n=$((n + 1)); rm -f "$one"/*; echo "letter $n" > "$one/finder $n.txt"; sleep 2
+    n=$((n + 1)); fresh "finder $n.txt"
     "$hands" move $fx $fy; sleep .2; "$hands" down $fx $fy; sleep .25; "$hands" drag $((fx + 30)) $((fy + 20)) .3
     at; "$hands" drag $((x + (n % 2) * 18)) $((y - 6)) .8; sleep .5; "$hands" drag $((x + (n % 2) * 18)) "$y" .1; shot "08-from-finder-$n"; "$hands" up $((x + (n % 2) * 18)) "$y"
     sleep 4.5; grep -q "finder $n.txt" "$home/meals.txt" 2>/dev/null || { echo "FAIL finder $n.txt was not eaten, it is at $(ls "$one/finder $n.txt" "$HOME/Desktop/finder $n.txt" 2>/dev/null)"; shot "08-not-eaten-$n"; rm -f "$HOME/Desktop/finder $n.txt"; continue; }
@@ -120,7 +120,7 @@ done
 
 t "Thrown at him in a hurry"
 for go in "0.15 0" "0.15 0.06" "0.3 0" "0.3 0.06" "0.6 0" "0.6 0.2" "0.15 0" "0.3 0" "0.6 0"; do
-    n=$((n + 1)); rm -f "$one"/*; echo "letter $n" > "$one/quick $n.txt"; sleep 1.6; at
+    n=$((n + 1)); fresh "quick $n.txt"; at
     "$hands" throw $fx $fy "$x" "$y" $go; sleep 1.6
     if grep -q "quick $n.txt" "$home/meals.txt" 2>/dev/null; then echo "$go taken"
     elif [ -e "$HOME/Desktop/quick $n.txt" ]; then echo "$go FAIL it is on the desktop"; shot "08-thrown-$n"; rm -f "$HOME/Desktop/quick $n.txt"
