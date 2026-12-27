@@ -1,0 +1,20 @@
+//! Blot on the Mac. The first four files are plain decisions that can be tested
+//! on any computer. The rest talks to macOS.
+
+pub mod menu;
+pub mod place;
+pub mod rules;
+pub mod store;
+
+#[cfg(target_os = "macos")]
+pub mod app;
+#[cfg(target_os = "macos")]
+pub mod eyes;
+#[cfg(target_os = "macos")]
+pub mod hotkey;
+#[cfg(target_os = "macos")]
+pub mod panel;
+#[cfg(target_os = "macos")]
+pub mod trash;
+#[cfg(target_os = "macos")]
+pub mod voice;
