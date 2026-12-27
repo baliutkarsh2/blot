@@ -217,6 +217,10 @@ pub unsafe extern "system" fn on_sheet(w: HWND, m: u32, a: WPARAM, b: LPARAM) ->
     LRESULT(0)
 }
 
+pub(crate) fn is_dark() -> bool {
+    theme().dark
+}
+
 fn theme() -> Look {
     #[cfg(feature = "puppet")]
     if let Some(dark) = crate::puppet::theme() {
@@ -248,7 +252,7 @@ fn fit(work_w: f32, work_h: f32) -> (usize, f32) {
 }
 
 /// Above if there is room, otherwise beside it, and always fully on screen.
-fn beside(near: V2, w: f32, h: f32, work: Rect) -> V2 {
+pub(crate) fn beside(near: V2, w: f32, h: f32, work: Rect) -> V2 {
     let mut p = v(near.x - w * 0.5, near.y - 80.0 - h);
     if p.y < work.y0 + 8.0 {
         let right = near.x + 80.0;
@@ -280,7 +284,7 @@ fn lay_out(cols: usize) -> (Vec<(&'static Shape, f32, f32)>, Vec<(&'static str, 
 }
 
 /// A little stage of its own, with its feet at the origin.
-fn stage() -> Senses {
+pub(crate) fn stage() -> Senses {
     let room = Rect::new(-400.0, -600.0, 400.0, 0.0);
     Senses { unix: 1.0e9, hour: 14.0, cursor: v(0.0, -30.0), screens: vec![Screen { full: room, work: room }], ..Default::default() }
 }
@@ -866,7 +870,7 @@ impl Drop for Sheet {
     }
 }
 
-fn blend(under: u32, colour: u32, a: f32) -> u32 {
+pub(crate) fn blend(under: u32, colour: u32, a: f32) -> u32 {
     if a <= 0.0 {
         return under;
     }
@@ -878,7 +882,7 @@ fn blend(under: u32, colour: u32, a: f32) -> u32 {
 }
 
 /// `top` already has its alpha multiplied in.
-fn over(under: u32, top: u32) -> u32 {
+pub(crate) fn over(under: u32, top: u32) -> u32 {
     let left = 255 - (top >> 24);
     let ch = |n: u32| ((top >> n & 255) + (under >> n & 255) * left / 255).min(255) << n;
     ch(16) | ch(8) | ch(0)

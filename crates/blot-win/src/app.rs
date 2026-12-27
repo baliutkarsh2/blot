@@ -25,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::awake::{self, Awake};
 use crate::belly::{about_eating, about_returning, brief, Meals, Reply, Stomach};
+use crate::book;
 use crate::chooser;
 use crate::eyes::{self, Eyes};
 use crate::login::Login;
@@ -46,6 +47,8 @@ const LOGIN: u32 = 5;
 const BREAK: u32 = 6;
 const QUIT: u32 = 7;
 pub(crate) const SHAPES: u32 = 8;
+const DIARY: u32 = 9;
+const NAME: u32 = 10;
 const MEAL: u32 = 100;
 /// How many meals are shown at once.
 const PAGE: usize = 15;
@@ -69,6 +72,7 @@ pub enum Msg {
     Told,
     Pick(u32),
     Wear(&'static Shape),
+    Named(String),
     ScreenOff(bool),
     Locked(bool),
     /// Something about the session changed, so ask how things are.
@@ -305,8 +309,10 @@ fn live() {
         unsafe {
             let mut m = MSG::default();
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
-                let _ = TranslateMessage(&m);
-                DispatchMessageW(&m);
+                if !book::heard(&m) {
+                    let _ = TranslateMessage(&m);
+                    DispatchMessageW(&m);
+                }
             }
         }
         woken |= INBOX.with(|i| !i.borrow().is_empty()) || eyes::changed();
@@ -377,6 +383,8 @@ impl App {
         class(w!("BlotPrints"), Some(quiet));
         class(w!("BlotControl"), Some(on_control));
         class(w!("BlotSheet"), Some(chooser::on_sheet));
+        class(w!("BlotBook"), Some(book::on_book));
+        class(w!("BlotPage"), Some(book::on_page));
         let sprite = Sprite::new(w!("Blot"), w!("Blot"), false)?;
         let prints = Sprite::new(w!("BlotPrints"), w!("Blot"), true)?;
         let mouth: IDropTarget = Mouth::new(sprite.hwnd).into();
@@ -411,6 +419,10 @@ impl App {
         blot.calm = settings.calm;
         blot.wear(settings.shape);
         let meals = store.meals();
+        store.read_diary(&mut blot.mind.diary);
+        let mut tray = Tray::new(control);
+        tray.name = blot.mind.diary.who().into();
+        tray.keep();
         let now = Instant::now();
         Ok(App {
             blot,
@@ -430,7 +442,7 @@ impl App {
             sprite,
             prints,
             printed: now,
-            tray: Tray::new(control),
+            tray,
             tried: now,
             awake: Awake::new(control),
             began: awake::began(),
@@ -677,6 +689,7 @@ impl App {
             Msg::Told => open_folder(self.told.as_deref().unwrap_or(&clips_folder())),
             Msg::Pick(id) => self.pick(id),
             Msg::Wear(shape) => self.wear(shape),
+            Msg::Named(name) => self.call_it(&name),
             Msg::ScreenOff(b) => self.awake.screen_off = b,
             Msg::Locked(b) => self.awake.locked = b,
             Msg::Doubt => self.awake.check(),
@@ -687,6 +700,7 @@ impl App {
             Msg::Leave => self.leave(),
             Msg::Quit => {
                 chooser::close();
+                book::close();
                 unsafe {
                     let _ = EndMenu();
                 }
@@ -703,6 +717,15 @@ impl App {
             self.settings.shape = shape;
             self.store.save_settings(self.settings);
         }
+    }
+
+    fn call_it(&mut self, name: &str) {
+        self.blot.mind.diary.call_it(name);
+        self.tray.name = self.blot.mind.diary.who().into();
+        self.tray.keep();
+        self.blot.perform(Trick::Hop);
+        self.save();
+        book::renamed(&self.blot.mind.diary);
     }
 
     /// After a sleep nothing is taken for granted.
@@ -744,6 +767,11 @@ impl App {
     fn save(&mut self) {
         (self.saved, self.want_save) = (Instant::now(), false);
         self.blot.remember_bed(&self.senses);
+        // The diary goes first. If the power fails in between, a day is still open
+        // that already has its page, and that is noticed.
+        if std::mem::take(&mut self.blot.mind.diary.changed) {
+            self.store.save_diary(&self.blot.mind.diary);
+        }
         self.store.save_mind(&self.blot.mind);
     }
 
@@ -874,6 +902,10 @@ impl App {
         self.offered = ready.iter().map(|m| m.when).collect();
         let now = (self.senses.unix * 1000.0) as u64;
         let mut items = Vec::new();
+        let diary = &self.blot.mind.diary;
+        if let Some(day) = diary.occasion() {
+            items.extend([Item::Note(day), Item::Line]);
+        }
         if let Some(n) = &self.note {
             items.extend([Item::Note(n.clone()), Item::Line]);
         }
@@ -896,6 +928,8 @@ impl App {
         items.extend([
             Item::Line,
             Item::Do(SHAPES, "Turn into something else".into()),
+            Item::Do(DIARY, format!("Read {}'s diary", diary.who())),
+            Item::Do(NAME, if diary.name.is_empty() { "Give it a name" } else { "Change its name" }.into()),
             Item::Line,
             Item::Do(CLIP, clip),
             Item::Do(CLIPS, "Show saved clips".into()),
@@ -915,6 +949,10 @@ impl App {
             SHAPES => {
                 let p = self.blot.position() * self.eyes.scale;
                 chooser::open(POINT { x: p.x as i32, y: p.y as i32 }, self.settings.shape);
+            }
+            DIARY | NAME => {
+                let p = self.blot.position() * self.eyes.scale;
+                book::open(POINT { x: p.x as i32, y: p.y as i32 }, &self.blot.mind.diary, clips_folder(), id == NAME);
             }
             CLIP => self.save_clip(),
             CLIPS => {

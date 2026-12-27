@@ -188,6 +188,12 @@ impl Rng {
     pub fn new(seed: u64) -> Rng {
         Rng(seed ^ 0x9E37_79B9_7F4A_7C15 | 1)
     }
+    /// Seeds that lie close together only drift apart after a few steps.
+    pub fn warm_up(&mut self) {
+        for _ in 0..4 {
+            self.next();
+        }
+    }
     pub fn next(&mut self) -> u64 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;

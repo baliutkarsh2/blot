@@ -1,3 +1,4 @@
+use crate::diary::{Diary, Moment, Note};
 use crate::math::*;
 use std::fmt::Write;
 
@@ -143,6 +144,7 @@ pub struct Mind {
     pub pets: u32,
     pub bed: Option<Bed>,
     pub last_seen: f64,
+    pub diary: Diary,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,6 +172,7 @@ impl Mind {
             pets: 0,
             bed: None,
             last_seen: unix,
+            diary: Diary::default(),
         }
     }
 
@@ -197,6 +200,7 @@ impl Mind {
         } else {
             (self.energy - dt / (3.2 * 3600.0)).max(0.0)
         };
+        self.diary.live(&Moment { dt, present, hour, unix, seed: self.seed, born: self.born, joy: self.joy });
         let gap = (unix - self.last_seen).clamp(0.0, 60.0 * DAY) as f32 / DAY as f32;
         self.last_seen = unix;
         if gap > 0.0 {
@@ -212,6 +216,7 @@ impl Mind {
 
     pub fn petted(&mut self, place: Option<&str>) {
         self.pets += 1;
+        self.diary.note(Note::Stroke);
         self.joy = (self.joy + 0.25).min(1.0);
         self.neglect = 0.0;
         if let Some(p) = place {
@@ -221,6 +226,7 @@ impl Mind {
 
     pub fn fed(&mut self, food: Food, bytes: u64) {
         self.meals += 1;
+        self.diary.note(Note::Meal(food));
         self.joy = (self.joy + 0.35).min(1.0);
         self.neglect = 0.0;
         let bite = 1.0 + ((bytes as f32 / 1.0e6) + 1.0).ln() * 0.25;
@@ -255,11 +261,11 @@ impl Mind {
         }
         let before = self.lessons[t];
         self.lessons[t] = (before + 1.0).min(12.0);
-        Lesson {
-            trick,
-            after: None,
-            learned: before < HABIT - 0.4 && self.lessons[t] >= HABIT - 0.4,
+        let learned = before < HABIT - 0.4 && self.lessons[t] >= HABIT - 0.4;
+        if learned {
+            self.diary.note(Note::Learned(trick));
         }
+        Lesson { trick, after: None, learned }
     }
 
     pub fn knows(&self, t: Trick) -> bool {
@@ -356,6 +362,7 @@ impl Mind {
         if let Some(b) = &self.bed {
             let _ = writeln!(s, "bed {:.4} {:.1} {}", b.along, b.x, b.app);
         }
+        self.diary.save_today(&mut s);
         s
     }
 
@@ -411,7 +418,7 @@ impl Mind {
                         m.bed = Some(Bed { app: rest[2..].join(" "), along: clamp01(along), x });
                     }
                 }
-                _ => {}
+                _ => m.diary.load_today(key, rest),
             }
         }
         Some(m)
@@ -444,9 +451,29 @@ mod tests {
         assert_eq!(m.neglect, 0.0);
     }
 
+    /// Versions without a diary write everything but these three lines and skip
+    /// them when they read.
+    #[test]
+    fn saves_from_before_the_diary_still_load() {
+        let mut m = Mind::new(5, 1.79e9);
+        m.live(0.1, true, false, 12.0, 1.8e9);
+        m.petted(None);
+        let new = m.save();
+        let old: String = new.lines().filter(|l| !["today ", "ate ", "wore "].iter().any(|k| l.starts_with(k))).map(|l| format!("{l}\n")).collect();
+        assert_eq!(old.lines().count() + 3, new.lines().count());
+        let mut back = Mind::load(&old).unwrap();
+        assert_eq!(back.save(), old);
+        back.live(0.1, true, false, 12.0, 1.8e9);
+        back.petted(None);
+        assert_eq!((back.pets, back.diary.pages.len()), (2, 0));
+        assert!(back.diary.today_page().text.len() > 20);
+    }
+
     #[test]
     fn saves_survive_a_round_trip_and_damage() {
         let mut m = Mind::new(99, 1000.0);
+        m.live(0.1, true, false, 12.0, 1.8e9);
+        m.diary.looks_like("Red panda");
         m.fed(Food::Pdf, 5_000_000);
         m.reward(Trick::Spin, None);
         m.like_place("windowsterminal", 2.0);
@@ -454,12 +481,15 @@ mod tests {
         let text = m.save();
         let back = Mind::load(&text).unwrap();
         assert_eq!(back.save(), text);
+        assert_eq!(back.diary.today, m.diary.today);
         assert!(Mind::load("nonsense").is_none());
         for cut in 0..text.len() {
             if text.is_char_boundary(cut) {
                 let _ = Mind::load(&text[..cut]);
             }
         }
+        let broken = text.replace("today", "today x -9 1e9").replace("ate", "ate -1");
+        Mind::load(&broken).unwrap().diary.today_page();
         let broken = text.replace("mood", "mood nan inf").replace("chain", "chain 999");
         assert!(Mind::load(&broken).unwrap().joy.is_finite());
     }

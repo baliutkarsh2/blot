@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use blot_core::{shapes, Mind, Shape};
+use blot_core::{shapes, Diary, Mind, Shape};
 
 use crate::belly::Meals;
 
@@ -83,6 +83,20 @@ impl Store {
         write_whole(&self.home.join("blot.txt"), &m.save());
     }
 
+    /// Fills in everything but today, which is kept with the mind.
+    pub fn read_diary(&self, d: &mut Diary) {
+        let read = |t: &str| {
+            let mut new = d.clone();
+            new.load(t).map(|_| new)
+        };
+        if let Some(new) = read_whole(&self.home.join("diary.txt"), read) {
+            *d = new;
+        }
+    }
+    pub fn save_diary(&self, d: &Diary) {
+        write_whole(&self.home.join("diary.txt"), &d.save());
+    }
+
     pub fn settings(&self) -> Settings {
         read_whole(&self.home.join("settings.txt"), |t| Some(Settings::read(t))).unwrap_or_else(|| Settings::read(""))
     }
@@ -144,6 +158,29 @@ mod tests {
         }
         std::fs::remove_file(home.join("blot.txt")).unwrap();
         assert_eq!(store.mind().unwrap().pets, 41);
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_diary_survives_a_lost_mind_and_a_broken_file() {
+        let home = std::env::temp_dir().join("BlotTestDiary");
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let store = Store { home: home.clone() };
+        let mut d = Diary::default();
+        store.read_diary(&mut d);
+        assert_eq!(d.who(), "Blot");
+        for name in ["Inky", "Sir Pudding"] {
+            d.call_it(name);
+            store.save_diary(&d);
+        }
+        let mut back = Diary::default();
+        store.read_diary(&mut back);
+        assert_eq!(back.who(), "Sir Pudding");
+        std::fs::write(home.join("diary.txt"), "\0\0\0").unwrap();
+        let mut back = Diary::default();
+        store.read_diary(&mut back);
+        assert_eq!(back.who(), "Inky");
         std::fs::remove_dir_all(&home).unwrap();
     }
 

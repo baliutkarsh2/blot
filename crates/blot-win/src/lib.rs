@@ -3,6 +3,7 @@ pub mod app;
 pub mod awake;
 pub mod belly;
 pub mod bin;
+pub mod book;
 pub mod chooser;
 pub mod eyes;
 pub mod login;

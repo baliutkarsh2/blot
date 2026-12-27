@@ -34,6 +34,7 @@ struct Strings {
     dark: Option<bool>,
     /// Files to drag over it next, and how far from its middle.
     drags: Vec<(String, V2, Vec<PathBuf>)>,
+    dpi: Option<u32>,
 }
 
 thread_local!(static S: RefCell<Strings> = RefCell::default());
@@ -54,6 +55,11 @@ pub fn lap(slot: Option<usize>) {
 /// The theme a test asked for, if any. The real setting is left alone.
 pub fn theme() -> Option<bool> {
     S.with(|s| s.borrow().dark)
+}
+
+/// Pretends that the screen has another scale, for the diary only.
+pub fn dpi() -> Option<u32> {
+    S.with(|s| s.borrow().dpi)
 }
 
 fn data_object(paths: &[PathBuf]) -> Result<IDataObject> {
@@ -90,6 +96,7 @@ pub fn orders(app: &mut App) {
                 "pet" => s.petting = Some(Instant::now() + std::time::Duration::from_secs_f32(nums[0])),
                 "idle" => s.idle = Some(nums[0]),
                 "type" => s.typed = true,
+                "dpi" => s.dpi = Some(nums[0] as u32),
                 "real" => *s = Strings { log: s.log.take(), ..Default::default() },
                 _ => {}
             }
