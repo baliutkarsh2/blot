@@ -154,7 +154,9 @@ impl Senses {
     /// The first thing a fall from `a` down to `b` would land on.
     pub fn landing(&self, a: V2, b: V2) -> Option<Ledge> {
         let mut best: Option<Ledge> = None;
-        for l in self.ledges().into_iter().chain([self.floor(b)]) {
+        // Another screen may go on below the floor, and one step of a fast fall can end on it.
+        let above = Some(self.floor(a)).filter(|f| a.y <= f.y + 0.5);
+        for l in self.ledges().into_iter().chain([self.floor(b)]).chain(above) {
             let crosses = if l.win.is_some() { a.y <= l.y + 0.5 && b.y >= l.y } else { b.y >= l.y };
             if crosses && l.holds(b.x) && best.map_or(true, |k| l.y < k.y) {
                 best = Some(l);
@@ -163,10 +165,13 @@ impl Senses {
         best
     }
 
-    /// The top of a window that crosses somebody this tall with their feet here.
+    /// The top of a window that crosses somebody this tall with their feet here, or
+    /// the floor of the screen their head is still on.
     pub fn edge_across(&self, feet: V2, tall: f32) -> Option<Ledge> {
         let through = |l: &Ledge| l.y < feet.y && l.y > feet.y - tall && l.holds(feet.x);
-        self.ledges().into_iter().filter(through).max_by(|a, b| a.y.total_cmp(&b.y))
+        let head = v(feet.x, feet.y - tall);
+        let above = Some(self.floor(head)).filter(|_| self.screen_at(head) != self.screen_at(feet));
+        self.ledges().into_iter().chain(above).filter(through).max_by(|a, b| a.y.total_cmp(&b.y))
     }
 
     /// The front window under a point.

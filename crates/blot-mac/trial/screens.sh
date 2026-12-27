@@ -13,6 +13,8 @@ fails=0
 ask() { perl -e 'alarm 8; exec @ARGV' osascript "$@"; }
 ok() { if eval "$2"; then echo "ok, $1"; else fails=$((fails + 1)); echo "FAIL $1, he is at $x $y"; tail -1 "$play/log.txt"; shot "fail-$fails"; fi; }
 shot() { screencapture -x "$out/$name-$1.png" "$out/$name-$1-second.png"; }
+# Being there is not enough, there has to be ink on that screen as well.
+seen() { still; shot "$1"; ink=$("$hands" inked "$out/$name-$1-second.png" $((x - left)) $((y - top)) "$w"); ok "and he can be seen, $1, $ink points of ink" '[ "$ink" -gt 300 ]'; }
 say() { printf '%s\n' "$1" > "$play/o"; mv "$play/o" "$play/orders.txt"; sleep "${2:-.6}"; }
 at() { read -r _ x y _ <<< "$(grep '^now' "$play/log.txt" | tail -1)"; }
 # He may be out for a walk, and then he is gone before the hand is there.
@@ -30,9 +32,15 @@ while read -r -u 3 name w h sharp left top; do
     "$tools/second" "$w" "$h" "$sharp" "$left" "$top" & screen=$!
     sleep 6; "$hands" screens
     ask -e 'tell application "System Events" to tell every desktop to set picture to "/System/Library/Desktop Pictures/Solid Colors/Silver.png"'
+    read -r left top w h <<< "$("$hands" second)"; echo "it is really at $left $top, $w by $h"
     midx=$((left + w / 2)) midy=$((top + h / 2)) low=$((top + h - 160))
     carry $midx $midy held; sleep 3
-    ok "he lands on the second screen" "on $left $low $w 160"; shot landed
+    ok "he lands on the second screen" "on $left $low $w 160"; seen landed
+
+    [ "$name" = left ] && carry $((left + w - 30)) $midy || carry $((left + 30)) $midy; sleep 3
+    ok "he can stand right next to the other screen" "on $left $low $w 160"; seen beside
+    carry $midx $((top + h - 60)); sleep 3
+    ok "and he is not dropped below it" "on $left $low $w 160"; seen low
 
     letter="$tools/$name.txt"; echo "hello $name" > "$letter"
     "$hands" source "$letter" $((left + 80)) $((top + 120)) 260 200 > "$out/$name-source.txt" & files=$!
@@ -45,7 +53,7 @@ while read -r -u 3 name w h sharp left top; do
 
     "$hands" window $((left + 200)) $((top + h - 420)) 480 300 Notes > /dev/null 2>&1 & notes=$!
     sleep 2; carry $((left + 420)) $((top + h - 560)); sleep 3
-    ok "he stands on a window there" "on $((left + 190)) $((top + h - 540)) 500 160"; shot window
+    ok "he stands on a window there" "on $((left + 190)) $((top + h - 540)) 500 160"; seen window
     kill $notes; sleep 3; ok "and falls when it closes" "on $left $low $w 160"
 
     still; "$hands" right "$x" "$y"; sleep 1.2; shot menu

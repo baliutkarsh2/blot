@@ -170,6 +170,15 @@ pub fn image(c: &Canvas) -> Option<CFRetained<CGImage>> {
     }
 }
 
+/// Where the screens are. Empty if a panel may lie across several of them.
+fn frames(mtm: MainThreadMarker, tall: f64) -> Vec<Rect> {
+    if !NSScreen::screensHaveSeparateSpaces(mtm) {
+        return Vec::new();
+    }
+    let down = |r: NSRect| place::flip(r.origin.x, r.origin.y, r.size.width, r.size.height, tall);
+    NSScreen::screens(mtm).iter().map(|s| down(s.frame())).collect()
+}
+
 pub struct Panel {
     win: Retained<Quiet>,
     pub view: Retained<Skin>,
@@ -227,6 +236,7 @@ impl Panel {
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         self.room = Some(room);
+        let room = place::on_one_screen(need, room, &frames(self.win.mtm(), tall));
         // macOS moves the panel by itself when a screen changes, so the place it
         // really has is what counts.
         let (now, (x, y, w, h)) = (self.win.frame(), place::unflip(room, tall));

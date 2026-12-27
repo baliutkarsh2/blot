@@ -97,6 +97,23 @@ func find(_ path: String, _ part: CGRect) {
 switch args.first {
 case "screens":
     for s in NSScreen.screens { print(s.frame, s.visibleFrame, s.backingScaleFactor) }
+case "second":
+    // Left, top, width and height, the way everything else here counts.
+    if NSScreen.screens.count > 1 {
+        let f = NSScreen.screens[1].frame
+        print(Int(f.minX), Int(NSScreen.screens[0].frame.height - f.maxY), Int(f.width), Int(f.height))
+    }
+case "inked":
+    // Whether there is dark ink around a point of a picture that is so many points wide.
+    guard let r = NSBitmapImageRep(data: (try? Data(contentsOf: URL(fileURLWithPath: args[1]))) ?? Data()) else { print("no picture"); break }
+    let k = CGFloat(r.pixelsWide) / num(4)
+    var n = 0
+    for y in max(0, Int((num(3) - 40) * k))..<min(r.pixelsHigh, Int((num(3) + 40) * k)) {
+        for x in max(0, Int((num(2) - 40) * k))..<min(r.pixelsWide, Int((num(2) + 40) * k)) {
+            if let c = r.colorAt(x: x, y: y), c.redComponent < 0.2, c.greenComponent < 0.2, c.blueComponent > c.redComponent + 0.06 { n += 1 }
+        }
+    }
+    print(Int(CGFloat(n) / k / k))
 case "windows":
     let all = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
     for w in all where args.count < 2 || w[kCGWindowOwnerName as String] as? String == args[1] {

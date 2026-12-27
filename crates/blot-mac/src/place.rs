@@ -87,6 +87,15 @@ pub fn room(need: Rect, now: Option<Rect>, spare: f32) -> Rect {
     Rect::new((need.x0 - spare).floor(), (need.y0 - spare).floor(), (need.x1 + spare).ceil(), (need.y1 + spare).ceil())
 }
 
+/// macOS shows a panel on one screen only, the one that has the most of it. Most of
+/// the room around Blot can be on the next screen while he is on this one, so the
+/// panel ends where the screen with the middle of the picture does.
+pub fn on_one_screen(need: Rect, room: Rect, screens: &[Rect]) -> Rect {
+    let c = need.center();
+    let Some(s) = screens.iter().find(|s| s.contains(c)).filter(|_| screens.len() > 1) else { return room };
+    Rect::new(room.x0.max(s.x0), room.y0.max(s.y0), room.x1.min(s.x1), room.y1.min(s.y1))
+}
+
 /// The part of the world a picture covers.
 pub fn covers(c: &Canvas, scale: f32) -> Rect {
     let k = 1.0 / scale;
@@ -275,6 +284,18 @@ mod tests {
         assert_eq!((r.y0, r.y1), (-1080.0, 0.0));
         let below = flip(0.0, -1080.0, 1920.0, 1080.0, 982.0);
         assert_eq!((below.y0, below.y1), (982.0, 2062.0));
+    }
+
+    /// He stands on the bottom of the upper screen, and most of his panel hangs into the lower one.
+    #[test]
+    fn a_panel_stays_on_the_screen_he_is_on() {
+        let (low, up) = (Rect::new(0.0, 0.0, 1920.0, 1080.0), Rect::new(-200.0, -900.0, 1400.0, 0.0));
+        let (him, wide) = (Rect::new(560.0, -95.0, 640.0, 5.0), Rect::new(410.0, -190.0, 790.0, 260.0));
+        assert_eq!(on_one_screen(him, wide, &[low, up]), Rect::new(410.0, -190.0, 790.0, 0.0));
+        let below = Rect::new(560.0, 5.0, 640.0, 105.0);
+        assert_eq!(on_one_screen(below, wide, &[low, up]), Rect::new(410.0, 0.0, 790.0, 260.0));
+        assert_eq!(on_one_screen(him, wide, &[low]), wide);
+        assert_eq!(on_one_screen(him, wide, &[]), wide);
     }
 
     #[test]

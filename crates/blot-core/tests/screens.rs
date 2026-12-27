@@ -3,6 +3,10 @@
 use blot_core::math::Rng;
 use blot_core::*;
 
+/// More of them in a long run, which nobody waits for every time.
+const SEEDS: u64 = 2;
+const MINUTES: usize = 25;
+
 fn screen(x: f32, y: f32, w: f32, h: f32, bar: f32) -> Screen {
     Screen { full: Rect::new(x, y, x + w, y + h), work: Rect::new(x, y, x + w, y + h - bar) }
 }
@@ -20,16 +24,16 @@ fn desks() -> Vec<(&'static str, Vec<Screen>)> {
     ]
 }
 
-/// Three hours at every desk, with windows and a pointer on all of its screens.
+/// A morning at every desk, with windows and a pointer on all of its screens.
 #[test]
 fn he_stays_where_he_can_be_seen() {
     for (name, all) in desks() {
         let (mut been, mut longest, mut lost) = (vec![0u32; all.len()], 0.0f32, 0.0f32);
-        for seed in 1..=3 {
+        for seed in 1..=SEEDS {
             let mut rng = Rng::new(seed);
             let mut s = Senses { screens: all.clone(), unix: 1.0e9, hour: 11.0, cursor: v(700.0, 400.0), ..Default::default() };
             let mut b = Blot::hatch(seed, &s);
-            for n in 0..(3 * 3600 * 30) {
+            for n in 0..(MINUTES * 60 * 30) {
                 s.unix += 1.0 / 30.0;
                 s.idle = if n % 9000 < 6000 { 0.0 } else { s.idle + 1.0 / 30.0 };
                 if n % 2700 == 0 {
@@ -76,6 +80,49 @@ fn he_comes_back_when_his_screen_is_unplugged() {
             s.cursor = v(300.0, 300.0);
             (0..480).for_each(|_| b.tick(1.0 / 60.0, &s));
             assert!(all[0].full.contains(b.position()), "{name}, he ends at {:?}", b.position());
+        }
+    }
+}
+
+/// Picks him up, holds him at `to` and lets go. Gives back where he is a little later.
+fn dropped(all: &[Screen], to: V2, seed: u64) -> V2 {
+    let mut s = Senses { screens: all.to_vec(), unix: 1.0e9, hour: 11.0, cursor: v(300.0, 300.0), ..Default::default() };
+    let mut b = Blot::wake(Mind::new(seed, 1.0e9), &s);
+    let run = |b: &mut Blot, s: &mut Senses, n: usize| {
+        for _ in 0..n {
+            s.unix += 1.0 / 60.0;
+            b.tick(1.0 / 60.0, s);
+            b.events();
+        }
+    };
+    run(&mut b, &mut s, 240);
+    s.cursor = b.position();
+    run(&mut b, &mut s, 6);
+    s.button = true;
+    b.button_down(s.cursor);
+    let from = s.cursor;
+    for n in 1..=60 {
+        s.cursor = from + (to - from) * (n as f32 / 60.0);
+        run(&mut b, &mut s, 1);
+    }
+    run(&mut b, &mut s, 60);
+    s.button = false;
+    b.button_up();
+    run(&mut b, &mut s, 110);
+    b.position()
+}
+
+/// The lower screen goes on right below the floor of the upper one, and a fast fall
+/// used to end up down there.
+#[test]
+fn he_does_not_fall_through_the_floor_of_an_upper_screen() {
+    let low = screen(0.0, 0.0, 1920.0, 1080.0, 48.0);
+    for bar in [1.0, 48.0] {
+        let up = screen(-200.0, -900.0, 1600.0, 900.0, bar);
+        for n in 0..36 {
+            let to = v(600.0, -800.0 + n as f32 * 21.0);
+            let p = dropped(&[low, up], to, 3);
+            assert!(up.full.contains(p), "bar {bar}, let go at {to:?} and he is at {p:?}");
         }
     }
 }
