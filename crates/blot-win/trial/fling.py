@@ -3,11 +3,12 @@ it throws them at an ordinary window instead, to see what Windows itself does.
 It takes over the pointer, so only run it on a spare computer."""
 import collections, ctypes, os, subprocess, sys, time
 from ctypes import wintypes as w
+from PIL import ImageGrab
 import uiautomation as ui
 
 u = ctypes.windll.user32
 ctypes.windll.shcore.SetProcessDpiAwareness(2)
-WHO = sys.argv[1]; FOOD = r'C:\food'; GOT = r'C:\got.txt'; DESK = os.path.expanduser(r'~\Desktop')
+WHO = sys.argv[1]; FOOD = r'C:\food'; SPARE = r'C:\spare'; GOT = r'C:\got.txt'; DESK = os.path.expanduser(r'~\Desktop')
 
 if WHO == 'window':
     import pythoncom, win32api, win32con, win32gui
@@ -34,6 +35,9 @@ def under(x, y):
     h = u.WindowFromPoint(w.POINT(int(x), int(y))); b = ctypes.create_unicode_buffer(99); u.GetClassNameW(h, b, 99); return b.value
 
 if WHO == 'plain': subprocess.Popen([sys.executable, __file__, 'window']); time.sleep(4)
+os.makedirs('shots', exist_ok=True); os.makedirs(SPARE, exist_ok=True)
+# Made early, so that nothing is still looking at them when they are thrown.
+for i in range(1, 37): open(f'{SPARE}\\n{i}.txt', 'w').write('hi')
 os.makedirs(FOOD, exist_ok=True); open(FOOD + r'\n0.txt', 'w').write('hi')
 subprocess.Popen(['explorer.exe', FOOD]); time.sleep(6)
 win = ui.WindowControl(searchDepth=1, ClassName='CabinetWClass'); win.SetFocus(); u.MoveWindow(win.NativeWindowHandle, 60, 40, 760, 480, True); time.sleep(1.5)
@@ -44,14 +48,18 @@ ends = collections.defaultdict(collections.Counter); n = 0
 for turn in range(3):
     for secs in (.12, .25, .4, .8):
         for hold in (0, .06, .2):
-            n += 1; name = f'n{n}.txt'; p = f'{FOOD}\\{name}'; open(p, 'w').write('hi'); time.sleep(.9)
+            n += 1; name = f'n{n}.txt'; p = f'{FOOD}\\{name}'; os.rename(f'{SPARE}\\{name}', p); time.sleep(.9)
             move(X, Y); time.sleep(.15); button(True); time.sleep(.12)
             for i in range(1, int(secs * 60) + 1):
                 k = i / int(secs * 60); k = k * k * (3 - 2 * k); bx, by = where(); move(X + (bx - X) * k, Y + (by - Y) * k); time.sleep(1 / 60)
-            time.sleep(hold); over = under(bx, by); button(False); time.sleep(1.1)
-            got = not os.path.exists(p) and not os.path.exists(f'{DESK}\\{name}') if WHO == 'blot' else name in (open(GOT).read() if os.path.exists(GOT) else '')
+            time.sleep(hold); over = under(bx, by); button(False); let_go = time.time(); got = False
+            time.sleep(.7); x = int(where()[0]); ImageGrab.grab((x - 200, 760, x + 200, 1050)).save(f'shots/{n:02}.png')
+            while not got and time.time() - let_go < 5:
+                got = not os.path.exists(p) and not os.path.exists(f'{DESK}\\{name}') if WHO == 'blot' else name in (open(GOT).read() if os.path.exists(GOT) else '')
+                time.sleep(.05)
+            took = time.time() - let_go
             end = 'taken' if got else 'DESKTOP' if os.path.exists(f'{DESK}\\{name}') else 'STAYED'
-            ends[secs, hold][end] += 1; print(f'{secs:4} s, held {hold:4} s, over {over:22} {end}', flush=True)
+            ends[secs, hold][end] += 1; print(f'{secs:4} s, held {hold:4} s, over {over:22} {end} after {took:.1f} s, picture {n:02}', flush=True)
             for q in (p, f'{DESK}\\{name}'):
                 if os.path.exists(q): os.remove(q)
 for k, c in sorted(ends.items()): print('SUM', k, dict(c))

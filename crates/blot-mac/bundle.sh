@@ -88,14 +88,14 @@ cp "$here/pack/back.png" "$stage/.background/back.png"
 
 mkdir -p out
 draft=$(mktemp -d)/draft.dmg
-try() { for _ in 1 2 3 4 5; do "$@" && return; sleep 3; done; return 1; }
+try() { for _ in 1 2 3 4 5; do "$@" && return; sleep 3; done; echo "Gave up on $1 $2"; return 1; }
 try hdiutil create -quiet -ov -volname Blot -fs HFS+ -format UDRW -size 24m -srcfolder "$stage" "$draft"
-hdiutil attach -quiet -noautoopen "$draft"
+try hdiutil attach -quiet -noautoopen "$draft"
 # Finder lays the window out. Without that the image still works and looks plain.
 perl -e 'alarm 60; exec @ARGV' osascript "$here/pack/layout.applescript" || echo "The window keeps its plain look"
 sync
 try hdiutil detach -quiet /Volumes/Blot
 rm -f out/Blot-Mac.dmg
 try hdiutil convert -quiet "$draft" -format UDZO -imagekey zlib-level=9 -o out/Blot-Mac.dmg
-hdiutil verify -quiet out/Blot-Mac.dmg
+try hdiutil verify -quiet out/Blot-Mac.dmg
 echo "Built out/Blot-Mac.dmg, $(stat -f %z out/Blot-Mac.dmg) bytes"
