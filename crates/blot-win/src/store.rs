@@ -3,32 +3,10 @@
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{channel, Receiver, Sender};
 
-use blot_core::{shapes, Food, Mind, Shape, FOODS};
-use windows::Win32::System::Com::*;
+use blot_core::{shapes, Mind, Shape};
 
-use crate::bin::{self, Bite, Verdict};
-
-const KEEP_MEALS: usize = 60;
-
-#[derive(Clone, Debug)]
-pub struct Meal {
-    pub when: u64,
-    pub food: Food,
-    pub bytes: u64,
-    pub bites: Vec<Bite>,
-}
-
-impl Meal {
-    pub fn name(&self) -> String {
-        let first = self.bites.first().and_then(|b| b.from.file_name()).map_or("?".into(), |n| n.to_string_lossy().to_string());
-        match self.bites.len() {
-            0 | 1 => first,
-            n => format!("{first} and {} more", n - 1),
-        }
-    }
-}
+use crate::belly::Meals;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Settings {
@@ -57,17 +35,27 @@ pub struct Store {
     pub home: PathBuf,
 }
 
+/// Writes a file and waits until it is really on the disk.
+pub fn write_down(path: &Path, text: &str) -> std::io::Result<()> {
+    let mut f = File::create(path)?;
+    f.write_all(text.as_bytes())?;
+    f.sync_all()
+}
+
 /// A battery can run out in the middle of this, so the new file is safely on the
 /// disk before it takes the place of the last one, and the last one is kept.
-fn write_whole(path: &Path, text: &str) {
+pub fn write_whole(path: &Path, text: &str) {
     let part = path.with_extension("part");
-    let written = File::create(&part).and_then(|mut f| {
-        f.write_all(text.as_bytes())?;
-        f.sync_all()
-    });
-    if written.is_ok() {
-        let _ = std::fs::rename(path, path.with_extension("old"));
-        let _ = std::fs::rename(&part, path);
+    if write_down(&part, text).is_err() {
+        return;
+    }
+    let _ = std::fs::rename(path, path.with_extension("old"));
+    // A virus scanner may be looking at the old file for a moment.
+    for _ in 0..5 {
+        if std::fs::rename(&part, path).is_ok() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -102,94 +90,31 @@ impl Store {
         write_whole(&self.home.join("settings.txt"), &s.write());
     }
 
-    pub fn meals(&self) -> Vec<Meal> {
-        let text = read_whole(&self.home.join("meals.txt"), |t| Some(t.to_string())).unwrap_or_default();
-        let mut out: Vec<Meal> = Vec::new();
-        for line in text.lines() {
-            let p: Vec<&str> = line.split('\t').collect();
-            let [when, food, bytes, from, bin] = p[..] else { continue };
-            let (Ok(when), Ok(food), Ok(bytes)) = (when.parse::<u64>(), food.parse::<usize>(), bytes.parse()) else { continue };
-            let bite = Bite { from: from.into(), bin: bin.into() };
-            match out.last_mut().filter(|m| m.when == when) {
-                Some(m) => m.bites.push(bite),
-                None => out.push(Meal { when, food: *FOODS.get(food).unwrap_or(&Food::Other), bytes, bites: vec![bite] }),
-            }
-        }
-        out
+    pub fn meals(&self) -> Meals {
+        Meals::open(self.home.join("meals.txt"))
     }
-    pub fn save_meals(&self, meals: &[Meal]) {
-        let mut t = String::new();
-        for m in &meals[meals.len().saturating_sub(KEEP_MEALS)..] {
-            for b in &m.bites {
-                t += &format!("{}\t{}\t{}\t{}\t{}\n", m.when, m.food as usize, m.bytes, b.from.display(), b.bin.display());
-            }
-        }
-        write_whole(&self.home.join("meals.txt"), &t);
-    }
-}
-
-pub enum Job {
-    Eat { paths: Vec<PathBuf>, sure: bool, when: u64 },
-    Return(Meal),
-}
-
-pub enum Reply {
-    Refused(String),
-    Ask(Vec<PathBuf>),
-    /// What went to the bin, and whether anything had to be left behind.
-    Eaten { meal: Meal, left: usize },
-    Returned { meal: Meal, still_gone: Vec<Bite> },
-}
-
-/// Files are handled away from the animation so it never stutters.
-pub fn stomach() -> (Sender<Job>, Receiver<Reply>) {
-    let (jobs, inbox) = channel::<Job>();
-    let (out, replies) = channel();
-    std::thread::spawn(move || {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-        }
-        for job in inbox {
-            let reply = match job {
-                Job::Eat { paths, sure, when } => digest(paths, sure, when),
-                Job::Return(meal) => {
-                    let still_gone = meal.bites.iter().filter(|b| bin::restore(b).is_err()).cloned().collect();
-                    Reply::Returned { meal, still_gone }
-                }
-            };
-            if out.send(reply).is_err() {
-                break;
-            }
-        }
-    });
-    (jobs, replies)
-}
-
-fn digest(paths: Vec<PathBuf>, sure: bool, when: u64) -> Reply {
-    let (verdict, food, bytes) = bin::judge(&paths);
-    match verdict {
-        Verdict::No(why) => return Reply::Refused(why.into()),
-        Verdict::AskTwice if !sure => return Reply::Ask(paths),
-        _ => {}
-    }
-    let mut bites = Vec::new();
-    let mut why = String::new();
-    for p in &paths {
-        match bin::recycle(p) {
-            Ok(bin) => bites.push(Bite { from: p.clone(), bin }),
-            Err(e) => why = e,
-        }
-    }
-    if bites.is_empty() {
-        return Reply::Refused(why);
-    }
-    let left = paths.len() - bites.len();
-    Reply::Eaten { meal: Meal { when, food, bytes, bites }, left }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_is_replaced_whole_or_not_at_all() {
+        let d = std::env::temp_dir().join("blot-tests").join(format!("whole-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join("mind.txt");
+        write_whole(&p, "old");
+        // A write that cannot even start leaves the old one as it was.
+        std::fs::create_dir(d.join("mind.part")).unwrap();
+        write_whole(&p, "new");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "old");
+        std::fs::remove_dir(d.join("mind.part")).unwrap();
+        write_whole(&p, "new");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "new");
+        assert!(!d.join("mind.part").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     #[test]
     fn settings_come_back_for_every_shape() {

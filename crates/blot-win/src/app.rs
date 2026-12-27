@@ -3,10 +3,10 @@
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use blot_core::blot::UNDO_SECONDS;
 use blot_core::clip::Recorder;
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::{v, Act, Blot, Event, Food, Senses, Shape, Trick, V2};
@@ -24,16 +24,17 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::awake::{self, Awake};
+use crate::belly::{about_eating, about_returning, brief, Meals, Reply, Stomach};
 use crate::chooser;
 use crate::eyes::{self, Eyes};
 use crate::login::Login;
 use crate::menu::{self, Item, Tray};
 use crate::mouth::Mouth;
+use crate::nose::{Load, Nose, Smell, HALO, REACH};
 use crate::sprite::Sprite;
-use crate::store::{self, Job, Meal, Reply, Settings, Store};
+use crate::store::{Settings, Store};
 use crate::voice::Voice;
 
-const HALO: f32 = 74.0;
 const HELLO: u32 = WM_APP + 2;
 const SAVED: u32 = WM_APP + 3;
 
@@ -46,10 +47,16 @@ const BREAK: u32 = 6;
 const QUIT: u32 = 7;
 pub(crate) const SHAPES: u32 = 8;
 const MEAL: u32 = 100;
+/// How many meals are shown at once.
+const PAGE: usize = 15;
+/// Windows closes a program that takes longer than about five seconds to say goodbye.
+const GOODBYE: Duration = Duration::from_secs(4);
 
 #[derive(Debug)]
 pub enum Msg {
     FoodNear(i32, i32, Food),
+    /// Something is dragged over it that is not a file.
+    NotFood,
     FoodGone,
     Dropped(i32, i32, Vec<PathBuf>),
     Press(i32, i32),
@@ -58,6 +65,8 @@ pub enum Msg {
     Call,
     Clip,
     Saved,
+    /// The last notice was clicked.
+    Told,
     Pick(u32),
     Wear(&'static Shape),
     ScreenOff(bool),
@@ -68,6 +77,7 @@ pub enum Msg {
     Display,
     TrayLost,
     Save,
+    Leave,
     Quit,
 }
 
@@ -89,6 +99,7 @@ fn lap(_slot: Option<usize>) {
 
 /// Something is on its way down while Windows moves the file.
 struct Bowl {
+    when: u64,
     at: V2,
     food: Food,
 }
@@ -113,14 +124,22 @@ pub struct App {
     login: Login,
     voice: Voice,
     settings: Settings,
-    meals: Vec<Meal>,
-    jobs: Sender<Job>,
-    replies: Receiver<Reply>,
+    meals: Meals,
+    stomach: Stomach,
+    /// The meals in the menu that was opened last.
+    offered: Vec<u64>,
+    /// The meal a click on the belly brings back.
+    undoable: Option<u64>,
+    /// The meal picked from the menu, which is brought up once it is back.
+    picked: Option<u64>,
+    nose: Nose,
     bowl: Option<Bowl>,
-    plate: VecDeque<(Food, u64, V2)>,
+    plate: VecDeque<(u64, Food, u64, V2)>,
     /// Waiting to be dropped a second time.
     asked: Option<(Vec<PathBuf>, Instant)>,
     note: Option<String>,
+    /// The folder that the last notice was about.
+    told: Option<PathBuf>,
     recorder: Recorder,
     behind: Option<u64>,
     last: Instant,
@@ -181,7 +200,7 @@ unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> L
         menu::TRAY => match b.0 as u32 & 0xffff {
             WM_CONTEXTMENU => post(Msg::Menu),
             NIN_SELECT => post(Msg::Call),
-            NIN_BALLOONUSERCLICK => post(Msg::Pick(CLIPS)),
+            NIN_BALLOONUSERCLICK => post(Msg::Told),
             _ => {}
         },
         HELLO => post(Msg::Call),
@@ -213,7 +232,7 @@ unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> L
         }
         WM_ENDSESSION if a.0 != 0 => {
             // An installer that needs the file asks for this one to go.
-            post(if b.0 as u32 & ENDSESSION_CLOSEAPP != 0 { Msg::Quit } else { Msg::Save });
+            post(if b.0 as u32 & ENDSESSION_CLOSEAPP != 0 { Msg::Quit } else { Msg::Leave });
             pulse();
         }
         #[cfg(not(feature = "puppet"))]
@@ -302,6 +321,8 @@ fn live() {
             let menu = std::mem::take(&mut a.want_menu).then(|| a.menu());
             (wait, menu, a.tray_owner(), a.quit)
         });
+        #[cfg(feature = "puppet")]
+        crate::puppet::drag();
         if quit {
             return;
         }
@@ -389,13 +410,18 @@ impl App {
         };
         blot.calm = settings.calm;
         blot.wear(settings.shape);
-        let (jobs, replies) = store::stomach();
+        let meals = store.meals();
         let now = Instant::now();
         Ok(App {
             blot,
             senses,
             eyes,
-            meals: store.meals(),
+            stomach: Stomach::new(meals.clone()),
+            meals,
+            offered: Vec::new(),
+            undoable: None,
+            picked: None,
+            nose: Nose::default(),
             store,
             mouth,
             painter: Painter::default(),
@@ -411,12 +437,11 @@ impl App {
             login,
             voice: Voice::default(),
             settings,
-            jobs,
-            replies,
             bowl: None,
             plate: VecDeque::new(),
             asked: None,
             note: None,
+            told: None,
             recorder: Recorder::default(),
             behind: None,
             last: now,
@@ -450,7 +475,10 @@ impl App {
         while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
             self.hear(m);
         }
-        while let Ok(r) = self.replies.try_recv() {
+        if self.quit {
+            return self.vanish(0);
+        }
+        while let Some(r) = self.stomach.news() {
             self.swallow(r);
         }
         if self.want_save && self.saved.elapsed() > Duration::from_secs(4) || self.saved.elapsed() > Duration::from_secs(300) {
@@ -465,7 +493,7 @@ impl App {
             self.tray.keep();
         }
         if !self.quit && self.sprite.is_lost() && awake::start_again(self.began) {
-            self.save();
+            self.leave();
             self.quit = true;
         }
         if self.awake.nobody_there() || self.away_until.is_some() {
@@ -492,17 +520,14 @@ impl App {
             left -= dt;
         }
         lap(Some(1));
+        self.sniff();
         self.serve();
         for e in self.blot.events() {
             match e {
                 Event::Sound(s) if self.settings.sound && !self.senses.mic => self.voice.say(s, self.blot.shape().pitch),
                 Event::Sound(_) => {}
                 Event::Save => self.want_save = true,
-                Event::Restore => {
-                    if let Some(m) = self.meals.pop() {
-                        self.give_back(m);
-                    }
-                }
+                Event::Restore => self.take_back(),
             }
         }
         self.place();
@@ -539,8 +564,8 @@ impl App {
         let shot = self.blot.shot();
         self.painter.draw(&shot, k, &mut self.canvas);
         lap(Some(3));
-        if self.food_may_be_coming() {
-            self.halo(k);
+        if let Some(r) = self.net() {
+            self.halo(k, r * k);
         }
         self.sprite.show(&self.canvas);
         lap(Some(4));
@@ -561,23 +586,40 @@ impl App {
         }
     }
 
-    fn food_may_be_coming(&mut self) -> bool {
+    /// How far around Blot a file may be coming in, if one may be coming at all.
+    fn net(&mut self) -> Option<f32> {
         let s = &self.senses;
         if !s.button {
             self.pressed_at = None;
-            return self.bowl.is_some();
+            self.nose.button_is_up();
+            return None;
         }
         let from = *self.pressed_at.get_or_insert(s.cursor);
         let holding = self.blot.act == Act::Held;
         let near = s.cursor.dist(self.blot.position()) < HALO * 2.2;
-        near && !holding && !eyes::dragging_window() && from.dist(s.cursor) > 10.0 && !self.blot.touches(from)
+        let carrying = near && !holding && !eyes::dragging_window() && from.dist(s.cursor) > 10.0 && !self.blot.touches(from);
+        self.nose.net().filter(|_| carrying)
     }
 
-    /// While something is dragged close by, the air around Blot catches it too.
-    /// One step of alpha out of 255 cannot be seen but can be dropped on.
-    fn halo(&mut self, k: f32) {
+    fn sniff(&mut self) {
+        let at = self.senses.cursor;
+        match self.nose.follow(self.senses.button, at.dist(self.blot.position())) {
+            Smell::Near(food) => self.blot.food_near(Some((at, food))),
+            Smell::Gone => self.blot.food_near(None),
+            Smell::Same => {}
+        }
+    }
+
+    /// Whether something let go here is meant for Blot.
+    fn within_reach(&self, p: V2) -> bool {
+        let around = (0..16).map(|i| i as f32 * std::f32::consts::TAU / 16.0);
+        self.blot.touches(p) || around.into_iter().any(|a| self.blot.touches(p + v(a.cos(), a.sin()) * REACH))
+    }
+
+    /// The air around Blot catches what is dragged there too. One step of alpha
+    /// out of 255 cannot be seen but can be dropped on.
+    fn halo(&mut self, k: f32, r: f32) {
         let c = self.blot.position() * k;
-        let r = HALO * k;
         let old = std::mem::take(&mut self.canvas);
         let x0 = old.x.min((c.x - r) as i32);
         let y0 = old.y.min((c.y - r) as i32);
@@ -607,9 +649,15 @@ impl App {
         match m {
             Msg::FoodNear(x, y, f) => {
                 let p = self.world(x, y);
+                self.nose.over(Load::File(f));
                 self.blot.food_near(Some((p, f)));
             }
-            Msg::FoodGone => self.blot.food_near(None),
+            Msg::NotFood => self.nose.over(Load::Other),
+            Msg::FoodGone => {
+                if self.nose.left() {
+                    self.blot.food_near(None);
+                }
+            }
             Msg::Dropped(x, y, paths) => self.taste(self.world(x, y), paths),
             Msg::Press(x, y) => {
                 let p = self.world(x, y);
@@ -622,7 +670,11 @@ impl App {
                 self.blot.perform(Trick::Wave);
             }
             Msg::Clip => self.save_clip(),
-            Msg::Saved => self.tray.tell("The clip is saved. Click here to see it."),
+            Msg::Saved => {
+                self.told = Some(clips_folder());
+                self.tray.tell("The clip is saved. Click here to see it.");
+            }
+            Msg::Told => open_folder(self.told.as_deref().unwrap_or(&clips_folder())),
             Msg::Pick(id) => self.pick(id),
             Msg::Wear(shape) => self.wear(shape),
             Msg::ScreenOff(b) => self.awake.screen_off = b,
@@ -632,12 +684,13 @@ impl App {
             Msg::Display => self.new_display(),
             Msg::TrayLost => self.tray.keep(),
             Msg::Save => self.save(),
+            Msg::Leave => self.leave(),
             Msg::Quit => {
                 chooser::close();
                 unsafe {
                     let _ = EndMenu();
                 }
-                self.save();
+                self.leave();
                 self.quit = true;
             }
         }
@@ -673,10 +726,19 @@ impl App {
             self.blot.remember_bed(&self.senses);
             self.eyes.scale = scale;
             self.eyes.look(&mut self.senses, None, false);
+            let undo = self.blot.undo_left();
             self.blot = Blot::wake(self.blot.mind.clone(), &self.senses);
             self.blot.calm = self.settings.calm;
             self.blot.wear(self.settings.shape);
+            self.blot.allow_undo(undo);
         }
+    }
+
+    /// Gets everything onto the disk, a meal it is in the middle of included.
+    fn leave(&mut self) {
+        self.save();
+        self.vanish(0);
+        self.stomach.close(GOODBYE);
     }
 
     fn save(&mut self) {
@@ -688,42 +750,95 @@ impl App {
     // Eating.
 
     fn taste(&mut self, at: V2, paths: Vec<PathBuf>) {
+        self.nose.dropped();
+        if !self.within_reach(at) {
+            self.blot.food_near(None);
+            return;
+        }
         let sure = self.asked.take().is_some_and(|(p, t)| p == paths && t.elapsed() < Duration::from_secs(30));
         let food = paths.first().map_or(Food::Other, |p| Food::from_name(&p.to_string_lossy()));
+        let when = self.meals.moment((self.senses.unix * 1000.0) as u64);
         self.blot.food_near(Some((at, food)));
-        self.bowl = Some(Bowl { at, food });
-        let _ = self.jobs.send(Job::Eat { paths, sure, when: (self.senses.unix * 1000.0) as u64 });
+        self.bowl = Some(Bowl { when, at, food });
+        if !self.blot.can_undo() {
+            self.undoable = None;
+        }
+        self.keep_undo();
+        self.stomach.eat(paths, sure, when);
+    }
+
+    fn keep_undo(&mut self) {
+        self.blot.allow_undo(self.blot.undo_left().max(UNDO_SECONDS));
+    }
+
+    /// Nothing came of a drop, so a click can only ask for the meal before it.
+    fn drop_undo(&mut self) {
+        if self.undoable.is_none() {
+            self.blot.allow_undo(0.0);
+        }
+    }
+
+    fn tell(&mut self, text: String, place: PathBuf) {
+        self.tray.tell(&text);
+        (self.note, self.told) = (Some(text), Some(place));
     }
 
     fn swallow(&mut self, r: Reply) {
-        let bowl = self.bowl.take();
         match r {
-            Reply::Refused(why) => {
+            Reply::Refused { when, why } => {
+                self.empty_bowl(when);
                 self.note = Some(format!("It left that alone, {why}"));
+                self.drop_undo();
                 self.blot.refuse();
             }
-            Reply::Ask(paths) => {
+            Reply::Ask { when, paths } => {
+                self.empty_bowl(when);
                 self.note = Some("Drop it once more if you are sure".into());
                 self.asked = Some((paths, Instant::now()));
+                self.drop_undo();
                 self.blot.hesitate();
             }
-            Reply::Eaten { meal, left } => {
-                self.note = (left > 0).then(|| format!("It could not eat {left} of those, so they are still there"));
-                let at = bowl.map_or(self.blot.position(), |b| b.at);
-                self.plate.push_back((meal.food, meal.bytes, at));
-                self.meals.push(meal);
-                self.store.save_meals(&self.meals);
-            }
-            Reply::Returned { mut meal, still_gone } => {
+            Reply::Eating { when, food, bytes } => {
+                let at = self.empty_bowl(when).unwrap_or(self.blot.position());
                 self.note = None;
-                if !still_gone.is_empty() {
-                    self.note = Some(format!("{} could not be put back, look in the Recycle Bin", meal.name()));
-                    meal.bites = still_gone;
-                    self.meals.push(meal);
+                if !self.stomach.unwanted(when) {
+                    self.undoable = Some(when);
+                    self.keep_undo();
+                    self.plate.push_back((when, food, bytes, at));
                 }
-                self.store.save_meals(&self.meals);
+            }
+            Reply::Eaten { when, left, lost } => {
+                if self.empty_bowl(when).is_some() {
+                    self.drop_undo();
+                    self.blot.refuse();
+                }
+                if let Some(text) = about_eating(&left, &lost) {
+                    self.tell(text, "shell:RecycleBinFolder".into());
+                }
+            }
+            Reply::Returned { when, food, back, stuck } => {
+                self.note = None;
+                if self.undoable == Some(when) {
+                    self.undoable = None;
+                    self.blot.allow_undo(0.0);
+                }
+                let picked = self.picked.take_if(|w| *w == when).is_some();
+                if back.is_empty() && !stuck.is_empty() {
+                    self.blot.refuse();
+                } else if picked && !back.is_empty() {
+                    let undo = self.blot.undo_left();
+                    self.blot.burp(food);
+                    self.blot.allow_undo(undo);
+                }
+                if let Some((text, place)) = about_returning(&back, &stuck) {
+                    self.tell(text, place);
+                }
             }
         }
+    }
+
+    fn empty_bowl(&mut self, when: u64) -> Option<V2> {
+        self.bowl.take_if(|b| b.when == when).map(|b| b.at)
     }
 
     /// Hands over what is ready, one mouthful at a time.
@@ -732,41 +847,47 @@ impl App {
             self.blot.food_near(Some((b.at, b.food)));
         }
         if !matches!(self.blot.act, Act::Eat { .. } | Act::Burp) {
-            if let Some((food, bytes, at)) = self.plate.pop_front() {
+            if let Some((_, food, bytes, at)) = self.plate.pop_front() {
                 self.blot.eat(food, bytes, at);
             }
         }
     }
 
-    fn give_back(&mut self, m: Meal) {
-        let _ = self.jobs.send(Job::Return(m));
+    /// The belly was clicked, which only ever asks for the last thing dropped.
+    fn take_back(&mut self) {
+        let waiting = self.bowl.take().map(|b| b.when);
+        self.blot.food_near(None);
+        if let Some(when) = waiting.or(self.undoable.take()) {
+            self.give_back(when);
+        }
+    }
+
+    fn give_back(&mut self, when: u64) {
+        self.plate.retain(|p| p.0 != when);
+        self.stomach.spit_out(when);
     }
 
     // The menu.
 
-    fn menu(&mut self) -> Vec<Item> {
-        let before = self.meals.len();
-        self.meals.retain(|m| m.bites.iter().any(|b| b.bin.exists()));
-        if self.meals.len() != before {
-            self.store.save_meals(&self.meals);
-        }
+    pub(crate) fn menu(&mut self) -> Vec<Item> {
+        let ready = self.meals.ready();
+        self.offered = ready.iter().map(|m| m.when).collect();
         let now = (self.senses.unix * 1000.0) as u64;
         let mut items = Vec::new();
         if let Some(n) = &self.note {
             items.extend([Item::Note(n.clone()), Item::Line]);
         }
-        let meals: Vec<Item> = (0..self.meals.len())
+        let meals: Vec<Item> = (0..ready.len())
             .rev()
-            .take(15)
             .map(|i| {
-                let m = &self.meals[i];
-                Item::Do(MEAL + i as u32, format!("{}\t{}", short(&m.name()), ago(now.saturating_sub(m.when) / 1000)))
+                let m = &ready[i];
+                Item::Do(MEAL + i as u32, format!("{}\t{}", brief(&m.name(), 44), ago(now.saturating_sub(m.when) / 1000)))
             })
             .collect();
         if meals.is_empty() {
             items.push(Item::Note("Nothing eaten yet".into()));
         } else {
-            items.push(Item::More("Give back".into(), meals));
+            items.push(Item::More("Give back".into(), fold(meals)));
         }
         let mut clip = String::from("Save the last 15 seconds");
         if self.awake.has_key {
@@ -799,9 +920,7 @@ impl App {
             CLIPS => {
                 let dir = clips_folder();
                 let _ = std::fs::create_dir_all(&dir);
-                unsafe {
-                    ShellExecuteW(None, w!("open"), &HSTRING::from(dir.as_os_str()), None, None, SW_SHOWNORMAL);
-                }
+                open_folder(&dir);
             }
             CALM => {
                 self.settings.calm = !self.settings.calm;
@@ -820,14 +939,12 @@ impl App {
                 };
             }
             QUIT => post(Msg::Quit),
-            id if id >= MEAL && ((id - MEAL) as usize) < self.meals.len() => {
-                let m = self.meals.remove((id - MEAL) as usize);
-                self.blot.burp(m.food);
-                // The belly click undoes the latest meal only, so there is no
-                // Restore event to wait for here.
-                self.give_back(m);
+            id => {
+                self.picked = id.checked_sub(MEAL).and_then(|i| self.offered.get(i as usize)).copied();
+                if let Some(when) = self.picked {
+                    self.give_back(when);
+                }
             }
-            _ => {}
         }
     }
 
@@ -856,6 +973,22 @@ unsafe extern "system" fn quiet(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> LRESUL
     unsafe { DefWindowProcW(w, m, a, b) }
 }
 
+#[cfg(feature = "puppet")]
+pub(crate) fn with_app<T>(f: impl FnOnce(&App) -> T) -> Option<T> {
+    APP.with(|a| a.try_borrow().ok()?.as_ref().map(f))
+}
+
+/// Whether letting go here would feed Blot.
+pub fn within_reach(x: i32, y: i32) -> bool {
+    APP.with(|a| a.try_borrow().is_ok_and(|a| a.as_ref().is_some_and(|a| a.within_reach(a.world(x, y)))))
+}
+
+fn open_folder(p: &Path) {
+    unsafe {
+        ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL);
+    }
+}
+
 fn clips_folder() -> PathBuf {
     if let Some(home) = std::env::var_os("BLOT_HOME") {
         return PathBuf::from(home).join("clips");
@@ -869,13 +1002,13 @@ fn clips_folder() -> PathBuf {
     }
 }
 
-fn short(s: &str) -> String {
-    if s.chars().count() <= 44 {
-        return s.into();
+/// Puts the older part of a long list one step further away.
+fn fold(mut rows: Vec<Item>) -> Vec<Item> {
+    if rows.len() > PAGE + 1 {
+        let older = fold(rows.split_off(PAGE));
+        rows.extend([Item::Line, Item::More("Older".into(), older)]);
     }
-    let head: String = s.chars().take(30).collect();
-    let tail: Vec<char> = s.chars().rev().take(11).collect();
-    format!("{head}...{}", tail.iter().rev().collect::<String>())
+    rows
 }
 
 fn ago(secs: u64) -> String {
@@ -892,10 +1025,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn long_names_keep_their_ending() {
-        let s = short("a very long file name that nobody could possibly read in a menu.pdf");
-        assert!(s.ends_with("a menu.pdf") && s.chars().count() <= 44, "{s}");
-        assert_eq!(short("notes.txt"), "notes.txt");
+    fn every_meal_is_somewhere_in_the_menu() {
+        fn ids(items: &[Item], out: &mut Vec<u32>) {
+            assert!(items.len() <= PAGE + 2, "a list as tall as the screen");
+            for i in items {
+                match i {
+                    Item::Do(id, _) => out.push(*id),
+                    Item::More(_, inner) => ids(inner, out),
+                    _ => {}
+                }
+            }
+        }
+        for n in [0, 1, 15, 16, 17, 31, 60] {
+            let mut found = Vec::new();
+            ids(&fold((0..n).map(|i| Item::Do(i, String::new())).collect()), &mut found);
+            assert_eq!(found, (0..n).collect::<Vec<_>>());
+        }
     }
 
     /// Plugging out a monitor while the lid is closed must not leave it stranded.

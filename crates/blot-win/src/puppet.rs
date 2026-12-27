@@ -15,7 +15,7 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 
-use crate::app::{post, App, Msg, SHAPES};
+use crate::app::{post, with_app, App, Msg, SHAPES};
 use crate::menu;
 
 #[derive(Default)]
@@ -32,6 +32,8 @@ struct Strings {
     rate: f32,
     laps: String,
     dark: Option<bool>,
+    /// Files to drag over it next, and how far from its middle.
+    drags: Vec<(String, V2, Vec<PathBuf>)>,
 }
 
 thread_local!(static S: RefCell<Strings> = RefCell::default());
@@ -92,8 +94,6 @@ pub fn orders(app: &mut App) {
                 _ => {}
             }
         });
-        let pt = POINTL { x: (me.x * scale) as i32, y: (me.y * scale) as i32 };
-        let paths: Vec<PathBuf> = rest.split('|').map(PathBuf::from).collect();
         match word {
             "list" => {
                 for w in &app.senses.windows {
@@ -123,7 +123,11 @@ pub fn orders(app: &mut App) {
                 };
                 app.blot.prank(p, &app.senses);
             }
-            "pick" => post(Msg::Pick(nums[0] as u32)),
+            "pick" => {
+                // Only what a menu has offered can be picked.
+                app.menu();
+                post(Msg::Pick(nums[0] as u32));
+            }
             "menu" => post(Msg::Menu),
             "choose" => post(Msg::Pick(SHAPES)),
             "wear" => {
@@ -140,27 +144,47 @@ pub fn orders(app: &mut App) {
             "screen" => post(Msg::ScreenOff(rest == "off")),
             "clip" => post(Msg::Clip),
             "quit" => post(Msg::Quit),
-            "hover" | "feed" => unsafe {
-                if let Ok(d) = data_object(&paths) {
-                    let mut e = DROPEFFECT_COPY | DROPEFFECT_MOVE;
-                    let keys = MODIFIERKEYS_FLAGS(1);
-                    let _ = app.mouth.DragEnter(&d, keys, pt, &mut e);
-                    let _ = app.mouth.DragOver(keys, pt, &mut e);
-                    if word == "feed" {
-                        let _ = app.mouth.Drop(&d, keys, pt, &mut e);
-                    }
-                    say(app, &format!("{word} effect {}", e.0));
-                } else {
-                    // What a dragged path looks like when Windows cannot open it.
-                    post(Msg::Dropped(pt.x, pt.y, paths));
-                    say(app, &format!("{word} posted"));
-                }
-            },
+            "hover" | "feed" | "beside" => {
+                // "beside 60 0 path" lets go that far from its middle.
+                let (by, files) = match word {
+                    "beside" => (v(nums[0], nums[1]), rest.splitn(3, ' ').nth(2).unwrap_or("")),
+                    _ => (V2::ZERO, rest),
+                };
+                let paths = files.split('|').map(PathBuf::from).collect();
+                S.with(|s| s.borrow_mut().drags.push((word.into(), by, paths)));
+            }
             "unhover" => unsafe {
                 let _ = app.mouth.DragLeave();
             },
             _ => {}
         }
+    }
+}
+
+/// Drags files over it the way Windows does, which is never during a frame.
+pub fn drag() {
+    for (word, by, paths) in S.with(|s| std::mem::take(&mut s.borrow_mut().drags)) {
+        let Some((mouth, at)) = with_app(|a| (a.mouth.clone(), (a.blot.position() + by) * a.eyes.scale)) else { return };
+        let pt = POINTL { x: at.x as i32, y: at.y as i32 };
+        let keys = MODIFIERKEYS_FLAGS(1);
+        let mut e = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+        let mut said = format!("{word} posted");
+        unsafe {
+            if let Ok(d) = data_object(&paths) {
+                let _ = mouth.DragEnter(&d, keys, pt, &mut e);
+                let _ = mouth.DragOver(keys, pt, &mut e);
+                said = format!("{word} effect {}", e.0);
+                if word != "hover" && e == DROPEFFECT_NONE {
+                    let _ = mouth.DragLeave();
+                } else if word != "hover" {
+                    let _ = mouth.Drop(&d, keys, pt, &mut e);
+                }
+            } else {
+                // What a dragged path looks like when Windows cannot open it.
+                post(Msg::Dropped(pt.x, pt.y, paths));
+            }
+        }
+        with_app(|a| say(a, &said));
     }
 }
 

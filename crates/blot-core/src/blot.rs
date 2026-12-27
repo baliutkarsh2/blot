@@ -20,6 +20,9 @@ const MAX_MARKS: usize = 80;
 /// it dares to misbehave.
 const UNDISTURBED: f32 = 25.0;
 pub const UNDO_SECONDS: f32 = 10.0;
+/// How long a meal takes to be drawn in, and to go down once it is chewed.
+const SLURP: f32 = 0.95;
+const GULP: f32 = 0.24;
 /// When it is flattest, and when it starts to rise as the new shape.
 const TURN_FLAT: f32 = 0.62;
 const TURN_RISE: f32 = 0.7;
@@ -494,7 +497,7 @@ impl Blot {
 
     fn tapped(&mut self) {
         self.attend();
-        if self.undo > 0.0 && !matches!(self.act, Act::Eat { .. }) {
+        if self.undo > 0.0 {
             self.undo = 0.0;
             // Asked for at once, so nothing that cuts the burp short can lose it.
             self.events.push(Event::Restore);
@@ -544,6 +547,8 @@ impl Blot {
         let mb = bytes as f32 / 1.0e6;
         self.full = (self.full + 0.16 + (mb + 1.0).log10() * 0.22).min(1.0);
         let chew = (0.7 + (mb + 1.0).log10() * 0.7).min(3.4);
+        // Counted from here, so nothing that cuts the meal short can cost it.
+        self.undo = SLURP + chew + GULP + UNDO_SECONDS;
         self.attend();
         if self.on == On::Air {
             self.vel = V2::ZERO;
@@ -579,6 +584,17 @@ impl Blot {
 
     pub fn can_undo(&self) -> bool {
         self.undo > 0.0
+    }
+
+    /// How many seconds are left in which a click on the belly brings a file back.
+    pub fn undo_left(&self) -> f32 {
+        self.undo
+    }
+
+    /// For a meal that has been dropped but not shown yet, and for one that
+    /// something else must not cut short.
+    pub fn allow_undo(&mut self, secs: f32) {
+        self.undo = secs;
     }
 
     pub fn perform(&mut self, trick: Trick) {
@@ -2472,7 +2488,6 @@ impl Blot {
     }
 
     fn run_eat(&mut self, food: Food, chew: f32, p: &mut Pose) -> bool {
-        const SLURP: f32 = 0.95;
         let t = self.t;
         let c = self.position();
         if let Some(n) = &mut self.noodle {
@@ -2516,9 +2531,8 @@ impl Blot {
         p.tall += hump(0.0, 0.3, g) * 0.24 - hump(0.3, 0.55, g) * 0.16;
         p.wide += hump(0.25, 0.55, g) * 0.2;
         p.open = if g < 0.5 { 0.0 } else { 1.0 };
-        if self.at(end + 0.24) {
+        if self.at(end + GULP) {
             self.say(Sound::Gulp);
-            self.undo = UNDO_SECONDS;
             self.glow = 0.7;
         }
         if g > 0.55 {

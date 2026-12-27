@@ -117,6 +117,7 @@ begin
   DeleteFile(Home + 'meals.txt');
   DeleteFile(Home + 'meals.old');
   DeleteFile(Home + 'meals.part');
+  DeleteFile(Home + 'eating.txt');
   DeleteFile(Home + 'trouble.txt');
   DeleteFile(Home + 'login.txt');
 end;
