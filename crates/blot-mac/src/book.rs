@@ -265,9 +265,11 @@ define_class!(
         #[unsafe(method(scrollWheel:))]
         fn scroll_wheel(&self, e: &NSEvent) {
             let (dx, dy) = (e.scrollingDeltaX() as f32, e.scrollingDeltaY() as f32);
-            let glides = !e.momentumPhase().is_empty();
-            let (phase, precise) = (e.phase(), e.hasPreciseScrollingDeltas());
-            with(|b| b.scroll(phase.contains(NSEventPhase::Began), !precise && phase.is_empty(), glides, dx, dy));
+            // The page goes on gliding after the fingers are gone. That is not another swipe.
+            if e.momentumPhase().is_empty() {
+                let phase = e.phase();
+                with(|b| b.scroll(phase.contains(NSEventPhase::Began), phase.is_empty(), dx, dy));
+            }
         }
         #[unsafe(method(swipeWithEvent:))]
         fn swipe(&self, e: &NSEvent) {
@@ -670,10 +672,8 @@ impl Book {
         }
     }
 
-    fn scroll(&mut self, began: bool, wheel: bool, glides: bool, dx: f32, dy: f32) {
-        if glides {
-            return;
-        }
+    /// Only fingers have a beginning and an end. A wheel does not.
+    fn scroll(&mut self, began: bool, wheel: bool, dx: f32, dy: f32) {
         let by = if wheel {
             Swipe::notch(self.notched.map_or(9.0, |t| t.elapsed().as_secs_f32()), dx, dy)
         } else {

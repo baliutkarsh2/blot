@@ -58,7 +58,7 @@ tap 54 30 .9; book; shot 32-earlier; tap 54 30; tap 131 30; book
 tap 276 70 .45; shot 32-poked
 
 t "What VoiceOver finds"
-ask -e "tell application \"System Events\" to tell process \"$(basename "$app" .app)\" to get {role, title, value, description, enabled} of UI elements of window 1"
+ask -e "tell application \"System Events\" to tell process \"$(basename "$app" .app)\" to get {role, title, value, enabled} of UI elements of (first window whose name contains \"diary\")"
 
 t "Saving a page"
 key 115; key 124; key 124 1; shot 33-long
@@ -95,6 +95,10 @@ ask -e 'tell application "System Events" to keystroke "read"' >/dev/null; sleep 
 ask -e 'tell application "System Events" to get name of first process whose frontmost is true'
 key 53 .8; echo "after Escape, $(book)"; ask -e 'tell application "System Events" to get name of first process whose frontmost is true'
 
+t "On a smaller screen"
+"$hands" mode 7 & small=$!
+sleep 2.5; say "pick 8" 1.8; book; shot 37-small-screen; key 53 .5; wait $small; sleep 1; "$hands" screens
+
 t "Music"
 system_profiler SPAudioDataType | grep -vE '^$'
 "$hands" move 100 100
@@ -122,7 +126,7 @@ afconvert -f m4af -d aac "$bin/drum.wav" "$bin/drum.m4a" && open -g -a Music "$b
 ears; dances
 control() { ask -e "tell application \"System Events\" to tell process \"Music\" to click menu item \"$1\" of menu \"Controls\" of menu bar 1"; sleep 1.5; ears; act; }
 control Pause; shot 39-music-paused; control Play; ask -e 'tell application "System Events" to tell process "Music" to click menu item "Quit Music" of menu "Music" of menu bar 1'; sleep 4; ears; act
-pkill -x Music
+pkill -x Music; sleep 1.5; echo "without Music"; ears
 
 ask -e "tell application \"$(basename "$app" .app)\" to quit" >/dev/null || pkill -x "$(basename "$app" .app)"
 sleep 1; cp "$play/log.txt" "$out/diary-log.txt"
