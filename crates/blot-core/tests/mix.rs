@@ -110,6 +110,17 @@ fn a_recipe_can_be_written_in_many_ways() {
 }
 
 #[test]
+fn a_link_carries_a_recipe() {
+    let r = Recipe::parse("midnight cat+bunny+dragon+bee");
+    for text in ["#midnight-cat+bunny+dragon+bee", "https://example.com/play?x=1#midnight-cat+bunny+dragon+bee", "midnight%20cat%2Bbunny%2bdragon+bee", " Midnight Cat+Bunny+Dragon+Bee\n"] {
+        assert_eq!(Recipe::find(text), r, "{text}");
+    }
+    for text in ["", "#", "%", "%2", "%zz", "#%2B%2B%2B", "%é+%ff+%F0%9F+bee", "https://example.com/"] {
+        assert_eq!(Recipe::find(text), None, "{text}");
+    }
+}
+
+#[test]
 fn nonsense_is_turned_down() {
     for text in ["", "+", "+++", "tiger", "tiger+bunny", "tiger+bunny+dragon", "tiger+bunny+dragon+bee+cat", "tiger+bunny+dragon+mothman", "tiger++dragon+bee", "🐯+🐰+🐲+🐝", "tiger bunny dragon bee", "https://example.com/#a+b+c+d"] {
         assert_eq!(Recipe::parse(text), None, "{text}");

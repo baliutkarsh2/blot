@@ -43,6 +43,22 @@ impl Recipe {
         words.next().is_none().then_some(Recipe(found))
     }
 
+    /// The recipe in something people pass around, which can also be a whole link
+    /// with the recipe after its # sign.
+    pub fn find(text: &str) -> Option<Recipe> {
+        let text = text.rsplit('#').next()?.trim();
+        if text.len() > 400 {
+            return None;
+        }
+        let (mut plain, mut i) = (Vec::new(), 0);
+        while let Some(b) = text.as_bytes().get(i) {
+            let code = text.get(i + 1..i + 3).filter(|_| *b == b'%').and_then(|c| u8::from_str_radix(c, 16).ok());
+            plain.push(code.unwrap_or(*b));
+            i += if code.is_some() { 3 } else { 1 };
+        }
+        Recipe::parse(&String::from_utf8_lossy(&plain))
+    }
+
     /// Four that are likely to look good together. The same `seed` gives the same one.
     pub fn random(seed: u32) -> Recipe {
         let mut dice = Rng::new((seed as u64) << 1);
@@ -308,8 +324,14 @@ impl<'a> Fit<'a> {
         (there * self.wide * 0.82 / here).max(1.0)
     }
 
+    /// Eyes on top of the head need room, so hats and horns sit higher there.
+    fn over_eyes(&self, y: f32) -> f32 {
+        if self.same || y < 10.0 { 0.0 } else { self.to.look.eye_lift.max(0.0) * 0.4 }
+    }
+
     fn part(&self, p: &Part) -> Part {
-        Part { y: self.height(p.y), out: p.out * self.reach(p.y), ..*p }
+        let up = if p.turn < 0.3 { self.over_eyes(p.y) } else { 0.0 };
+        Part { y: self.height(p.y) + up, out: p.out * self.reach(p.y), ..*p }
     }
 
     fn sail(&self, f: &Sail) -> Sail {
@@ -321,7 +343,8 @@ impl<'a> Fit<'a> {
         // Hats, shells and other things as big as the body grow with it.
         let size = if round || f.span() > 38.0 { ((self.wide + self.tall) * 0.5).clamp(0.72, 1.35) } else { 1.0 };
         let out = if f.held() == Held::Trails { self.wide } else { self.reach(y) };
-        f.clone().moved(self.height(y), out, size)
+        let up = if round { self.over_eyes(y) } else { 0.0 };
+        f.clone().moved(self.height(y) + up, out, size)
     }
 }
 

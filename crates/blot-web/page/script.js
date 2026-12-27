@@ -899,6 +899,9 @@ async function begin() {
   if (!(mind && blot.wake(tell(mind)))) blot.hatch(Math.random() * 2 ** 31);
   const shape = shapes.findIndex(s => s.name === look.shape);
   if (shape > 0) blot.wear(shape);
+  const mixed = () => blot.mix_turn_into(tell(location.hash)) && marks(-1);
+  mixed();
+  addEventListener('hashchange', mixed);
   blot.set_calm(look.calm);
   ask();
   addEventListener('resize', resized);

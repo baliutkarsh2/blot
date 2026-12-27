@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+use blot_core::mix::{gives, Recipe, ROLES};
 use blot_core::paint::{marks_bounds, Canvas, Painter};
 use blot_core::*;
 
@@ -317,6 +318,63 @@ pub extern "C" fn wear(i: usize) {
     with(|b, _| b.wear(&shapes::all()[i % shapes::all().len()]));
 }
 
+// Mixing. A recipe is text such as tiger+bunny+dragon+bee, or a link that ends
+// in # and a recipe. Those that take a length read it from the shared text.
+
+fn recipe(len: usize) -> Option<Recipe> {
+    Recipe::find(&page(|p| p.read(len)))
+}
+
+/// Leaves the tidy recipe and its line of plain words in the shared text, with a
+/// tab between them.
+fn told(r: Recipe) -> usize {
+    page(|p| p.write(format!("{r}\t{}", r.describe())))
+}
+
+/// Returns 0 when it is not a recipe.
+#[no_mangle]
+pub extern "C" fn mix_read(len: usize) -> usize {
+    recipe(len).map_or(0, told)
+}
+
+/// A recipe of numbers from the catalogue.
+#[no_mangle]
+pub extern "C" fn mix_of(body: usize, head: usize, tail: usize, coat: usize) -> usize {
+    told(Recipe([body, head, tail, coat].map(|i| i % shapes::all().len())))
+}
+
+/// A random one that tends to look good.
+#[no_mangle]
+pub extern "C" fn mix_roll(seed: u32) -> usize {
+    told(Recipe::random(seed))
+}
+
+/// Whether a creature has anything to give. Roles are 0 body, 1 head, 2 tail and
+/// 3 coat.
+#[no_mangle]
+pub extern "C" fn mix_gives(role: usize, i: usize) -> bool {
+    gives(ROLES[role % 4], i % shapes::all().len())
+}
+
+/// Melts and rises as the mixed one.
+#[no_mangle]
+pub extern "C" fn mix_turn_into(len: usize) -> bool {
+    let r = recipe(len);
+    r.is_some_and(|r| with(|b, _| (b.turn_into(r.shape()), true).1))
+}
+
+#[no_mangle]
+pub extern "C" fn mix_wear(len: usize) -> bool {
+    let r = recipe(len);
+    r.is_some_and(|r| with(|b, _| (b.wear(r.shape()), true).1))
+}
+
+/// Makes it the model for `draw_pose`.
+#[no_mangle]
+pub extern "C" fn mix_pose(len: usize) -> bool {
+    recipe(len).map(|r| model(r.shape())).is_some()
+}
+
 #[no_mangle]
 pub extern "C" fn set_calm(on: bool) {
     with(|b, _| b.calm = on);
@@ -347,10 +405,12 @@ pub extern "C" fn state() -> usize {
         };
         let at = b.position();
         let m = &b.mind;
-        let shape = shapes::all().iter().position(|s| std::ptr::eq(s, b.shape())).unwrap_or(0);
+        // A mixed one counts as its body here, and its recipe comes last.
+        let mixed = Recipe::parse(b.shape().name);
+        let shape = mixed.map_or_else(|| shapes::all().iter().position(|s| std::ptr::eq(s, b.shape())), |r| Some(r.0[0])).unwrap_or(0);
         let lessons: Vec<String> = m.lessons.iter().map(|l| format!("{l:.1}")).collect();
         let line = format!(
-            "{act}\t{on}\t{win}\t{:.1}\t{:.1}\t{:.3}\t{:.3}\t{}\t{}\t{shape}\t{}\t{}",
+            "{act}\t{on}\t{win}\t{:.1}\t{:.1}\t{:.3}\t{:.3}\t{}\t{}\t{shape}\t{}\t{}\t{}",
             at.x,
             at.y,
             m.joy,
@@ -359,6 +419,7 @@ pub extern "C" fn state() -> usize {
             m.meals,
             lessons.join(","),
             b.marks.len(),
+            mixed.map(|r| r.to_string()).unwrap_or_default(),
         );
         p.write(line)
     })
@@ -413,9 +474,13 @@ fn studio() -> Senses {
 /// A new model for one square of the picker, already standing still.
 #[no_mangle]
 pub extern "C" fn pose(shape: usize) {
+    model(&shapes::all()[shape % shapes::all().len()]);
+}
+
+fn model(shape: &'static Shape) {
     let s = studio();
     let mut b = Blot::wake(Mind::new(7, s.unix), &s);
-    b.wear(&shapes::all()[shape % shapes::all().len()]);
+    b.wear(shape);
     b.mind.joy = 0.8;
     b.act = Act::Rest { dur: 60.0 };
     for _ in 0..40 {
