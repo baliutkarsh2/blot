@@ -1,1 +1,49 @@
-fn main() {}
+//! Builds the playground, a single page that opens with a double click.
+//!
+//! Run `cargo run -p blot-web` and open `out/playground.html`. The first time,
+//! run `rustup target add wasm32-unknown-unknown`.
+
+use std::fs;
+use std::path::Path;
+use std::process::{exit, Command};
+
+const TARGET: &str = "wasm32-unknown-unknown";
+
+fn main() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = here.join("../..");
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let built = Command::new(cargo)
+        .current_dir(&root)
+        .args(["rustc", "--release", "-p", "blot-web", "--lib", "--target", TARGET])
+        .args(["--target-dir", "target", "--", "-C", "target-feature=+simd128"])
+        .status();
+    if !built.is_ok_and(|s| s.success()) {
+        eprintln!("The WebAssembly build failed. Is the target installed? Try rustup target add {TARGET}");
+        exit(1);
+    }
+    let wasm = fs::read(root.join("target").join(TARGET).join("release/playground.wasm")).expect("the built module");
+    let read = |name: &str| fs::read_to_string(here.join("page").join(name)).expect(name);
+    let page = read("index.html")
+        .replace("/* style */", &read("style.css"))
+        .replace("/* script */", &read("script.js"))
+        .replace("WASM_GOES_HERE", &base64(&wasm));
+    let out = root.join("out");
+    fs::create_dir_all(&out).expect("the out folder");
+    let to = out.join("playground.html");
+    fs::write(&to, &page).expect("writing the page");
+    println!("Built out/playground.html, {} KB", page.len() / 1024);
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const SET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len() * 4 / 3 + 4);
+    for three in bytes.chunks(3) {
+        let n = (0..3).fold(0u32, |n, i| n << 8 | *three.get(i).unwrap_or(&0) as u32);
+        for i in 0..4 {
+            let keep = i <= three.len();
+            out.push(if keep { SET[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
