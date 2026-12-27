@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use blot_core::mix::{Recipe, Role, ROLES};
-use blot_core::{shapes, v, Rect, Shape, Trick, TRICKS};
+use blot_core::{shapes, v, Rect, Shape, Trick};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::*;
@@ -117,7 +117,7 @@ impl Sheet {
             }
         }
         b.model.wear(recipe.shape());
-        b.model.blot.perform(Trick::Hop);
+        b.model.hop();
         self.worn = recipe.shape();
         self.wear_at = Some(Instant::now());
         self.stale = true;
@@ -168,8 +168,7 @@ impl Sheet {
                 None => self.say("There is no recipe on the clipboard. One looks like tiger+bunny+dragon+bee."),
             },
             Spot::Model => {
-                let n = self.frame % TRICKS.len();
-                self.bench.model.blot.perform(TRICKS[n]);
+                self.bench.model.blot.perform(if self.frame % 2 == 0 { Trick::Spin } else { Trick::Puddle });
             }
             _ => {}
         }
@@ -203,6 +202,7 @@ impl Sheet {
         }
         let at = self.places();
         let unix = 1.0e9 + self.opened.elapsed().as_secs_f64();
+        let awake = self.moved.elapsed().as_secs_f32() < 1.2;
         let still = self.keys.then(|| v(0.0, -30.0));
         for n in 0..5 {
             let area = if n == 4 { at.model } else { art(at.reels[n]) };
@@ -211,8 +211,14 @@ impl Sheet {
             let t = if n == 4 { &mut self.bench.model } else { &mut self.bench.reels[n] };
             let cursor = still.unwrap_or((self.pointer - feet) * (1.0 / (self.k * t.zoom.max(0.1))));
             let lively = t.live(dt, if hot { 1.08 } else { 1.0 }, cursor, unix);
-            let turn = (self.frame + n) % if n == 4 { 2 } else { 6 } == 0;
-            if !self.stale && (lively || turn) {
+            // The large one costs the most, so it moves at half the speed of the rest.
+            let every = match (n, lively) {
+                (4, true) => 2,
+                (4, _) => if awake { 3 } else { 5 },
+                (_, true) => 1,
+                _ => 8,
+            };
+            if !self.stale && (self.frame + n) % every == 0 {
                 if n == 4 { self.draw_model(at.model) } else { self.draw_reel(n, at.reels[n]) }
                 unsafe {
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -260,7 +266,7 @@ impl Sheet {
         let k = self.k;
         self.fill(0, (TOP * k) as i32, self.w, (r.y1 * k) as i32 + 4, self.look.paper);
         let t = &mut self.bench.model;
-        t.fit(&mut self.painter, &mut self.canvas, Rect::new(r.x0 + 8.0, r.y0 + 8.0, r.x1 - 8.0, r.y1 - 8.0), 3.0);
+        t.fit(&mut self.painter, &mut self.canvas, Rect::new(r.x0 + 8.0, r.y0 + 8.0, r.x1 - 8.0, r.y1 - 8.0), 2.7);
         let (shot, zoom, low) = (t.shot(), t.zoom * t.pop.max(0.0), t.low);
         let feet = v(r.center().x, r.y1 - 8.0 - low * zoom);
         self.portrait(&shot, feet, zoom, r.w() * 0.5, 2.0, [0, (TOP * k) as i32, self.w, (r.y1 * k) as i32 + 4]);
@@ -309,7 +315,7 @@ impl Drop for Clipboard {
     }
 }
 
-fn copy(w: HWND, text: &str) -> bool {
+pub fn copy(w: HWND, text: &str) -> bool {
     let text: Vec<u16> = text.encode_utf16().chain([0]).collect();
     let Some(_open) = Clipboard::open(w) else { return false };
     unsafe {

@@ -126,6 +126,11 @@ impl Sticker {
         (self.pop, self.pop_v, self.zoom) = (0.8, 5.0, 0.0);
     }
 
+    fn hop(&mut self) {
+        self.blot.perform(Trick::Hop);
+        self.blot.act = Act::Do { trick: Trick::Hop, mini: true };
+    }
+
     /// Says whether it moved enough to be worth drawing.
     fn live(&mut self, dt: f32, goal: f32, cursor: V2, unix: f64) -> bool {
         self.pop_v += ((goal - self.pop) * 420.0 - self.pop_v * 22.0) * dt;
@@ -743,8 +748,7 @@ impl Sheet {
         if let Spot::Tile(i) = spot {
             let t = &mut self.stickers[i];
             t.pop_v += 3.4;
-            t.blot.perform(Trick::Hop);
-            t.blot.act = Act::Do { trick: Trick::Hop, mini: true };
+            t.hop();
         }
     }
 
@@ -1201,6 +1205,27 @@ mod tests {
         s.look = DARK;
         s.draw();
         wait(&mut s, 60);
+    }
+
+    #[test]
+    #[ignore = "replaces what is on the clipboard"]
+    fn a_recipe_travels_over_the_clipboard() {
+        let mut s = hidden(Recipe::parse("bear+unicorn+bee+toucan").unwrap().shape());
+        s.bench_act(Spot::Copy);
+        let mut other = hidden(shapes::named("Fox").unwrap());
+        other.act(Spot::Mix);
+        other.bench_act(Spot::Paste);
+        assert_eq!(other.bench.recipe, s.bench.recipe);
+        assert!(bench::copy(s.hwnd, "https://example.com/#Midnight Cat+cow+fox+BEE"));
+        other.bench_act(Spot::Paste);
+        assert_eq!(other.bench.recipe.to_string(), "midnight-cat+cow+fox+bee");
+        for text in ["", "hello", &"tiger+".repeat(90_000)] {
+            assert!(bench::copy(s.hwnd, text));
+            other.bench_act(Spot::Paste);
+            assert_eq!(other.bench.recipe.to_string(), "midnight-cat+cow+fox+bee");
+        }
+        other.draw();
+        save(&other);
     }
 
     #[test]
