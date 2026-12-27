@@ -465,7 +465,7 @@ impl Blot {
         let feet = shape.feet.is_some() && self.body.feet.iter().any(|f| f.pos.dist(p) < 6.0 * shape.feet_size + grip);
         let hat = shape.hat.as_ref().is_some_and(|h| q.y > h.y - h.tall * 0.24 && round(0.0, h.y, h.wide + grip, h.tall + grip));
         let ruff = shape.ruff.as_ref().is_some_and(|r| {
-            let r1 = r.r + r.deep * 0.6;
+            let r1 = r.r + r.deep * 0.85;
             round(r.back * self.body.curl_side * 15.0, r.y, r1, r1)
         });
         let shot = self.shot();
