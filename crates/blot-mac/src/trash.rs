@@ -393,16 +393,24 @@ fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly, stop: &AtomicBool) 
     done
 }
 
-// Finder needs a moment to notice what has just been thrown away. It shows the Trash
-// of every disk as one, so a name in there can mean two different things.
+// Finder needs a moment to notice what has just been thrown away, and it loses count
+// when something else is thrown away meanwhile. It shows the Trash of every disk as
+// one, so a name in there can mean two different things.
 const PUT_BACK: &str = r#"on run {thing, place}
     with timeout of 100 seconds
         tell application "Finder"
-            repeat 8 times
-                if exists item thing of trash then exit repeat
+            set found to 0
+            repeat 14 times
+                try
+                    set found to count (items of trash whose name is thing)
+                    if found > 0 then exit repeat
+                on error why number code
+                    if code is not -1728 and code is not -1719 then error why number code
+                end try
                 delay 0.3
             end repeat
-            if (count (items of trash whose name is thing)) > 1 then error "More than one of these" number 9001
+            if found > 1 then error "There is more than one of these." number 9001
+            if found is 0 and (exists item thing of trash) then error "Finder is too busy." number 9002
             move item thing of trash to (POSIX file place as alias)
         end tell
     end timeout

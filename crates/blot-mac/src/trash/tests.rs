@@ -126,8 +126,8 @@ fn a_guarded_trash_cannot_keep_a_meal_from_coming_back() {
 #[test]
 fn finder_brings_back_an_older_meal_from_a_guarded_trash() {
     let d = Desk::new("finder");
-    for name in ["old letter.txt", "it's \"odd\" 🐙.txt", "10:30.txt", "-e", "box"] {
-        let p = if name == "box" { d.file("box/in.txt", name).parent().unwrap().into() } else { d.file(name, name) };
+    for name in ["old letter.txt", "it's \"odd\" 🐙.txt", "10:30.txt", "-e", "old box"] {
+        let p = if name == "old box" { d.file("old box/in.txt", name).parent().unwrap().into() } else { d.file(name, name) };
         let was = std::fs::metadata(&p).unwrap().st_ino();
         let when = d.ate(&[p.clone()]);
         let bin = d.pantry.find(when).unwrap().bites.remove(0).bin;
