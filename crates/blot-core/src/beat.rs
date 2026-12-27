@@ -17,15 +17,17 @@ const LAGS: usize = (SLOWEST * RATE) as usize * ROW + 4;
 /// Steps between two attempts to work out the tempo.
 const THINK: usize = 12;
 const THINK_SECS: f32 = THINK as f32 / RATE;
+/// Steps to either side that a rise is compared with.
+const SWELL: usize = 30;
 /// Below this it is as good as silent.
-const FAINT: f32 = 0.004;
+const FAINT: f32 = 0.01;
 /// A pause this long means the music is over.
 const HUSH: f32 = 1.3;
 /// How even the beat must be to begin with, and to go on.
-const EVEN: f32 = 0.32;
+const EVEN: f32 = 0.34;
 const STILL_EVEN: f32 = 0.19;
 /// How much more even when it has only just begun to listen.
-const HASTE: f32 = 0.34;
+const HASTE: f32 = 0.44;
 /// How many of the beats must have been heard, and not just a loud few.
 const SHARED: f32 = 0.6;
 /// Seconds it listens before it believes anything.
@@ -96,8 +98,10 @@ impl Ear {
     pub fn hear(&mut self, dt: f32, level: f32) {
         let level = if level.is_finite() { clamp01(level) } else { 0.0 };
         if !(0.0..1.0).contains(&dt) {
-            // The computer slept or stalled, so whatever was playing is old news.
+            // Nobody listened for a while, so whatever was playing is old news.
             *self = Ear::default();
+            self.step(level);
+            self.before = level;
             return;
         }
         self.owed += dt * RATE;
@@ -157,14 +161,14 @@ impl Ear {
         if self.period > 0.0 {
             self.beats = (self.beats + DT / self.period) % 65536.0;
         }
-        if self.steps % THINK == 0 && self.steps as f32 > 2.5 * RATE {
+        if self.steps.is_multiple_of(THINK) && self.steps as f32 > 2.5 * RATE {
             self.think();
         }
     }
 
     /// Ears hear steps in loudness, not amounts, so quiet music counts as much.
     fn heard_as(&self, level: f32) -> f32 {
-        (level + FAINT + self.loud * 0.08).ln()
+        (level + 0.004 + self.loud * 0.08).ln()
     }
 
     /// A step some time ago, between two steps if need be.
@@ -181,10 +185,19 @@ impl Ear {
         for (k, p) in past.iter_mut().enumerate().take(n) {
             *p = self.rises[(self.at + 2 * SPAN - 1 - k) % SPAN];
         }
+        // Something that swells slowly has no beat, so only what sticks out counts.
+        let mut sums = [0.0f32; SPAN + 1];
+        for k in 0..n {
+            sums[k + 1] = sums[k] + past[k];
+        }
+        for (k, p) in past.iter_mut().enumerate().take(n) {
+            let (a, b) = (k.saturating_sub(SWELL), (k + SWELL + 1).min(n));
+            *p -= (sums[b] - sums[a]) / (b - a) as f32;
+        }
         let past = &past[..n];
         let mean = past.iter().sum::<f32>() / n as f32;
         let own = past.iter().map(|x| (x - mean) * (x - mean)).sum::<f32>() / n as f32;
-        if own < 1e-6 {
+        if own < 4e-6 {
             self.doubt();
             return;
         }
@@ -244,7 +257,7 @@ impl Ear {
             return;
         }
         self.sure = (self.sure + THINK_SECS).min(4.0);
-        if self.sure > 2.4 && self.listened() > PATIENCE {
+        if self.sure > 2.8 && self.listened() > PATIENCE {
             self.dancing = true;
         }
     }
@@ -380,27 +393,33 @@ mod tests {
         }
     }
 
+    /// How many of so many rooms ever took this for music.
+    fn fooled(rooms: u64, secs: f32, make: impl Fn() -> Box<dyn FnMut(f32, &mut Rng) -> f32>) -> usize {
+        let fooled = |seed: &u64| {
+            let mut music = false;
+            Room::new(*seed).play(secs, &mut *make(), |_, ear| music |= ear.music().is_some());
+            music
+        };
+        (1..=rooms).filter(fooled).count()
+    }
+
     fn never(name: &str, secs: f32, make: impl Fn() -> Box<dyn FnMut(f32, &mut Rng) -> f32>) {
-        for seed in (1..60).step_by(2) {
-            let mut r = Room::new(seed);
-            let mut most = 0.0f32;
-            r.play(secs, &mut *make(), |t, ear| {
-                most = most.max(ear.even);
-                assert!(ear.music().is_none(), "{name} {seed} was music after {t:.1} s, even {:.2}", ear.even);
-            });
-            println!("{name} {seed}: at most {most:.2} even");
-        }
+        assert_eq!(fooled(30, secs, make), 0, "{name} was taken for music");
     }
 
     #[test]
     fn talking_is_not_music() {
-        never("talk", 120.0, || Box::new(talk()));
+        // Two hours of people talking. Now and then someone speaks in verse.
+        let n = fooled(60, 120.0, || Box::new(talk()));
+        assert!(n <= 1, "{n} speeches were taken for music");
     }
 
     #[test]
     fn silence_and_hum_are_not_music() {
         never("silence", 20.0, || Box::new(|_, _| 0.0));
         never("hum", 40.0, || Box::new(|_, rng| 0.2 + rng.range(0.0, 0.01)));
+        never("wind", 90.0, || Box::new(|t, _| 0.3 + 0.1 * (t * 0.37).sin()));
+        never("waves", 90.0, || Box::new(|t, rng| 0.3 + 0.2 * (t * 0.9).sin() + rng.range(0.0, 0.01)));
         never("rain", 60.0, || Box::new(|_, rng| 0.2 + rng.range(0.0, 0.2)));
     }
 

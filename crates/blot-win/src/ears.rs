@@ -15,7 +15,7 @@ use windows::Win32::System::Com::*;
 const QUICK: Duration = Duration::from_millis(20);
 /// How often it checks whether a silent computer has started to play something.
 const SILENT: Duration = Duration::from_millis(1500);
-/// Headphones come and go, so the meter is looked up again this often.
+/// Headphones come and go, so it checks this often where the sound goes.
 const FRESH: Duration = Duration::from_secs(5);
 /// Without any sound device there is no hurry.
 const DEAF: Duration = Duration::from_secs(10);
@@ -120,10 +120,42 @@ impl Pace {
     }
 }
 
-fn meter() -> Result<IAudioMeterInformation> {
+/// The meter of whatever plays the sound right now.
+struct Meter {
+    all: IMMDeviceEnumerator,
+    id: Vec<u16>,
+    meter: IAudioMeterInformation,
+    looked: Instant,
+}
+
+impl Meter {
+    fn find() -> Result<Meter> {
+        unsafe {
+            let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+            let device = all.GetDefaultAudioEndpoint(eRender, eMultimedia)?;
+            let meter = device.Activate(CLSCTX_ALL, None)?;
+            Ok(Meter { all, id: id(&device)?, meter, looked: Instant::now() })
+        }
+    }
+
+    /// False once the sound has moved to another device.
+    fn still_right(&mut self) -> bool {
+        self.looked = Instant::now();
+        let now = unsafe { self.all.GetDefaultAudioEndpoint(eRender, eMultimedia) }.and_then(|d| id(&d));
+        now.is_ok_and(|n| n == self.id)
+    }
+
+    fn level(&self) -> Option<f32> {
+        unsafe { self.meter.GetPeakValue() }.ok()
+    }
+}
+
+fn id(device: &IMMDevice) -> Result<Vec<u16>> {
     unsafe {
-        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        all.GetDefaultAudioEndpoint(eRender, eMultimedia)?.Activate(CLSCTX_ALL, None)
+        let text = device.GetId()?;
+        let id = text.as_wide().to_vec();
+        CoTaskMemFree(Some(text.0.cast()));
+        Ok(id)
     }
 }
 
@@ -147,14 +179,14 @@ fn attend(desk: &Desk) {
 /// Listens for as long as it is wanted.
 fn follow(desk: &Desk) {
     let mut pace = Pace::default();
-    let mut found: Option<(IAudioMeterInformation, Instant)> = None;
+    let mut found: Option<Meter> = None;
     let mut last = Instant::now();
     loop {
-        if found.as_ref().is_none_or(|f| f.1.elapsed() > FRESH) {
-            found = meter().ok().map(|m| (m, Instant::now()));
+        if found.as_mut().is_none_or(|m| m.looked.elapsed() > FRESH && !m.still_right()) {
+            found = Meter::find().ok();
         }
         // A device that was pulled out fails here, and the next one is asked for.
-        let level = found.as_ref().and_then(|f| unsafe { f.0.GetPeakValue() }.ok());
+        let level = found.as_ref().and_then(Meter::level);
         let Some(level) = level else {
             let had = found.take().is_some();
             desk.note().music = None;
@@ -239,23 +271,41 @@ mod tests {
         assert!(desk.upgrade().is_none(), "the thread is still there");
     }
 
+    /// Seconds of work this program has done so far.
+    fn spent() -> f64 {
+        use windows::Win32::Foundation::FILETIME;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        let mut t = [FILETIME::default(); 4];
+        let [a, b, c, d] = &mut t;
+        unsafe { GetProcessTimes(GetCurrentProcess(), a, b, c, d) }.unwrap();
+        [t[2], t[3]].iter().map(|f| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) as f64 / 1e7).sum()
+    }
+
     /// Prints what the meter costs on this computer. It makes no sound.
     #[test]
     #[ignore]
     fn price_of_the_meter() {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.unwrap();
         let t = Instant::now();
-        let m = meter().unwrap();
+        let mut m = Meter::find().unwrap();
         println!("to find it {:?}", t.elapsed());
         let t = Instant::now();
+        assert!((0..20).all(|_| m.still_right()));
+        println!("to check on it {:?}", t.elapsed() / 20);
+        let t = Instant::now();
         for _ in 0..1000 {
-            unsafe { m.GetPeakValue() }.unwrap();
+            m.level().unwrap();
         }
-        println!("to read it {:?}, now {:?}", t.elapsed() / 1000, unsafe { m.GetPeakValue() });
-        let (mut pace, t) = (Pace::default(), Instant::now());
-        for i in 0..3000 {
+        println!("to read it {:?}, now {:?}", t.elapsed() / 1000, m.level());
+        // What it takes to follow music, with a made up beat in place of the real level.
+        let (mut pace, t, began) = (Pace::default(), Instant::now(), spent());
+        for i in 0..500 {
+            m.level().unwrap();
             pace.hear(0.02, 0.2 + 0.6 * (-(i as f32 * 0.02 % 0.5) * 12.0).exp());
+            std::thread::sleep(QUICK);
         }
-        println!("to think about it {:?}", t.elapsed() / 3000);
+        let cores = std::thread::available_parallelism().unwrap().get() as f64;
+        let share = (spent() - began) / t.elapsed().as_secs_f64() / cores * 100.0;
+        println!("to follow music {share:.3} % of {cores} cores");
     }
 }
