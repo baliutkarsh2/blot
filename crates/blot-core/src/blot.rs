@@ -2322,10 +2322,11 @@ impl Blot {
                 p.smile = 1.0;
                 p.curl_a = (t * 13.0).sin() * 0.7;
                 p.curl_k = 0.25;
-                if self.at(0.1) || self.at(0.65) {
+                // Once the hand is on him he stays there for it.
+                if self.at(0.1) || self.at(0.65) && self.cursor.dist(self.position()) > 90.0 {
                     self.jump(360.0);
                 }
-                if self.at(0.05) {
+                if self.at(1.15) {
                     if let Some(l) = self.ledge {
                         let x = l.clamp(self.cursor.x, 24.0);
                         if (x - self.anchor.x).abs() > 60.0 {

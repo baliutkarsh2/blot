@@ -221,3 +221,32 @@ fn he_stops_for_it_and_walks_on_when_nothing_comes() {
         assert!(matches!(b.act, Act::Walk { .. }), "that was not for him, and he does {:?}", b.act);
     }
 }
+
+#[test]
+fn he_stays_with_the_hand_he_says_hello_to() {
+    for n in 0..25 {
+        let (mut b, mut s) = awake();
+        let at = b.position();
+        s.cursor = v(20.0, 300.0);
+        (0..60).for_each(|_| tick(&mut b, &mut s));
+        b.strike(Act::Greet);
+        (0..n).for_each(|_| tick(&mut b, &mut s));
+        s.cursor = at;
+        let mut up = 0;
+        for k in 0..150 {
+            tick(&mut b, &mut s);
+            up += (k > 26 && at.y - b.position().y > 14.0 && b.act == Act::Greet) as u32;
+            assert!((b.position().x - at.x).abs() < 20.0, "the hand came after {n} frames and he went to {:?}", b.position());
+        }
+        assert_eq!(up, 0, "the hand came after {n} frames and he hopped again");
+    }
+    let (mut b, mut s) = awake();
+    let at = b.position();
+    s.cursor = v(at.x - 400.0, 300.0);
+    b.strike(Act::Greet);
+    let came = (0..400).any(|_| {
+        tick(&mut b, &mut s);
+        (b.position().x - s.cursor.x).abs() < 40.0
+    });
+    assert!(came, "he comes to whoever is further away, but he is at {:?}", b.position());
+}
