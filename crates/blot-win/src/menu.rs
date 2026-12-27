@@ -68,12 +68,22 @@ pub fn choose(owner: HWND, items: &[Item]) -> u32 {
 /// Lets the menu follow the dark theme. Windows has no public call for this, so
 /// if the private one ever goes away the menu is simply light.
 pub fn follow_theme() {
+    theme(1);
+}
+
+/// 1 follows Windows, 2 is always dark and 3 is always light.
+pub fn theme(mode: i32) {
     unsafe {
-        if let Ok(lib) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) {
-            if let Some(f) = GetProcAddress(lib, PCSTR(135 as *const u8)) {
-                let f: extern "system" fn(i32) -> i32 = std::mem::transmute(f);
-                f(1);
-            }
+        let Ok(lib) = LoadLibraryExW(w!("uxtheme.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32) else { return };
+        let find = |n: usize| GetProcAddress(lib, PCSTR(n as *const u8));
+        if let (Some(set), Some(refresh), Some(flush)) = (find(135), find(104), find(136)) {
+            let set: extern "system" fn(i32) -> i32 = std::mem::transmute(set);
+            let refresh: extern "system" fn() = std::mem::transmute(refresh);
+            let flush: extern "system" fn() = std::mem::transmute(flush);
+            set(mode);
+            // Menus keep their old colours until told otherwise.
+            refresh();
+            flush();
         }
     }
 }

@@ -351,13 +351,50 @@ impl Eyes {
             if w.is_invalid() || is_shell(w) || self.own.contains(&w) {
                 return false;
             }
-            let Some(r) = frame_of(w) else { return false };
-            let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut i);
-            let m = i.rcMonitor;
-            let covers = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
-            let framed = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32).contains(WS_CAPTION);
-            covers && !(framed && IsZoomed(w).as_bool())
+            covers_screen(w)
+        }
+    }
+}
+
+/// True for a window that fills its whole screen, but not for one that is only
+/// maximised.
+fn covers_screen(w: HWND) -> bool {
+    let Some(r) = frame_of(w) else { return false };
+    unsafe {
+        let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let _ = GetMonitorInfoW(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), &mut i);
+        let m = i.rcMonitor;
+        let covers = r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom;
+        let framed = WINDOW_STYLE(GetWindowLongW(w, GWL_STYLE) as u32).contains(WS_CAPTION);
+        covers && !(framed && IsZoomed(w).as_bool())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The test windows cannot be seen, clicked or focused.
+    fn window(w: i32, h: i32) -> HWND {
+        unsafe {
+            let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+            let hwnd = CreateWindowExW(ex, w!("STATIC"), w!(""), WS_POPUP, 0, 0, w, h, None, None, None, None).unwrap();
+            SetLayeredWindowAttributes(hwnd, COLORREF(0), 0, LWA_ALPHA).unwrap();
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            hwnd
+        }
+    }
+
+    #[test]
+    fn only_a_window_over_the_whole_screen_counts_as_full_screen() {
+        unsafe {
+            let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+            let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+            for (w, h, full) in [(w, h, true), (w, h - 60, false), (w - 1, h, false), (700, 500, false)] {
+                let hwnd = window(w, h);
+                assert_eq!(covers_screen(hwnd), full, "{w} by {h}");
+                DestroyWindow(hwnd).unwrap();
+            }
         }
     }
 }
