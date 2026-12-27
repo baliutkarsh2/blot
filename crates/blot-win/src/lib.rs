@@ -1,8 +1,10 @@
 #![cfg(windows)]
 pub mod app;
+pub mod awake;
 pub mod bin;
 pub mod chooser;
 pub mod eyes;
+pub mod login;
 pub mod menu;
 pub mod mouth;
 #[cfg(feature = "puppet")]

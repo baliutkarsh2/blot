@@ -16,16 +16,17 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::*;
 use windows::Win32::System::Power::*;
-use windows::Win32::System::RemoteDesktop::*;
 use windows::Win32::System::SystemServices::GUID_CONSOLE_DISPLAY_STATE;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
+use crate::awake::{self, Awake};
 use crate::chooser;
 use crate::eyes::{self, Eyes};
+use crate::login::Login;
 use crate::menu::{self, Item, Tray};
 use crate::mouth::Mouth;
 use crate::sprite::Sprite;
@@ -33,7 +34,6 @@ use crate::store::{self, Job, Meal, Reply, Settings, Store};
 use crate::voice::Voice;
 
 const HALO: f32 = 74.0;
-const HOTKEY: i32 = 1;
 const HELLO: u32 = WM_APP + 2;
 const SAVED: u32 = WM_APP + 3;
 
@@ -62,6 +62,9 @@ pub enum Msg {
     Wear(&'static Shape),
     ScreenOff(bool),
     Locked(bool),
+    /// Something about the session changed, so ask how things are.
+    Doubt,
+    Woke,
     Display,
     TrayLost,
     Save,
@@ -104,6 +107,10 @@ pub struct App {
     prints: Sprite,
     printed: Instant,
     tray: Tray,
+    tried: Instant,
+    awake: Awake,
+    began: u64,
+    login: Login,
     voice: Voice,
     settings: Settings,
     meals: Vec<Meal>,
@@ -123,8 +130,6 @@ pub struct App {
     raised: Instant,
     pressed_at: Option<V2>,
     away_until: Option<Instant>,
-    screen_off: bool,
-    locked: bool,
     want_menu: bool,
     pub(crate) quit: bool,
 }
@@ -181,23 +186,34 @@ unsafe extern "system" fn on_control(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> L
         },
         HELLO => post(Msg::Call),
         SAVED => post(Msg::Saved),
-        WM_HOTKEY => post(Msg::Clip),
+        WM_HOTKEY if a.0 as i32 == awake::HOTKEY => post(Msg::Clip),
         WM_TIMER => pulse(),
         WM_DISPLAYCHANGE | WM_DPICHANGED => post(Msg::Display),
         WM_WTSSESSION_CHANGE => match a.0 as u32 {
             WTS_SESSION_LOCK => post(Msg::Locked(true)),
             WTS_SESSION_UNLOCK => post(Msg::Locked(false)),
-            _ => {}
+            _ => post(Msg::Doubt),
         },
-        WM_POWERBROADCAST if a.0 as u32 == PBT_POWERSETTINGCHANGE => {
-            let s = unsafe { &*(b.0 as *const POWERBROADCAST_SETTING) };
-            if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
-                post(Msg::ScreenOff(s.Data[0] == 0));
+        WM_POWERBROADCAST => {
+            match a.0 as u32 {
+                PBT_POWERSETTINGCHANGE if b.0 != 0 => {
+                    let s = unsafe { &*(b.0 as *const POWERBROADCAST_SETTING) };
+                    if s.PowerSetting == GUID_CONSOLE_DISPLAY_STATE {
+                        post(Msg::ScreenOff(s.Data[0] == 0));
+                    }
+                }
+                PBT_APMSUSPEND => {
+                    post(Msg::Save);
+                    pulse();
+                }
+                PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => post(Msg::Woke),
+                _ => {}
             }
             return LRESULT(1);
         }
         WM_ENDSESSION if a.0 != 0 => {
-            post(Msg::Save);
+            // An installer that needs the file asks for this one to go.
+            post(if b.0 as u32 & ENDSESSION_CLOSEAPP != 0 { Msg::Quit } else { Msg::Save });
             pulse();
         }
         #[cfg(not(feature = "puppet"))]
@@ -219,24 +235,41 @@ fn pulse() {
     });
 }
 
+/// Tells the real one apart from copies on trial.
+fn title() -> HSTRING {
+    std::env::var_os("BLOT_HOME").map_or("Blot".into(), |home| HSTRING::from(home.as_os_str()))
+}
+
 pub fn run() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let store = Store::open();
-        let name = store.home.to_string_lossy().to_lowercase().replace(['\\', ':'], "_");
-        let lock = CreateMutexW(None, true, &HSTRING::from(format!("Local\\Blot{name}")));
-        if lock.is_err() || GetLastError() == ERROR_ALREADY_EXISTS {
-            // Opening it twice just calls over the one that is already here.
-            if let Ok(w) = FindWindowW(w!("BlotControl"), None) {
-                let _ = PostMessageW(Some(w), HELLO, WPARAM(0), LPARAM(0));
+        let name = Store::open().home.to_string_lossy().to_lowercase().replace(['\\', ':'], "_");
+        let how = std::env::args().nth(1).unwrap_or_default();
+        let Ok(lock) = CreateMutexW(None, true, &HSTRING::from(format!("Local\\Blot{name}"))) else { return };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            // After a crash the old copy may need a moment to be gone.
+            let wait = if how == "--again" { 10_000 } else { 0 };
+            if !matches!(WaitForSingleObject(lock, wait), WAIT_OBJECT_0 | WAIT_ABANDONED) {
+                // Opening it twice just calls over the one that is already here.
+                if let (true, Ok(w)) = (how.is_empty(), FindWindowW(w!("BlotControl"), &title())) {
+                    let _ = PostMessageW(Some(w), HELLO, WPARAM(0), LPARAM(0));
+                }
+                return;
             }
-            return;
         }
+        // The installer looks for this one, which copies on trial do not have.
+        let _here = std::env::var_os("BLOT_HOME").is_none().then(|| CreateMutexW(None, false, w!("Local\\Blot is running")));
+        awake::insure();
         if OleInitialize(None).is_err() {
             return;
         }
         menu::follow_theme();
-        if let Ok(app) = App::new(store) {
+        // Windows may still be putting the desktop together.
+        let app = (0..60).find_map(|tries| {
+            std::thread::sleep(Duration::from_secs(tries.min(1)));
+            App::new(Store::open()).ok()
+        });
+        if let Some(app) = app {
             APP.with(|a| *a.borrow_mut() = Some(app));
             live();
             APP.with(|a| a.borrow_mut().take());
@@ -248,6 +281,7 @@ pub fn run() {
 fn live() {
     let mut due = Instant::now();
     loop {
+        let began = Instant::now();
         let mut woken = false;
         unsafe {
             let mut m = MSG::default();
@@ -277,15 +311,22 @@ fn live() {
             continue;
         }
         if wait < Duration::from_millis(18) {
-            // Wait for the screen itself, so motion is even.
-            unsafe {
-                if DwmFlush().is_err() {
-                    std::thread::sleep(wait);
-                }
-            }
+            next_frame(began, wait);
             due = Instant::now();
         } else {
             due = Instant::now() + wait;
+        }
+    }
+}
+
+/// Waits for the screen itself, so motion is even. Fast screens get every second
+/// or third picture. When there is no screen to wait for it just waits.
+fn next_frame(began: Instant, wait: Duration) {
+    while began.elapsed() < wait.mul_f32(0.75) {
+        let asked = Instant::now();
+        let ok = unsafe { DwmFlush() }.is_ok();
+        if !ok || asked.elapsed() < Duration::from_micros(300) {
+            std::thread::sleep(Duration::from_millis(3));
         }
     }
 }
@@ -323,7 +364,7 @@ impl App {
             let c = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 w!("BlotControl"),
-                w!("Blot"),
+                &title(),
                 WS_POPUP,
                 0,
                 0,
@@ -334,11 +375,10 @@ impl App {
                 None,
                 None,
             )?;
-            let _ = RegisterHotKey(Some(c), HOTKEY, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, b'B' as u32);
-            let _ = WTSRegisterSessionNotification(c, NOTIFY_FOR_THIS_SESSION);
-            let _ = RegisterPowerSettingNotification(HANDLE(c.0), &GUID_CONSOLE_DISPLAY_STATE, DEVICE_NOTIFY_WINDOW_HANDLE);
             c
         };
+        let login = Login::new();
+        login.settle(&store.home);
         let mut eyes = Eyes::new();
         eyes.own = vec![sprite.hwnd, prints.hwnd, control];
         let mut senses = Senses::default();
@@ -366,6 +406,10 @@ impl App {
             prints,
             printed: now,
             tray: Tray::new(control),
+            tried: now,
+            awake: Awake::new(control),
+            began: awake::began(),
+            login,
             voice: Voice::default(),
             settings,
             jobs,
@@ -383,8 +427,6 @@ impl App {
             raised: now,
             pressed_at: None,
             away_until: None,
-            screen_off: false,
-            locked: false,
             want_menu: false,
             quit: false,
         })
@@ -403,6 +445,9 @@ impl App {
         #[cfg(feature = "puppet")]
         crate::puppet::orders(self);
         lap(None);
+        if self.awake.slept() {
+            self.revive();
+        }
         while let Some(m) = INBOX.with(|i| i.borrow_mut().pop_front()) {
             self.hear(m);
         }
@@ -415,7 +460,16 @@ impl App {
         if self.away_until.is_some_and(|t| Instant::now() > t) {
             self.away_until = None;
         }
-        if self.screen_off || self.locked || self.away_until.is_some() {
+        let patience = Duration::from_secs(if self.tray.there { 300 } else { 3 });
+        if self.tried.elapsed() > patience {
+            self.tried = Instant::now();
+            self.tray.keep();
+        }
+        if !self.quit && self.sprite.is_lost() && awake::start_again(self.began) {
+            self.save();
+            self.quit = true;
+        }
+        if self.awake.nobody_there() || self.away_until.is_some() {
             return self.vanish(1000);
         }
         let on = match self.blot.on {
@@ -572,13 +626,18 @@ impl App {
             Msg::Saved => self.tray.tell("The clip is saved. Click here to see it."),
             Msg::Pick(id) => self.pick(id),
             Msg::Wear(shape) => self.wear(shape),
-            Msg::ScreenOff(b) => self.screen_off = b,
-            Msg::Locked(b) => self.locked = b,
+            Msg::ScreenOff(b) => self.awake.screen_off = b,
+            Msg::Locked(b) => self.awake.locked = b,
+            Msg::Doubt => self.awake.check(),
+            Msg::Woke => self.revive(),
             Msg::Display => self.new_display(),
-            Msg::TrayLost => self.tray.add(),
+            Msg::TrayLost => self.tray.keep(),
             Msg::Save => self.save(),
             Msg::Quit => {
                 chooser::close();
+                unsafe {
+                    let _ = EndMenu();
+                }
                 self.save();
                 self.quit = true;
             }
@@ -592,6 +651,20 @@ impl App {
             self.settings.shape = shape;
             self.store.save_settings(self.settings);
         }
+    }
+
+    /// After a sleep nothing is taken for granted.
+    fn revive(&mut self) {
+        self.awake.check();
+        self.awake.keys();
+        self.eyes.open();
+        self.new_display();
+        self.tray.keep();
+        self.sprite.look_again();
+        self.prints.look_again();
+        self.sprite.to_front();
+        self.behind = None;
+        self.last = Instant::now();
     }
 
     fn new_display(&mut self) {
@@ -696,16 +769,20 @@ impl App {
         } else {
             items.push(Item::More("Give back".into(), meals));
         }
+        let mut clip = String::from("Save the last 15 seconds");
+        if self.awake.has_key {
+            clip = clip + "\t" + awake::HOTKEY_NAME;
+        }
         items.extend([
             Item::Line,
             Item::Do(SHAPES, "Turn into something else".into()),
             Item::Line,
-            Item::Do(CLIP, "Save the last 15 seconds\tCtrl+Alt+B".into()),
+            Item::Do(CLIP, clip),
             Item::Do(CLIPS, "Show saved clips".into()),
             Item::Line,
             Item::Check(CALM, "Calm mode".into(), self.settings.calm),
             Item::Check(SOUND, "Sound".into(), self.settings.sound),
-            Item::Check(LOGIN, "Start with Windows".into(), store::starts_with_windows()),
+            Item::Check(LOGIN, "Start with Windows".into(), self.login.is_on()),
             Item::Line,
             Item::Do(BREAK, if self.away_until.is_some() { "Come back" } else { "Go away for an hour" }.into()),
             Item::Do(QUIT, "Quit".into()),
@@ -736,7 +813,7 @@ impl App {
                 self.settings.sound = !self.settings.sound;
                 self.store.save_settings(self.settings);
             }
-            LOGIN => store::start_with_windows(!store::starts_with_windows()),
+            LOGIN => self.login.set(!self.login.is_on()),
             BREAK => {
                 self.away_until = match self.away_until {
                     Some(_) => None,
@@ -820,6 +897,25 @@ mod tests {
         let s = short("a very long file name that nobody could possibly read in a menu.pdf");
         assert!(s.ends_with("a menu.pdf") && s.chars().count() <= 44, "{s}");
         assert_eq!(short("notes.txt"), "notes.txt");
+    }
+
+    /// Plugging out a monitor while the lid is closed must not leave it stranded.
+    #[test]
+    fn it_comes_back_from_a_screen_that_is_gone() {
+        use blot_core::{Mind, Rect, Screen, Senses};
+        let screen = |x: f32, w: f32, h: f32| Screen { full: Rect::new(x, 0.0, x + w, h), work: Rect::new(x, 0.0, x + w, h - 48.0) };
+        let (laptop, side) = (screen(0.0, 1280.0, 800.0), screen(1280.0, 2560.0, 1440.0));
+        let small = screen(0.0, 800.0, 600.0);
+        for left in [laptop, small] {
+            let mut s = Senses { screens: vec![laptop, side], cursor: v(3000.0, 300.0), ..Default::default() };
+            let mut b = Blot::wake(Mind::new(3, 1.0e9), &s);
+            (0..120).for_each(|_| b.tick(1.0 / 60.0, &s));
+            assert!(side.full.contains(b.position()), "{:?}", b.position());
+            s.screens = vec![left];
+            s.cursor = v(300.0, 300.0);
+            (0..600).for_each(|_| b.tick(1.0 / 60.0, &s));
+            assert!(left.full.contains(b.position()), "{:?}", b.position());
+        }
     }
 
     #[test]

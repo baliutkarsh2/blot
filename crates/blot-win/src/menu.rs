@@ -91,6 +91,8 @@ pub fn theme(mode: i32) {
 pub struct Tray {
     owner: HWND,
     icon: HICON,
+    /// False until the taskbar has taken the icon. At login it may not be up yet.
+    pub there: bool,
 }
 
 impl Tray {
@@ -99,8 +101,8 @@ impl Tray {
             let me = GetModuleHandleW(None).unwrap_or_default();
             small_icon(me.into())
         };
-        let t = Tray { owner, icon };
-        t.add();
+        let mut t = Tray { owner, icon, there: false };
+        t.keep();
         t
     }
 
@@ -112,16 +114,20 @@ impl Tray {
         NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, hWnd: self.owner, uID: 1, ..Default::default() }
     }
 
-    pub fn add(&self) {
+    /// Makes sure the icon is there, whether or not it was before.
+    pub fn keep(&mut self) {
         let mut d = self.data();
         d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         d.uCallbackMessage = TRAY;
         d.hIcon = self.icon;
         put(&mut d.szTip, "Blot");
         unsafe {
-            let _ = Shell_NotifyIconW(NIM_ADD, &d);
-            d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-            let _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
+            self.there = Shell_NotifyIconW(NIM_MODIFY, &d).as_bool();
+            if !self.there {
+                self.there = Shell_NotifyIconW(NIM_ADD, &d).as_bool();
+                d.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+                let _ = Shell_NotifyIconW(NIM_SETVERSION, &d);
+            }
         }
     }
 

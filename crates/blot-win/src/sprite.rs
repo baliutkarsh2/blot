@@ -14,6 +14,8 @@ pub struct Sprite {
     bits: *mut u32,
     room: (i32, i32),
     pub visible: bool,
+    /// Pictures in a row that Windows would not take.
+    refused: u32,
 }
 
 impl Sprite {
@@ -25,7 +27,7 @@ impl Sprite {
         unsafe {
             let hwnd = CreateWindowExW(ex, class, name, WS_POPUP, 0, 0, 1, 1, None, None, None, None)?;
             let dc = CreateCompatibleDC(None);
-            let mut s = Sprite { hwnd, dc, bmp: HBITMAP::default(), bits: std::ptr::null_mut(), room: (0, 0), visible: false };
+            let mut s = Sprite { hwnd, dc, bmp: HBITMAP::default(), bits: std::ptr::null_mut(), room: (0, 0), visible: false, refused: 0 };
             s.grow(256, 256)?;
             Ok(s)
         }
@@ -72,7 +74,7 @@ impl Sprite {
                 SourceConstantAlpha: 255,
                 AlphaFormat: AC_SRC_ALPHA as u8,
             };
-            let _ = UpdateLayeredWindow(
+            let shown = UpdateLayeredWindow(
                 self.hwnd,
                 None,
                 Some(&POINT { x: c.x, y: c.y }),
@@ -83,11 +85,22 @@ impl Sprite {
                 Some(&blend),
                 ULW_ALPHA,
             );
+            self.refused = if shown.is_ok() { 0 } else { self.refused + 1 };
             if !self.visible {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
                 self.visible = true;
             }
         }
+    }
+
+    /// True when the window is gone or has stopped taking pictures.
+    pub fn is_lost(&self) -> bool {
+        self.refused > 600 || !unsafe { IsWindow(Some(self.hwnd)) }.as_bool()
+    }
+
+    /// Believes what Windows says about whether it can be seen.
+    pub fn look_again(&mut self) {
+        self.visible = unsafe { IsWindowVisible(self.hwnd) }.as_bool();
     }
 
     pub fn hide(&mut self) {
