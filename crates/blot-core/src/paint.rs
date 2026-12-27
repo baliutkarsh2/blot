@@ -771,19 +771,17 @@ impl Painter {
         let ends = |a: usize, b: usize, most: usize| a * 2..((b - 1) * 2 + 1).min(most);
         for j in ends(j0, j1, h) {
             let (top, low) = (&g[j / 2 * gw..][..gw], &g[j.div_ceil(2) * gw..][..gw]);
+            let (field, tip) = (&mut self.field[j * w..][..w], &mut self.tip[j * w..][..w]);
             for i in ends(i0, i1, w) {
                 let (a, b) = (i / 2, i.div_ceil(2));
-                let m = mean(mean(top[a], top[b]), mean(low[a], low[b]));
-                (self.field[j * w + i], self.tip[j * w + i]) = m;
+                (field[i], tip[i]) = mean(mean(top[a], top[b]), mean(low[a], low[b]));
             }
         }
     }
 
     fn soften(&mut self, w: usize, room: Room, r: usize) {
-        self.soft.clone_from(&self.field);
-        for d in self.soft.iter_mut() {
-            *d = d.min(6.0);
-        }
+        self.soft.clear();
+        self.soft.extend(self.field.iter().map(|d| d.min(6.0)));
         // One field pixel wider than the room on each side.
         let (x, y) = ((room.x.0, room.x.1 + 2), (room.y.0, room.y.1 + 2));
         for pass in 0..2 {
