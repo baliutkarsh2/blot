@@ -344,11 +344,35 @@ function draw(canvas, who, scale) {
   return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, r: Math.sqrt((x1 - x0) * (y1 - y0)) * .47, side };
 }
 
+// A link can say who he should be, like #tiger or #cow.tiger.tiger.cow
+const slug = name => name.toLowerCase().replaceAll(' ', '-');
+const linkTo = who => location.origin + location.pathname + '#' + (plain(who) ? [who[0]] : who).map(i => slug(shapes[i])).join('.');
+function linked() {
+  const who = location.hash.slice(1).split('.').map(n => shapes.findIndex(s => slug(s) === n));
+  if (who.includes(-1) || ![1, 4].includes(who.length)) return null;
+  history.replaceState(null, '', location.pathname);
+  return who.length === 1 ? Array(4).fill(who[0]) : who;
+}
+let him = null;
+$('#send').onclick = async e => {
+  const url = linkTo(him), button = e.currentTarget;
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ url }).catch(() => {});
+  try {
+    await navigator.clipboard.writeText(url);
+    button.textContent = 'Link copied';
+  } catch {
+    history.replaceState(null, '', url);
+    button.textContent = 'Copy the address up top';
+  }
+  setTimeout(() => { button.textContent = 'Send him to a friend'; }, 2500);
+};
+
 const an = name => (/^[aeiou]/.test(name) && !/^uni/.test(name) ? 'an ' : 'a ') + name;
 function retitle(who) {
   const name = nameOf(who), line = $('#now-a');
   $('#pit [data-line]').firstChild.data = 'Now he’s ' + (name === 'blot' ? 'just' : an(name).split(' ')[0]);
   line.firstChild.data = name;
+  $('#send').hidden = name === 'blot';
   line.style.fontSize = name.length > 13 ? `min(1em, ${94 / name.length}vw)` : '';
   stale = true;
 }
@@ -359,6 +383,7 @@ function become(who) {
   else blot.turn_into(who[0]);
   retitle(who);
   kept.set('site-shape', who.join());
+  him = who;
   say('Now he is ' + nameOf(who));
   awake = true;
 }
@@ -493,9 +518,10 @@ function follow() {
   el.classList.toggle('old', performance.now() - toldAt > Math.max(2600, until - toldAt));
   const w = el.offsetWidth, tall = 92 * Z / 1.5, y = me.y * Z - scrollY;
   const x = me.x * Z - scrollX, high = y - tall - 34;
-  // Beside him when there is no room above.
-  const beside = x + 62 + w < innerWidth - 20 ? x + 62 : x - 62 - w;
-  const to = high < 6 ? [beside, Math.max(8, y - tall / 2 - 16)] : [clamp(x - w / 2, 10, innerWidth - w - 24), high];
+  // Beside him when there is no room above, or under his feet on a phone.
+  const middle = clamp(x - w / 2, 10, innerWidth - w - 24), level = Math.max(8, y - tall / 2 - 16);
+  const right = x + 62 + w < innerWidth - 20, left = x - 62 - w > 10;
+  const to = high >= 6 ? [middle, high] : right ? [x + 62, level] : left ? [x - 62 - w, level] : [middle, y + 14];
   above = above && Math.hypot(above[0] - to[0], above[1] - to[1]) < 400 ? above.map((v, i) => v + (to[i] - v) * .25) : to;
   el.style.transform = `translate(${above[0].toFixed(1)}px, ${above[1].toFixed(1)}px)`;
 }
@@ -586,10 +612,12 @@ blot.sense(...world(pointer.x, pointer.y), false, false, 0, Date.now() / 1000, n
 const mind = kept.get('mind');
 if (!(mind && blot.wake(tell(mind)))) blot.hatch(Math.random() * 2 ** 31);
 else dropAt(innerWidth * .42);
-const before = (kept.get('site-shape') ?? '').split(',').map(Number);
+const sent = linked();
+const before = sent ?? (kept.get('site-shape') ?? '').split(',').map(Number);
 if (before.length === 4 && before.every(i => i < shapes.length)) {
   if (plain(before)) blot.wear(before[0]); else blot.mix_wear(tell(heard(blot.mix_of(...before)).split('\t')[0]));
   if (new Set(before).size > 1 || before[0]) retitle(before);
+  him = before;
 }
 blot.set_calm(true);
 ask();
@@ -603,6 +631,11 @@ if (still) {
 new ResizeObserver(() => { stale = awake = true; }).observe(document.body);
 addEventListener('pagehide', remember);
 document.documentElement.dataset.alive = '';
+if (sent) {
+  kept.set('site-shape', sent.join());
+  setTimeout(() => note('somebody sent you ' + an(nameOf(sent)), 5000), 3200);
+}
+addEventListener('hashchange', () => { const who = linked(); if (who) become(who); });
 last = saved = performance.now();
 requestAnimationFrame(frame);
 

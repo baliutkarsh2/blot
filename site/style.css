@@ -114,8 +114,10 @@ main { overflow-x: clip; }
 .now.old { opacity: 0; }
 
 /* Everyone it can be, in one heap */
-.pit { --under: var(--sky); position: relative; min-height: 100svh; padding: 150px var(--edge) 480px; background: var(--sky); }
+.pit { --under: var(--sky); position: relative; min-height: 100svh; padding: 150px var(--edge) 590px; background: var(--sky); }
 .pit p { max-width: 24em; margin: 26px 0 18px; pointer-events: none; }
+.two { display: flex; flex-wrap: wrap; gap: 12px; pointer-events: none; }
+.two .plain { pointer-events: auto; }
 .pit .plain, .pit p { position: relative; z-index: 2; }
 .pit .plain { background: var(--sky); }
 .pit .plain:hover { background: var(--ink); }
@@ -134,7 +136,8 @@ main { overflow-x: clip; }
 
 .diary {
   --under: var(--ink); background: var(--ink); color: var(--blotter); padding: 180px var(--edge) 150px;
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 620px); gap: 40px clamp(40px, 7vw, 120px); align-items: start;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 620px); gap: 34px clamp(40px, 7vw, 120px); align-items: start;
+  grid-template-rows: auto 1fr;
 }
 .diary .shut:hover { background: var(--blotter); }
 .sheet {
@@ -188,7 +191,7 @@ footer nav { display: flex; flex-wrap: wrap; gap: 6px 22px; }
   .top nav { gap: 18px; }
   .top .plain { padding: 7px 12px 8px; font-size: 16px; }
   .shut { width: 24px; height: 24px; margin-left: 4px; font-size: 21px; }
-  .pit { padding-top: 130px; padding-bottom: 520px; }
+  .pit { padding-top: 130px; padding-bottom: 600px; }
   .sheet { --line: 44px; padding: 26px 22px 30px 50px; }
   .sheet { background: linear-gradient(90deg, transparent 35px, #f0a9a4 35px 37px, transparent 37px), repeating-linear-gradient(transparent 0 calc(var(--line) - 2px), #cdd8f3 calc(var(--line) - 2px) var(--line)) 0 17px, var(--sheet); }
   .day { font-size: 32px; }
