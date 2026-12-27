@@ -265,40 +265,85 @@ function layFiles() {
     $('#files').append(f.el);
     place(f, ...f.home);
     f.el.addEventListener('pointerdown', e => carry(f, e));
+    // A swipe that starts on a file scrolls the page. Holding the file first picks it up.
+    f.el.addEventListener('touchmove', e => {
+      // A busy page can notice the finger late, so what counts is when it moved.
+      if (f.up && e.timeStamp - f.since < 250) put(f);
+      if (f.up) e.preventDefault();
+    }, { passive: false });
+    f.el.addEventListener('contextmenu', e => { if (f.up) e.preventDefault(); });
   });
 }
 const place = (f, x, y) => { f.el.style.transform = `translate(${x}px, ${y}px)`; };
 
-function carry(f, e) {
-  if (e.button) return;
-  e.preventDefault();
-  f.el.setPointerCapture(e.pointerId);
+function pick(f) {
+  f.up = true;
   f.el.classList.remove('home');
   f.el.classList.add('up');
-  const from = [e.pageX - f.home[0], e.pageY - f.home[1]];
-  let near = false;
+}
+function put(f) {
+  f.up = false;
+  f.el.classList.remove('up');
+  blot.food_gone();
+  f.el.classList.add('home');
+  place(f, ...f.home);
+}
+function feed(f, x, y) {
+  put(f);
+  f.el.classList.add('eaten');
+  eaten.push(f);
+  blot.eat(f.kind, f.bytes, ...world(x, y));
+  $('#hint').textContent = 'quick, click his belly';
+  say('He ate ' + f.name);
+  // On this page nothing stays gone for long.
+  setTimeout(() => { if (eaten.includes(f)) returned(f); }, 14000);
+}
+
+function carry(f, e) {
+  if (e.button || f.flying) return;
+  const touch = e.pointerType === 'touch';
+  if (!touch) e.preventDefault();
+  f.el.setPointerCapture(e.pointerId);
+  const from = [e.pageX - f.home[0], e.pageY - f.home[1]], start = [e.clientX, e.clientY];
+  let near = false, far = 0;
+  f.since = e.timeStamp;
+  const held = touch ? setTimeout(pick, 250, f) : pick(f);
   const move = m => {
+    far = Math.max(far, Math.hypot(m.clientX - start[0], m.clientY - start[1]));
+    if (!f.up) return;
     place(f, m.pageX - from[0], m.pageY - from[1]);
     near = !!blot.food_near(...world(m.clientX, m.clientY), f.kind);
   };
   const end = m => {
+    clearTimeout(held);
     f.el.removeEventListener('pointermove', move);
-    f.el.classList.remove('up');
-    blot.food_gone();
-    f.el.classList.add('home');
-    place(f, ...f.home);
-    if (!near || m.type === 'pointercancel') return;
-    f.el.classList.add('eaten');
-    eaten.push(f);
-    blot.eat(f.kind, f.bytes, ...world(m.clientX, m.clientY));
-    $('#hint').textContent = 'quick, click his belly';
-    say('He ate ' + f.name);
-    // On this page nothing stays gone for long.
-    setTimeout(() => { if (eaten.includes(f)) returned(f); }, 14000);
+    for (const kind of ['pointerup', 'pointercancel']) f.el.removeEventListener(kind, end);
+    if (m.type === 'pointercancel') put(f);
+    else if (near) feed(f, m.clientX, m.clientY);
+    else if (far < 9) toss(f);
+    else put(f);
   };
   f.el.addEventListener('pointermove', move);
-  f.el.addEventListener('pointerup', end, { once: true });
-  f.el.addEventListener('pointercancel', end, { once: true });
+  for (const kind of ['pointerup', 'pointercancel']) f.el.addEventListener(kind, end);
+}
+
+/** One click is enough, then it flies over to him. */
+function toss(f) {
+  pick(f);
+  f.flying = true;
+  const began = performance.now(), [a, b] = f.home;
+  const fly = () => {
+    const k = still ? 1 : Math.min(1, (performance.now() - began) / 560), home = $('#files').getBoundingClientRect();
+    const x = me.x * Z - scrollX, y = me.y * Z - scrollY;
+    place(f, a + (x - home.left - 59 - a) * k, b + (y - home.top - 36 - b) * k - Math.sin(k * Math.PI) * 70);
+    awake = true;
+    const near = !!blot.food_near(...world(x, y), f.kind);
+    if (k < 1) return requestAnimationFrame(fly);
+    f.flying = false;
+    if (near && me.on !== 'behind') feed(f, x, y);
+    else put(f);
+  };
+  fly();
 }
 function returned(f) {
   if (!f) return;
@@ -354,9 +399,12 @@ function linked() {
   return who.length === 1 ? Array(4).fill(who[0]) : who;
 }
 let him = null;
-$('#send').onclick = async e => {
-  const url = linkTo(him), button = e.currentTarget;
-  if (navigator.share && matchMedia('(pointer: coarse)').matches) return navigator.share({ url }).catch(() => {});
+async function pass(url, button) {
+  if (button.told) return;
+  if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+    try { return await navigator.share({ url }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  button.told = button.textContent;
   try {
     await navigator.clipboard.writeText(url);
     button.textContent = 'Link copied';
@@ -364,8 +412,9 @@ $('#send').onclick = async e => {
     history.replaceState(null, '', url);
     button.textContent = 'Copy the address up top';
   }
-  setTimeout(() => { button.textContent = 'Send him to a friend'; }, 2500);
-};
+  setTimeout(() => { button.textContent = button.told; button.told = null; }, 2500);
+}
+$('#send').onclick = e => pass(linkTo(him), e.currentTarget);
 
 const an = name => (/^[aeiou]/.test(name) && !/^uni/.test(name) ? 'an ' : 'a ') + name;
 function retitle(who) {
@@ -649,8 +698,11 @@ for (const box of all('.gets')) {
   const main = $('.get', box), words = $('.small', box), other = $('.other', box);
   if (!main || !other) continue;
   if (phone) {
-    words.firstChild.data = 'He’s free, but he only lives on computers. Open this on yours.';
+    words.firstChild.data = 'He’s free, but he only lives on computers. Send it to yours.';
     other.remove();
+    main.textContent = 'Send me the link';
+    main.href = location.origin + location.pathname;
+    main.onclick = e => { e.preventDefault(); pass(main.href, main); };
   } else if (/mac/i.test(machine)) {
     [main.href, other.href] = [other.href, main.href];
     words.firstChild.data = 'It’s free. This one’s for Macs, macOS 14 and up.';

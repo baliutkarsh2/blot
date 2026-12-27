@@ -94,7 +94,7 @@ main { overflow-x: clip; }
 .files p { position: absolute; left: 0; right: 12px; bottom: 0; text-align: center; font-size: 17px; }
 .file {
   position: absolute; left: 0; top: 0; width: 118px; padding: 4px 0;
-  display: grid; justify-items: center; gap: 6px; touch-action: none; cursor: grab;
+  display: grid; justify-items: center; gap: 6px; touch-action: pan-y; cursor: grab;
   font-size: 14px; line-height: 1.2; text-align: center; user-select: none; -webkit-user-select: none;
 }
 .file svg { width: 54px; height: 65px; transition: transform .16s; }
