@@ -42,7 +42,7 @@ echo disk > /Volumes/Twin/twin.txt; echo home > "$box/twin.txt"
 ask -e 'tell application "Finder" to delete (POSIX file "/Volumes/Twin/twin.txt" as alias)' >/dev/null
 say "drop 0 0 $box/twin.txt" 68; ls -A /Volumes/Twin/.Trashes/* "$HOME/.Trash" | grep twin
 say menu; say "pick 100" 6
-ok "two with one name stay where they are" '[ ! -e "$box/twin.txt" ] && [ "$(cat "$HOME/.Trash/twin.txt")" = home ] && ls -d "$box"/Back* 2>/dev/null | wc -l | grep -q 0'
+ok "two with one name stay where they are" '[ ! -e "$box/twin.txt" ] && [ "$(cat "$HOME/.Trash/twin.txt")" = home ] && [ -z "$(ls -d "$box"/Back* 2>/dev/null)" ]'
 hdiutil detach -quiet -force /Volumes/Twin
 say menu; say "pick 100" 6; ok "and alone it comes back" '[ "$(cat "$box/twin.txt" 2>/dev/null)" = home ]'
 ask -e 'tell application "BlotTest" to quit' >/dev/null || pkill -x BlotTest
