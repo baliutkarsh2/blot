@@ -2,9 +2,11 @@
 
 [![Blot standing on the words of its own web page](site/card.png)](https://blot.ubali.dev/)
 
-**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or [meet it on its web page first](https://blot.ubali.dev/).
+**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or **[for Mac](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Mac.dmg)**, or [meet it on its web page first](https://blot.ubali.dev/).
 
 A small creature that lives on your screen, on top of whatever you are doing. It walks along the edges of your windows, falls when you close one, and naps on your terminal.
+
+![A recording of a Mac. The window Blot stands on is closed, Blot falls onto the Dock, gets up and looks angry](assets/falls.gif)
 
 Drag a file onto it and it eats the file. That only moves the file to the Recycle Bin, where it stays until you empty the bin. Click its belly within twenty seconds and it hands the file straight back. Anything that would not fit in the bin, or could not come back from it, Blot refuses to eat.
 
