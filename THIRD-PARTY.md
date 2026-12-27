@@ -43,6 +43,8 @@ The Windows and web lists were read from the finished programs. The Mac list com
 | objc2-security | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Mac |
 | objc2-service-management | 0.3.2 | Zlib OR Apache-2.0 OR MIT | Mac |
 
+The web page also uses two fonts, Bagel Fat One and Atkinson Hyperlegible Next. Both are shared under the SIL Open Font License, and their full licences are next to them in `site/fonts`.
+
 ## Copyright notices
 
 ```

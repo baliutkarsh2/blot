@@ -1,4 +1,5 @@
-//! Builds the playground, a single page that opens with a double click.
+//! Builds the playground, a single page that opens with a double click, and the
+//! website in `out/site`.
 //!
 //! Run `cargo run -p blot-web` and open `out/playground.html`. The first time,
 //! run `rustup target add wasm32-unknown-unknown`.
@@ -33,6 +34,26 @@ fn main() {
     let to = out.join("playground.html");
     fs::write(&to, &page).expect("writing the page");
     println!("Built out/playground.html, {} KB", page.len() / 1024);
+
+    let site = out.join("site");
+    let _ = fs::remove_dir_all(&site);
+    copy(&root.join("site"), &site);
+    fs::create_dir_all(site.join("play")).expect("the playground folder");
+    fs::write(site.join("play/index.html"), &page).expect("writing the playground");
+    fs::write(site.join("blot.wasm"), &wasm).expect("writing the module");
+    println!("Built out/site");
+}
+
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder for the site");
+    for e in fs::read_dir(from).expect("the site folder").flatten() {
+        let there = to.join(e.file_name());
+        if e.path().is_dir() {
+            copy(&e.path(), &there);
+        } else {
+            fs::copy(e.path(), there).expect("copying the site");
+        }
+    }
 }
 
 fn base64(bytes: &[u8]) -> String {

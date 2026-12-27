@@ -1,20 +1,34 @@
 # Blot
 
+[![Blot standing on the words of its own web page](site/card.png)](https://baliutkarsh2.github.io/blot/)
+
+**[Download for Windows](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe)** or [meet it on its web page first](https://baliutkarsh2.github.io/blot/).
+
 A small creature that lives on your screen, on top of whatever you are doing. It walks along the edges of your windows, falls when you close one, and naps on your terminal.
 
 Drag a file onto it and it eats the file. That only moves the file to the Recycle Bin, so you can always get it back. Click its belly within ten seconds and it hands the file straight back.
 
-Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and many others. It stays the same pet with the same memories whichever shape it wears.
+Blot starts out as a drop of ink. Ink can be drawn as anything, so it can also turn into a cat, a tiger, a unicorn, a robot and dozens of others. It stays the same pet with the same memories whichever shape it wears.
+
+## Getting it
+
+Download [Blot-Setup.exe](https://github.com/baliutkarsh2/blot/releases/latest/download/Blot-Setup.exe) and open it. It is made for Windows 11 and does not need an administrator. If you would rather not install anything, the [latest release](https://github.com/baliutkarsh2/blot/releases/latest) also has a zip that you can unpack and run.
+
+Windows will warn you the first time, because Blot is new and does not have a paid signature. Press More info and then Run anyway. If you want to be sure of the file, compare it with the checksums on the release page. GitHub builds every release from the code you see here.
+
+Blot wakes up with your computer. You can turn that off in its menu. To remove it, open Windows Settings, go to Apps and uninstall it there.
+
+There is no download for a Mac yet.
 
 ## Living with it
 
 Stroke it with the mouse and it is happy. Do that right after a trick, three times, and it learns the trick. You can also pick it up and throw it.
 
-Right click it to choose another shape, get an older meal back, turn on calm mode or sound, or make it start with Windows. Press Ctrl+Alt+B to save its last fifteen seconds as a clip in your Pictures folder.
+Right click it to choose another shape, get an older meal back, turn on calm mode or sound, or stop it from starting with Windows. Press Ctrl+Alt+B to save its last fifteen seconds as a clip in your Pictures folder.
 
 ## What it will never do
 
-It touches only the files you drop on it. It never moves your mouse or your windows, never takes the keyboard and never goes online. It knows that you are typing but never what you type.
+It touches only the files you drop on it. It never moves your mouse or your windows, never takes the keyboard and never goes online. It knows that you are typing but never what you type. The [privacy page](PRIVACY.md) says exactly what it notices and what it remembers.
 
 ## Building it
 
@@ -32,8 +46,12 @@ cargo run --release -p blot-win
 
 `blot-mac` does the same for a Mac. It builds, but nobody has run it on one yet, and its own README lists what to try first.
 
-`blot-web` makes a single web page with a pretend desktop where you can play with Blot. Run `cargo run --release -p blot-web` and open `out/playground.html`. It needs the `wasm32-unknown-unknown` target.
+`blot-web` runs Blot in a browser. It makes a pretend desktop to play with and the web page in the `site` folder. Run `cargo run --release -p blot-web` and open `out/playground.html`. It needs the `wasm32-unknown-unknown` target.
 
 `blot-lab` draws sheets of poses and shapes so the art can be judged by eye. Try `cargo run --release -p blot-lab -- shapes` and look in the `out` folder.
 
-To add a shape, write a few lines in `crates/blot-core/src/shapes.rs`.
+## Helping
+
+New creatures and fixes are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to draw one, and [SECURITY.md](SECURITY.md) how to report something serious.
+
+Blot is shared under the [MIT licence](LICENSE). [THIRD-PARTY.md](THIRD-PARTY.md) lists the work by others that it uses.
