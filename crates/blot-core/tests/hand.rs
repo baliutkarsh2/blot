@@ -99,30 +99,31 @@ fn the_place_is_free_again_once_he_or_the_hand_has_left() {
 /// The hand sets off while he sits there and arrives while he is up.
 #[test]
 fn a_hand_that_comes_while_he_is_up_still_gets_him() {
-    let mut late = 0;
-    for trick in [Trick::Hop, Trick::Flip] {
+    let hop = |trick| Act::Do { trick, mini: false };
+    for act in [hop(Trick::Hop), hop(Trick::Flip), Act::Greet, Act::Aha { learned: true }] {
+        let mut late = 0;
         for n in 4..50 {
             let (mut b, mut s) = awake();
             let at = s.cursor;
             s.cursor = at + v(-300.0, -200.0);
             (0..40).for_each(|_| tick(&mut b, &mut s));
-            b.strike(Act::Do { trick, mini: false });
+            b.strike(act);
             (0..n).for_each(|_| tick(&mut b, &mut s));
-            if !matches!(b.act, Act::Do { .. }) {
+            if b.act != act {
                 break;
             }
             late += !b.touches(at) as usize;
             s.cursor = at;
             tick(&mut b, &mut s);
-            assert!(b.catches(at) && b.kept().is_some(), "{trick:?}, frame {n}");
+            assert!(b.catches(at) && b.kept().is_some(), "{act:?}, frame {n}");
             b.button_down(at);
             s.button = true;
             for _ in 0..12 {
                 s.cursor += v(2.0, -3.0);
                 tick(&mut b, &mut s);
             }
-            assert_eq!(b.act, Act::Held, "{trick:?}, frame {n}");
+            assert_eq!(b.act, Act::Held, "{act:?}, frame {n}");
         }
+        assert!(late > 4, "{act:?}, he was never up, so this proves nothing");
     }
-    assert!(late > 10, "he was never up, so this proves nothing");
 }

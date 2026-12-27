@@ -544,10 +544,11 @@ impl Blot {
         self.touches(p) || self.stands_at(p) || self.hand.is_some_and(|(q, _)| q.dist(p) < SLIP)
     }
 
-    /// The spot he does a trick on. A hand on its way to him gets there after he has
-    /// jumped, so it stays his until he is down again.
+    /// The spot he does a trick or hops on. A hand on its way to him gets there after
+    /// he has jumped, so it stays his until he is down again.
     fn stands_at(&self, p: V2) -> bool {
-        if !matches!(self.act, Act::Do { .. }) || !matches!(self.on, On::Floor | On::Edge(_)) {
+        let busy = matches!(self.act, Act::Do { .. }) || self.alt > 0.0 && !self.act.on_foot();
+        if !busy || !matches!(self.on, On::Floor | On::Edge(_)) {
             return false;
         }
         let (k, build) = (self.body.size, &self.body.shape.build);
