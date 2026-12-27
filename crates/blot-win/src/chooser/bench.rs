@@ -157,8 +157,7 @@ impl Sheet {
             Spot::Dice => {
                 let seed = self.opened.elapsed().as_nanos() as u32;
                 self.mix(Recipe::random(seed));
-                self.bench.pips = self.bench.pips % 6 + 1 + (seed % 3) as usize;
-                self.bench.pips = (self.bench.pips - 1) % 6 + 1;
+                self.bench.pips = (self.bench.pips + (seed / 97 % 5) as usize) % 6 + 1;
             }
             Spot::Copy => {
                 let done = copy(self.hwnd, &self.bench.recipe.to_string());
@@ -259,9 +258,9 @@ impl Sheet {
 
     fn draw_model(&mut self, r: Rect) {
         let k = self.k;
-        self.fill(0, (r.y0 * k) as i32 - 6, self.w, (r.y1 * k) as i32 + 4, self.look.paper);
+        self.fill(0, (TOP * k) as i32, self.w, (r.y1 * k) as i32 + 4, self.look.paper);
         let t = &mut self.bench.model;
-        t.fit(&mut self.painter, &mut self.canvas, Rect::new(r.x0 + 8.0, r.y0 + 8.0, r.x1 - 8.0, r.y1 - 8.0), 2.3);
+        t.fit(&mut self.painter, &mut self.canvas, Rect::new(r.x0 + 8.0, r.y0 + 8.0, r.x1 - 8.0, r.y1 - 8.0), 3.0);
         let (shot, zoom, low) = (t.shot(), t.zoom * t.pop.max(0.0), t.low);
         let feet = v(r.center().x, r.y1 - 8.0 - low * zoom);
         self.portrait(&shot, feet, zoom, r.w() * 0.5, 2.0, [0, (TOP * k) as i32, self.w, (r.y1 * k) as i32 + 4]);

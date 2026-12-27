@@ -265,6 +265,7 @@ pub unsafe extern "system" fn on_sheet(w: HWND, m: u32, a: WPARAM, b: LPARAM) ->
             }
         }
         WM_ERASEBKGND => return LRESULT(1),
+        #[cfg(not(feature = "puppet"))]
         WM_ACTIVATE if a.0 & 0xffff == WA_INACTIVE as usize => close(),
         WM_LBUTTONDOWN => {
             unsafe { SetCapture(w) };
@@ -783,15 +784,18 @@ impl Sheet {
         if self.wear_at.is_some_and(|t| t.elapsed().as_secs_f32() > 0.35) {
             self.wear_now();
         }
-        if self.page == Page::Mix {
-            self.live_bench(dt);
-        } else {
-            self.live(dt);
-        }
+        self.live_page(dt);
         if self.stale {
             self.draw();
         }
         false
+    }
+
+    fn live_page(&mut self, dt: f32) {
+        match self.page {
+            Page::Mix => self.live_bench(dt),
+            _ => self.live(dt),
+        }
     }
 
     /// Reads where the pointer is, and notices a click outside. Losing the focus
@@ -1056,6 +1060,10 @@ impl Sheet {
 
     /// Nothing is written above `top`, so names slide away under the header.
     fn text(&self, s: &str, r: Rect, font: usize, colour: u32, how: DRAW_TEXT_FORMAT, top: f32) {
+        // Windows reads one letter even when it is told that there are none.
+        if s.is_empty() {
+            return;
+        }
         let px = |n: f32| (n * self.k).round() as i32;
         let mut r = RECT { left: px(r.x0), top: px(r.y0), right: px(r.x1), bottom: px(r.y1) };
         let mut s: Vec<u16> = s.encode_utf16().collect();
@@ -1106,6 +1114,7 @@ fn over(under: u32, top: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use blot_core::mix::Recipe;
 
     #[test]
     fn everyone_has_a_place_of_their_own() {
@@ -1120,6 +1129,78 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A sheet that is never shown.
+    fn hidden(worn: &'static Shape) -> Sheet {
+        unsafe {
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(on_sheet), lpszClassName: w!("BlotSheet"), ..Default::default() });
+        }
+        let mut s = Sheet::new(POINT { x: 300, y: 300 }, worn).unwrap();
+        s.draw();
+        s
+    }
+
+    fn wait(s: &mut Sheet, frames: usize) {
+        for _ in 0..frames {
+            s.live_page(1.0 / 60.0);
+            if s.stale {
+                s.draw();
+            }
+        }
+        save(s);
+    }
+
+    fn save(s: &Sheet) {
+        thread_local!(static N: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+        let n = N.with(|n| n.replace(n.get() + 1));
+        let Some(to) = std::env::var_os("MIX_PICTURES") else { return };
+        let px = unsafe { std::slice::from_raw_parts(s.bits.cast::<u8>(), (s.w * s.h * 4) as usize) };
+        std::fs::write(std::path::Path::new(&to).join(format!("sheet{n}_{}_{}.raw", s.w, s.h)), px).unwrap();
+    }
+
+    fn click(s: &mut Sheet, r: Rect) {
+        let p = r.center() * s.k;
+        s.heat(s.spot(p));
+        s.press(p);
+        s.release(p);
+        wait(s, 40);
+    }
+
+    #[test]
+    fn mixing_works_with_mouse_and_keys() {
+        let mut s = hidden(shapes::named("Fox").unwrap());
+        let r = s.way().0;
+        click(&mut s, r);
+        assert!(s.page == Page::Mix);
+        assert_eq!(s.bench.recipe.to_string(), "fox+fox+fox+fox");
+        let at = s.places();
+        click(&mut s, at.buttons[0]);
+        let rolled = s.bench.recipe;
+        assert!(std::ptr::eq(s.worn, rolled.shape()) && s.wear_at.is_some());
+
+        // Someone else's head, picked from the sheet.
+        click(&mut s, at.reels[1]);
+        assert!(s.page == Page::Pick(Role::Head));
+        s.key(VK_HOME);
+        s.key(VK_RETURN);
+        assert!(s.page == Page::Mix && s.bench.recipe.0[1] == 0 && s.hot == Spot::Reel(1));
+        s.key(VK_LEFT);
+        assert_eq!(s.bench.recipe.0[1], shapes::all().len() - 1);
+        s.key(VK_RIGHT);
+        s.key(VK_TAB);
+        assert!(s.hot == Spot::Reel(2));
+        wait(&mut s, 30);
+        assert_eq!((s.bench.recipe.0[0], s.bench.recipe.0[2]), (rolled.0[0], rolled.0[2]));
+        assert!(s.back() && s.page == Page::All && !s.back());
+
+        // It opens again with the mixed one still in its pickers.
+        let mut s = hidden(Recipe::parse("bear+unicorn+bee+toucan").unwrap().shape());
+        assert!(s.page == Page::Mix);
+        assert_eq!(s.bench.recipe.to_string(), "bear+unicorn+bee+toucan");
+        s.look = DARK;
+        s.draw();
+        wait(&mut s, 60);
     }
 
     #[test]

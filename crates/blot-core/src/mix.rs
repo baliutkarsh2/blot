@@ -354,7 +354,7 @@ impl Recipe {
         body != head && body != tail && head != tail && body != coat
     }
 
-    /// Makes it from its parts, even when they all have the same owner.
+    /// Puts one together from its parts. `shape` remembers what it made and this does not.
     pub fn build(self) -> Shape {
         let [body, head, tail, coat] = ROLES.map(|r| self.of(r));
         let mut s = Shape { name: Box::leak(self.to_string().into_boxed_str()), ..body.clone() };
