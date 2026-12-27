@@ -95,7 +95,9 @@ try hdiutil attach -quiet -noautoopen "$draft"
 # Finder lays the window out. Without that the image still works and looks plain.
 perl -e 'alarm 60; exec @ARGV' osascript "$here/pack/layout.applescript" || echo "The window keeps its plain look"
 sync
-try hdiutil detach -quiet /Volumes/Blot
+# Finder or Spotlight can hold on to it for a while. Everything is written by now, so it may be pulled out.
+for _ in 1 2 3 4 5 6; do hdiutil detach -quiet /Volumes/Blot && break; sleep 4; done
+[ ! -d /Volumes/Blot ] || try hdiutil detach -force -quiet /Volumes/Blot
 rm -f out/Blot-Mac.dmg
 try hdiutil convert -quiet "$draft" -format UDZO -imagekey zlib-level=9 -o out/Blot-Mac.dmg
 try hdiutil verify -quiet out/Blot-Mac.dmg
