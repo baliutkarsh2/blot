@@ -40,3 +40,41 @@ jobs:
         with:
           name: shots-${{ matrix.scale }}
           path: shots
+
+  # Whoever has the last release gets this one, and he still knows them.
+  update:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          Invoke-WebRequest https://github.com/baliutkarsh2/blot/releases/download/v1.2.0/Blot-Setup.exe -OutFile old.exe
+          Start-Process .\old.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru | ForEach-Object { [void]$_.WaitForExit(40000) }
+      - run: |
+          $env:ISCC = (Get-ChildItem 'C:\Program Files (x86)\Inno Setup*\ISCC.exe' | Select-Object -First 1).FullName
+          installer\build.ps1; Get-ChildItem out\release
+      - run: |
+          $home2 = "$env:LOCALAPPDATA\Blot"
+          $was = Get-Process Blot; "before, $($was.MainModule.FileVersionInfo.FileVersion)"
+          $born = Select-String "$home2\blot.txt" -Pattern '^(born|seed) ' | ForEach-Object Line
+          Set-Content "$home2\settings.txt" "calm off`nsound off`nshape Penguin"
+          Start-Process .\out\release\Blot-Setup.exe '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -PassThru | ForEach-Object { [void]$_.WaitForExit(40000) }
+          pip install --quiet pillow
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);'
+          New-Item -ItemType Directory shots | Out-Null
+          foreach ($n in 1..14) { [W.U]::mouse_event(1, 3, 0, 0, [IntPtr]::Zero); Start-Sleep 1.2; python -c "from PIL import ImageGrab; ImageGrab.grab().save('shots/update-$n.png')" }
+          $now = @(Get-Process Blot); "after, $($now.Count) running, $($now[0].MainModule.FileVersionInfo.FileVersion)"
+          $same = Select-String "$home2\blot.txt" -Pattern '^(born|seed) ' | ForEach-Object Line
+          Get-Content "$home2\settings.txt"
+          if ("$born" -ne "$same") { throw "he forgot, $born and now $same" }
+          if ($now.Count -ne 1 -or $now[0].MainModule.FileVersionInfo.FileVersion -notlike '1.3.0*') { throw 'the old one is still there' }
+          if (-not (Select-String "$home2\settings.txt" -Pattern '^met on')) { throw 'he never said hello' }
+          'he still knows you'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: shots-update
+          path: shots
