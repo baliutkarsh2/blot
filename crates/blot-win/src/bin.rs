@@ -632,7 +632,9 @@ mod tests {
     fn kitchen(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join("blot-tests").join(format!("{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        d
+        // Some computers give the temporary folder a short name, like RUNNER~1.
+        let real = std::fs::canonicalize(&d).unwrap();
+        PathBuf::from(real.to_str().unwrap().trim_start_matches(r"\\?\"))
     }
     fn info_file(bin: &Path) -> PathBuf {
         label_of(bin).unwrap()
