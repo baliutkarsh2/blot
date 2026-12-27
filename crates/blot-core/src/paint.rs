@@ -342,8 +342,8 @@ impl Page {
     }
 }
 
-/// The area this moment covers, in the same units as the screen.
-pub fn bounds(s: &Shot) -> Rect {
+/// The area the body covers, without anything that sticks out.
+fn body_bounds(s: &Shot) -> Rect {
     let mut r = Rect::empty_at(s.frame.c);
     for p in &s.rim {
         r.include(*p, 3.0);
@@ -376,6 +376,12 @@ pub fn bounds(s: &Shot) -> Rect {
         r.include(s.curl[CURL - 1], 26.0);
     }
     r.include(s.base + s.normal * -5.0, 4.0);
+    r
+}
+
+/// The area this moment covers, in the same units as the screen.
+pub fn bounds(s: &Shot) -> Rect {
+    let mut r = body_bounds(s);
     if !s.shape.is_ink() {
         let mut add = |b: Rect| {
             r.include(v(b.x0, b.y0), 0.0);
@@ -388,6 +394,16 @@ pub fn bounds(s: &Shot) -> Rect {
         s.shape.hat.iter().for_each(|x| add(hat_bounds(s, x)));
     }
     r
+}
+
+/// Further from the body than anything looks.
+const AWAY: f32 = 1000.0;
+
+/// The pixels the body can touch, as first and one past the last.
+#[derive(Clone, Copy)]
+struct Room {
+    x: (usize, usize),
+    y: (usize, usize),
 }
 
 impl Painter {
@@ -472,7 +488,28 @@ impl Painter {
             }
             (d, tip)
         };
-        self.measure(w + 2, h + 2, k, world, probe);
+        let bare = page_free(s);
+        // Wide wings leave a lot of canvas that the body never reaches.
+        let room = if is_ink || !bare {
+            Room { x: (0, w), y: (0, h) }
+        } else {
+            let mut b = body_bounds(s);
+            for l in limbs.iter().filter(|l| l.joined) {
+                let l = l.bounds(0.0);
+                b.include(v(l.x0, l.y0), 0.0);
+                b.include(v(l.x1, l.y1), 0.0);
+            }
+            for side in [-31.0, 31.0] {
+                b.include(s.base + right * (side * s.pose.wide * size), 4.0);
+            }
+            let b = b.grow(9.0);
+            let span = |from: f32, to: f32, at: f32, most: usize| {
+                let k = |x: f32| (x * scale - at).clamp(0.0, most as f32) as usize;
+                (k(from), k(to))
+            };
+            Room { x: span(b.x0, b.x1, ox, w), y: span(b.y0, b.y1, oy, h) }
+        };
+        self.measure(w + 2, h + 2, room, k, world, probe);
         for (_, room) in &joined {
             // Tips are too thin to be guessed from their neighbours.
             let b = room.grow(-7.0);
@@ -489,12 +526,11 @@ impl Painter {
                 }
             }
         }
-        let bare = page_free(s);
         if !is_ink {
             paint_behind(s, &limbs, line, scale, Field { d: &self.field, w }, out);
         }
 
-        self.soften(w + 2, h + 2, (1.7 * scale * size).round().max(1.0) as usize);
+        self.soften(w + 2, room, (1.7 * scale * size).round().max(1.0) as usize);
 
         let gape = clamp01(s.pose.gape);
         let page = s.noodle.as_ref().map(|n| page(n, s.frame.to_world(v(0.0, -7.0)), size));
@@ -530,8 +566,8 @@ impl Painter {
         }
         let lead = if s.stains[0].1 > 0.0 { s.stains[0].0 } else { [0.36, 0.45, 0.95] };
 
-        for j in 0..h {
-            for i in 0..w {
+        for j in room.y.0..room.y.1 {
+            for i in room.x.0..room.x.1 {
                 let at = (j + 1) * (w + 2) + i + 1;
                 let d = self.field[at];
                 let p = world(i + 1, j + 1);
@@ -663,31 +699,57 @@ impl Painter {
             }
         }
         if !s.shape.is_ink() {
+            if s.shape.sails.iter().any(Sail::is_hat) {
+                paint_sails(s, &limbs, Sail::is_hat, line, scale, &|_| false, out);
+                // The eyes stay in front of a brim, also when they are pushed up under it.
+                for e in &face.eyes {
+                    let c = s.frame.to_world(e.c);
+                    let r = (e.rx.max(e.ry) + 3.0) * s.frame.ax.len().max(s.frame.ay.len());
+                    let span = |at: f32, from: i32, most: usize| {
+                        let k = |x: f32| ((x * scale) as i32 - from).clamp(0, most as i32) as usize;
+                        k(at - r)..k(at + r)
+                    };
+                    for j in span(c.y, out.y, h) {
+                        for i in span(c.x, out.x, w) {
+                            let p = world(i + 1, j + 1);
+                            let cov = clamp01(0.5 - self.field[(j + 1) * (w + 2) + i + 1] * scale);
+                            let mut px = Px { c: [0.0; 3], a: 0.0 };
+                            face.eye(e, &mut px, origin + qx * p.x + qy * p.y, cov, scale);
+                            if px.a > 0.0 {
+                                px.onto(&mut out.px[j * w + i]);
+                            }
+                        }
+                    }
+                }
+            }
             let front: Vec<&Limb> = limbs.iter().filter(|l| l.front && !l.joined).collect();
             paint_limbs(&front, line, scale, s.shape.gloss, Field { d: &self.field, w }, true, out);
             if let Some(h) = &s.shape.hat {
                 paint_hat(s, h, line, scale, s.shape.gloss, out);
             }
-            paint_sails(s, &limbs, true, line, scale, &|_| false, out);
+            paint_sails(s, &limbs, |f| f.front && !f.is_hat(), line, scale, &|_| false, out);
         }
     }
 
     /// Fills in distances. They change so evenly that every second pixel is enough
     /// near an edge and every fourth elsewhere. The rest are blended.
-    fn measure(&mut self, w: usize, h: usize, k: f32, world: impl Fn(usize, usize) -> V2, probe: impl Fn(V2) -> (f32, f32)) {
+    fn measure(&mut self, w: usize, h: usize, room: Room, k: f32, world: impl Fn(usize, usize) -> V2, probe: impl Fn(V2) -> (f32, f32)) {
         const UNKNOWN: (f32, f32) = (f32::MAX, 0.0);
         let mean = |a: (f32, f32), b: (f32, f32)| ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
         let (gw, gh) = (w.div_ceil(4) * 2 + 1, h.div_ceil(4) * 2 + 1);
+        // Whole squares of four, one field pixel wider than the room on each side.
+        let part = |r: (usize, usize), most: usize| (r.0 / 4 * 2, ((r.1 + 2).div_ceil(4) * 2 + 1).min(most));
+        let ((i0, i1), (j0, j1)) = (part(room.x, gw), part(room.y, gh));
         let g = &mut self.coarse;
         g.clear();
         g.resize(gw * gh, UNKNOWN);
-        for j in (0..gh).step_by(2) {
-            for i in (0..gw).step_by(2) {
+        for j in (j0..j1).step_by(2) {
+            for i in (i0..i1).step_by(2) {
                 g[j * gw + i] = probe(world(i * 2, j * 2));
             }
         }
-        for j in (1..gh).step_by(2) {
-            for i in (1..gw).step_by(2) {
+        for j in (j0 + 1..j1).step_by(2) {
+            for i in (i0 + 1..i1).step_by(2) {
                 let at = j * gw + i;
                 let c = [g[at - gw - 1], g[at - gw + 1], g[at + gw - 1], g[at + gw + 1]];
                 let plain = c.iter().all(|c| c.0 > 3.8 * k + 1.6) || c.iter().all(|c| c.0 < -3.8 * k - 0.6);
@@ -704,26 +766,31 @@ impl Painter {
         }
         self.field.clear();
         self.tip.clear();
-        for j in 0..h {
+        self.field.resize(w * h, AWAY);
+        self.tip.resize(w * h, 0.0);
+        let ends = |a: usize, b: usize, most: usize| a * 2..((b - 1) * 2 + 1).min(most);
+        for j in ends(j0, j1, h) {
             let (top, low) = (&g[j / 2 * gw..][..gw], &g[j.div_ceil(2) * gw..][..gw]);
-            for i in 0..w {
+            for i in ends(i0, i1, w) {
                 let (a, b) = (i / 2, i.div_ceil(2));
                 let m = mean(mean(top[a], top[b]), mean(low[a], low[b]));
-                self.field.push(m.0);
-                self.tip.push(m.1);
+                (self.field[j * w + i], self.tip[j * w + i]) = m;
             }
         }
     }
 
-    fn soften(&mut self, w: usize, h: usize, r: usize) {
+    fn soften(&mut self, w: usize, room: Room, r: usize) {
         self.soft.clone_from(&self.field);
         for d in self.soft.iter_mut() {
             *d = d.min(6.0);
         }
+        // One field pixel wider than the room on each side.
+        let (x, y) = ((room.x.0, room.x.1 + 2), (room.y.0, room.y.1 + 2));
         for pass in 0..2 {
-            let (lines, len, stride, jump) = if pass == 0 { (h, w, 1, w) } else { (w, h, w, 1) };
-            for l in 0..lines {
-                let at = |i: usize| l * jump + i * stride;
+            let (lines, along, stride, jump) = if pass == 0 { (y, x, 1, w) } else { (x, y, w, 1) };
+            let len = along.1 - along.0;
+            for l in lines.0..lines.1 {
+                let at = |i: usize| l * jump + (along.0 + i) * stride;
                 self.row.clear();
                 self.row.extend((0..len).map(|i| self.soft[at(i)]));
                 let mut sum: f32 = (0..=r).map(|i| self.row[i.min(len - 1)]).sum::<f32>() + self.row[0] * r as f32;
@@ -788,7 +855,7 @@ fn paint_behind(s: &Shot, limbs: &[Limb], line: C3, scale: f32, body: Field, out
     let behind: Vec<&Limb> = limbs.iter().filter(|l| !l.front && !l.joined).collect();
     let tails = behind.iter().take_while(|l| l.group == 0).count();
     paint_limbs(&behind[..tails], line, scale, gloss, body, false, out);
-    paint_sails(s, limbs, false, line, scale, &|i| body.at(i) < -0.75, out);
+    paint_sails(s, limbs, |f| !f.front, line, scale, &|i| body.at(i) < -0.75, out);
     if let Some(r) = &s.shape.ruff {
         paint_ruff(s, r, line, scale, gloss, body, out);
     }
@@ -932,57 +999,7 @@ impl Face {
         }
         let aa = scale.max(0.6);
         for e in &self.eyes {
-            if e.show <= 0.0 {
-                continue;
-            }
-            let d = q - e.c;
-            if d.x.abs() > e.rx + 2.0 || d.y.abs() > e.ry + 2.5 {
-                continue;
-            }
-            let n = v(d.x / e.rx, d.y / e.ry);
-            let ball = (n.len() - 1.0) * e.rx.min(e.ry);
-            let shut = 1.0 - self.open.min(1.0);
-            let slant = -self.brow * e.side * n.x * 0.42 * (1.0 - shut * 0.8);
-            let brow_drop = self.brow.max(0.0) * 0.22 + (-self.brow).max(0.0) * 0.06;
-            let lid = 1.08 - shut * 1.62 - brow_drop - slant - 0.10 * n.x * n.x * (1.0 - shut);
-            let lower = -1.08 + self.squint * (1.28 - 0.62 * n.x * n.x) + shut * 0.62;
-            let above = (n.y - lid) * e.ry;
-            let below = (lower - n.y) * e.ry;
-            let hidden = above.max(below);
-            let ink = ball.max(hidden);
-            let a = clamp01(0.5 - ink * aa) * cov * self.alpha * e.show;
-            if let Some(ring) = self.has.ring {
-                px.over(ring, clamp01(1.7 - ink) * clamp01(ink * aa + 0.8) * 0.75 * cov * self.alpha * e.show);
-            }
-            // A closed eye leaves a soft line.
-            if ball < 0.5 && lid - lower < 0.34 {
-                let y = (lid + lower) * 0.5 + if self.squint > 0.4 { 0.0 } else { -0.10 + 0.22 * n.x * n.x };
-                let line = ((n.y - y) * e.ry).abs() - 0.85;
-                let end = (n.x.abs() - 0.86) * e.rx;
-                let a = clamp01(0.5 - line.max(end) * aa) * cov * self.alpha * e.show;
-                px.over(self.lash, a * 0.92);
-                continue;
-            }
-            if a <= 0.0 {
-                continue;
-            }
-            let shade = smooth(-0.1, 1.2, n.y) * 0.16;
-            let white = match self.has.eyes {
-                Eyes::Slit(c) | Eyes::Glow(c) => c,
-                _ => EYE,
-            };
-            px.over(mix(white, white.map(|w| w * 0.62), shade * 1.6), a);
-            // Pupils are measured inside the eye, so they squash exactly as it does.
-            let pr = 3.75 * self.pupil;
-            let pc = v(self.look.x * (6.4 - pr * 0.72), self.look.y * (7.9 - pr * 0.9));
-            let pd = v(n.x * 6.4, n.y * 7.9) - pc;
-            let pupil = match self.has.eyes {
-                Eyes::Slit(_) if !self.has.round => (v(pd.x * 2.1, pd.y * 0.78).len() - pr) * 0.6,
-                _ => v(pd.x, pd.y * 0.92).len() - pr,
-            };
-            px.over(PUPIL, clamp01(0.5 - pupil * aa) * a);
-            let glint = (pd - v(-pr * 0.34, pr * 0.40)).len() - pr * 0.31;
-            px.over([1.0; 3], clamp01(0.5 - glint * aa) * a * 0.96);
+            self.eye(e, px, q, cov, scale);
         }
         if self.line > 0.02 {
             let d = q - self.mouth;
@@ -999,6 +1016,61 @@ impl Face {
 }
 
 impl Face {
+    fn eye(&self, e: &Eye, px: &mut Px, q: V2, cov: f32, scale: f32) {
+        let aa = scale.max(0.6);
+        if e.show <= 0.0 {
+            return;
+        }
+        let d = q - e.c;
+        if d.x.abs() > e.rx + 2.0 || d.y.abs() > e.ry + 2.5 {
+            return;
+        }
+        let n = v(d.x / e.rx, d.y / e.ry);
+        let ball = (n.len() - 1.0) * e.rx.min(e.ry);
+        let shut = 1.0 - self.open.min(1.0);
+        let slant = -self.brow * e.side * n.x * 0.42 * (1.0 - shut * 0.8);
+        let brow_drop = self.brow.max(0.0) * 0.22 + (-self.brow).max(0.0) * 0.06;
+        let lid = 1.08 - shut * 1.62 - brow_drop - slant - 0.10 * n.x * n.x * (1.0 - shut);
+        let lower = -1.08 + self.squint * (1.28 - 0.62 * n.x * n.x) + shut * 0.62;
+        let above = (n.y - lid) * e.ry;
+        let below = (lower - n.y) * e.ry;
+        let hidden = above.max(below);
+        let ink = ball.max(hidden);
+        let a = clamp01(0.5 - ink * aa) * cov * self.alpha * e.show;
+        if let Some(ring) = self.has.ring {
+            px.over(ring, clamp01(1.7 - ink) * clamp01(ink * aa + 0.8) * 0.75 * cov * self.alpha * e.show);
+        }
+        // A closed eye leaves a soft line.
+        if ball < 0.5 && lid - lower < 0.34 {
+            let y = (lid + lower) * 0.5 + if self.squint > 0.4 { 0.0 } else { -0.10 + 0.22 * n.x * n.x };
+            let line = ((n.y - y) * e.ry).abs() - 0.85;
+            let end = (n.x.abs() - 0.86) * e.rx;
+            let a = clamp01(0.5 - line.max(end) * aa) * cov * self.alpha * e.show;
+            px.over(self.lash, a * 0.92);
+            return;
+        }
+        if a <= 0.0 {
+            return;
+        }
+        let shade = smooth(-0.1, 1.2, n.y) * 0.16;
+        let white = match self.has.eyes {
+            Eyes::Slit(c) | Eyes::Glow(c) => c,
+            _ => EYE,
+        };
+        px.over(mix(white, white.map(|w| w * 0.62), shade * 1.6), a);
+        // Pupils are measured inside the eye, so they squash exactly as it does.
+        let pr = 3.75 * self.pupil;
+        let pc = v(self.look.x * (6.4 - pr * 0.72), self.look.y * (7.9 - pr * 0.9));
+        let pd = v(n.x * 6.4, n.y * 7.9) - pc;
+        let pupil = match self.has.eyes {
+            Eyes::Slit(_) if !self.has.round => (v(pd.x * 2.1, pd.y * 0.78).len() - pr) * 0.6,
+            _ => v(pd.x, pd.y * 0.92).len() - pr,
+        };
+        px.over(PUPIL, clamp01(0.5 - pupil * aa) * a);
+        let glint = (pd - v(-pr * 0.34, pr * 0.40)).len() - pr * 0.31;
+        px.over([1.0; 3], clamp01(0.5 - glint * aa) * a * 0.96);
+    }
+
     /// Cheeks and muzzle, which the mouth opens in.
     fn muzzle(&self, px: &mut Px, q: V2, cov: f32, scale: f32) {
         let (k, has, aa) = (cov * self.alpha * self.show, &self.has, scale.max(0.6));
@@ -1116,7 +1188,7 @@ impl Face {
 fn face_lines(shape: &'static Shape) -> (C3, C3) {
     const PALE: C3 = [0.80, 0.84, 1.0];
     if shape.is_ink() {
-        return (PALE, [0.74, 0.79, 0.98]);
+        return (PALE, PALE);
     }
     let on = |c: C3| if c[0] * 0.3 + c[1] * 0.6 + c[2] * 0.1 > 0.36 { c.map(|x| x * 0.26) } else { PALE };
     let around = shape.patterns.iter().rev().find_map(|p| match p {

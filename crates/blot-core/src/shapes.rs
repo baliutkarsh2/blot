@@ -45,21 +45,6 @@ fn beak(colour: u32, len: f32, r: f32) -> Part {
 fn folded_wings(colour: u32, tip: u32) -> Part {
     part(1.42, 4.0, 2.72, 20.0, 6.0, 2.0).bulge(1.8).curve(0.2).colour(colour).tip(tip, 0.62).loose(0.3).flap(0.45).rise(1.35).out(0.86)
 }
-fn wings(colour: u32, tip: u32, k: f32) -> [Part; 3] {
-    let w = |y: f32, tilt: f32, len: f32| {
-        part(1.5, y, tilt, len * k, 4.4 * k, 3.0 * k)
-            .bulge(1.4 * k)
-            .curve(-0.35)
-            .colour(colour)
-            .tip(tip, 0.72)
-            .flap(0.5)
-            .loose(0.35)
-            .mood(0.35)
-            .out(0.72)
-            .layer(Layer::Back)
-    };
-    [w(3.0, 1.0, 23.0), w(0.0, 1.45, 20.0), w(-3.0, 1.95, 15.0)]
-}
 fn arms(colour: u32) -> Part {
     part(1.42, -1.0, 2.45, 11.0, 3.8, 3.4).colour(colour).loose(0.4).mood(0.25).out(0.9)
 }
@@ -72,22 +57,6 @@ fn antlers(colour: u32) -> [Part; 1] {
         .colour(colour)
         .loose(0.0)
         .tines(&[(0.26, -0.75, 7.5), (0.52, 0.85, 7.5), (0.72, -0.9, 6.5)])]
-}
-/// Locks of hair over the crown and down one side.
-fn mane(colours: &[u32]) -> Vec<Part> {
-    colours
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let u = i as f32 / (colours.len() - 1).max(1) as f32;
-            part(0.0, 23.0 - u * 13.0, -0.5 - u * 1.5, 14.0 + 3.0 * u, 5.0, 2.0)
-                .curve(-1.1)
-                .colour(*c)
-                .loose(0.7)
-                .out(0.3)
-                .layer(Layer::Back)
-        })
-        .collect()
 }
 fn make() -> Vec<Shape> {
     use Pack::*;
@@ -546,20 +515,6 @@ fn flukes(colour: u32, k: f32) -> Sail {
     .size(k)
 }
 
-fn antler(colour: u32, k: f32) -> Sail {
-    sail(
-        &[
-            (-2.0, -3.0), (-1.4, 8.0), (-6.0, 16.0), (-5.0, 17.5), (1.2, 12.0), (5.0, 18.0), (3.6, 27.0), (5.6, 27.6),
-            (9.0, 18.6), (16.0, 22.5), (17.0, 20.6), (9.6, 14.4), (4.6, 8.0), (2.4, -3.0),
-        ],
-        colour,
-    )
-    .pair(0.42, 19.5, 0.9)
-    .size(k)
-    .puff(1.6)
-    .loose(0.0)
-}
-
 /// The brush at the end of a lion's tail.
 fn tassel(colour: u32, k: f32) -> Sail {
     sail(&[(0.0, -5.0), (4.0, 0.0), (6.4, 6.0), (4.0, 11.0), (0.0, 17.0), (0.0, 17.0), (-4.0, 11.0), (-6.4, 6.0), (-4.0, 0.0)], colour)
@@ -703,7 +658,7 @@ fn wild(a: &mut Vec<Shape>) {
             .mark(Patch(rgb(0xf2cfa4), 1.35, 0.0))
             .mark(Front(rgb(0xf2cfa4), 0.72, -3.0, 9.0))
             .nose(2.0, 0x7c4a33)
-            .part(round_ears(7.4, 0x8a5636, 0xf2cfa4).out(0.95).layer(Layer::Back))
+            .part(part(1.42, 3.0, 1.2, 5.0, 7.0, 7.0).colour(0x8a5636).inner(0xf2cfa4).mood(0.4).out(0.98).layer(Layer::Back))
             .part(arms(0x7a4a2d))
             .tail(tail(42.0, 2.6, 2.0, 0x8a5636).hook(1.5))
             .gait(Gait::Hop)
@@ -892,19 +847,9 @@ fn wild(a: &mut Vec<Shape>) {
             .build(0.96, 1.0, 0.04)
             .mark(Front(rgb(0xfbf3dc), 0.86, -7.0, 14.0))
             .mark(Patch(rgb(0x4fc0d8), 1.08, 0.0))
+            .eye_lift(3.0)
             .feet(0x5a8fb0)
-            .sail(
-                sail(
-                    &[(3.0, 5.0), (0.0, 7.4), (-9.0, 8.0), (-22.0, 5.0), (-30.0, -5.0), (-30.0, -5.0), (-20.0, -4.0), (-6.0, -5.0), (3.0, -4.0), (4.0, 3.0)],
-                    0xf7952f,
-                )
-                .trailing(-7.0, -8.0)
-                .band(0xf9c93d, 4.2, 12.0)
-                .spots(0x1d1a26, &[(-29.0, -4.0, 7.0)])
-                .loose(0.05)
-                .in_front()
-                .shy(),
-            )
+            .part(part(0.0, -4.5, 1.42, 60.0, 7.6, 3.4).curve(0.42).bulge(1.4).colour(0xf7952f).tip(0xc23b2a, 0.74).out(0.8).forward())
             .part(arms(0x1b1a23))
             .tail(tail(17.0, 5.0, 4.0, 0x23222c).tip(0xe8503f, 0.72).hook(-0.2))
             .gait(Gait::Hop)
@@ -934,7 +879,7 @@ fn water(a: &mut Vec<Shape>) {
             .feet_wide(1.2)
             .part(round_ears(5.2, 0xf4f6f8, 0xb9c8d6))
             .part(arms(0xe6ebf0))
-            .sails(scarf(0xd8453f, 0xf7efe2))
+            .sails(scarf(0x3f9c8f, 0xf6d27a))
             .pitch(0.5),
     );
     a.push(
@@ -962,10 +907,10 @@ fn water(a: &mut Vec<Shape>) {
             .cheeks(0xf7a6b6)
             .no_feet()
             .parts([
-                arm(1.5, 25.0, 1.95, -2.9).layer(Layer::Back),
-                arm(1.1, 25.0, 2.25, -2.6).layer(Layer::Back),
-                arm(0.85, 20.0, 2.75, -2.7).layer(Layer::Front),
-                arm(0.3, 17.0, 3.0, -2.6).layer(Layer::Front),
+                arm(1.5, 25.0, 1.75, -2.5).layer(Layer::Back),
+                arm(1.25, 25.0, 2.15, -2.3).layer(Layer::Back),
+                arm(1.0, 20.0, 2.3, -1.9).layer(Layer::Front),
+                arm(0.5, 16.0, 2.65, -1.7).layer(Layer::Front),
             ])
             .gait(Gait::Glide)
             .pitch(1.1),
@@ -1307,8 +1252,8 @@ fn myth(a: &mut Vec<Shape>) {
             .part(beak(0xffd36b, 7.0, 4.0))
             .sails([flame(8.0, 0.75, 0.75, 0xe03a2a), flame(-6.0, -0.45, 0.75, 0xff8a2c), flame(1.0, 0.12, 1.0, 0xf0522f)])
             .sail(feathers(0xe03a2a, 0xffc247, 1.08))
-            .tail(tail(15.0, 4.4, 3.0, 0xf0522f).hook(0.9))
-            .sails([streamer(0.7, 0.7), streamer(-0.7, 0.7), streamer(0.0, 0.84)])
+            .tail(tail(14.0, 4.4, 3.0, 0xf0522f).hook(0.25))
+            .sails([streamer(1.0, 0.72), streamer(-1.0, 0.72), streamer(0.0, 0.86)])
             .hover(13.0)
             .pitch(1.1),
     );
@@ -1340,7 +1285,7 @@ fn myth(a: &mut Vec<Shape>) {
             .nose(2.1, 0xe08a8a)
             .teeth(0.9)
             .part(part(1.2, 15.5, 0.78, 28.0, 4.8, 2.6).bulge(1.4).curve(0.25).inner(PINK).loose(0.7).mood(0.7))
-            .sail(antler(0x6e4f38, 0.86))
+            .parts(antlers(0x6e4f38))
             .tail(tail(6.0, 6.0, 5.5, 0xf1e2cb).hook(0.2))
             .gait(Gait::Hop)
             .pitch(1.4),
@@ -1426,8 +1371,7 @@ fn odd(a: &mut Vec<Shape>) {
                     .spots(0xf7e58a, &[(-24.0, -0.5, 2.2), (-12.0, -2.6, 2.2), (0.0, -3.4, 2.2), (12.0, -2.6, 2.2), (24.0, -0.5, 2.2)])
                     .puff(6.0)
                     .loose(0.15)
-                    .in_front()
-                    .shy(),
+                    .in_front(),
             )
             .hover(14.0)
             .pitch(1.6),
@@ -1441,7 +1385,7 @@ fn odd(a: &mut Vec<Shape>) {
                 sail(
                     &[
                         (-29.0, 1.0), (-22.0, 13.0), (-13.0, 28.0), (0.0, 34.0), (13.0, 28.0), (22.0, 13.0), (29.0, 1.0), (27.5, -7.0),
-                        (23.0, -1.0), (18.0, -7.0), (14.0, 1.0), (6.0, 0.5), (0.0, 1.5), (-7.0, 0.5), (-13.0, 1.0), (-17.0, -12.0), (-21.0, -1.0), (-26.0, -3.0),
+                        (23.0, -1.0), (18.0, -7.0), (14.0, 1.0), (6.0, 0.5), (0.0, 1.5), (-7.0, 0.5), (-13.0, 1.0), (-17.0, -5.0), (-20.0, -1.0), (-25.0, -10.0),
                     ],
                     0xd9d0d6,
                 )
@@ -1464,7 +1408,7 @@ fn odd(a: &mut Vec<Shape>) {
             .feet(0xc4714a)
             .cheeks(0x86c98a)
             .part(part(1.45, 0.0, 1.35, 15.0, 4.8, 4.2).curve(-1.9).colour(0x4f9e5e).loose(0.2).mood(0.5).out(0.9))
-            .sails(fan(leaf(0xf06c93, 12.0, 8.0).middle(25.0).in_front(), 5, 1.2))
+            .sails(fan(leaf(0xf06c93, 12.0, 8.0).middle(25.0).round().in_front(), 5, 1.2))
             .part(part(0.0, 26.0, 0.0, 0.5, 2.6, 2.6).colour(0xffd76a).loose(0.0).layer(Layer::Front))
             .pitch(0.95),
     );
@@ -1476,7 +1420,7 @@ fn odd(a: &mut Vec<Shape>) {
             .teeth(1.0)
             .feet(0x5f8a3d)
             .part(part(0.0, 19.0, 0.25, 10.0, 3.8, 2.6).curve(0.8).colour(0x5f8a3d).loose(0.2).layer(Layer::Front))
-            .sail(leaf(0x6fa347, 20.0, 13.0).trailing(3.0, 19.0).tilt(1.15).loose(0.6).in_front())
+            .sail(leaf(0x6fa347, 20.0, 13.0).trailing(3.0, 19.0).tilt(1.15).loose(0.6).round().in_front())
             .pitch(0.75),
     );
     let bolt = [(-2.0, 0.0), (6.0, 0.0), (2.0, -8.0), (7.0, -8.0), (-4.0, -21.0), (-1.0, -11.0), (-6.0, -11.0)];
@@ -1569,7 +1513,7 @@ fn odd(a: &mut Vec<Shape>) {
             .ring(0x92a6bd)
             .build(1.08, 1.02, 0.14)
             .cheeks(0xf6bcc4)
-            .part(part(0.0, -1.5, 1.75, 12.0, 2.6, 0.7).colour(0xf08a35).rings(4.0).loose(0.0).out(0.85).layer(Layer::Front))
+            .part(part(0.0, -1.5, 1.75, 17.0, 3.2, 0.8).colour(0xf08a35).rings(4.0).loose(0.0).out(0.85).forward().layer(Layer::Front))
             .part(part(0.0, -14.0, 0.0, 0.3, 1.7, 1.7).colour(0x3a3a48).loose(0.0).layer(Layer::Front))
             .part(part(0.0, -20.0, 0.0, 0.3, 1.7, 1.7).colour(0x3a3a48).loose(0.0).layer(Layer::Front))
             .part(part(1.45, 0.0, 1.0, 17.0, 1.5, 1.0).colour(0x6b4c38).loose(0.2).mood(0.6))
@@ -1602,7 +1546,7 @@ fn odd(a: &mut Vec<Shape>) {
             .feet(0x8a6a3a)
             .part(part(0.0, 12.5, 0.0, 3.6, 1.0, 1.0).colour(0x54606c).loose(0.0).layer(Layer::Front))
             .part(part(0.0, -17.0, 0.0, 3.0, 1.0, 1.0).colour(0x54606c).loose(0.0).layer(Layer::Front))
-            .part(part(0.98, 0.0, 1.57, 3.0, 1.0, 1.0).colour(0x54606c).loose(0.0).out(0.86).layer(Layer::Front))
+            .part(part(0.78, 0.0, 1.57, 3.0, 1.0, 1.0).colour(0x54606c).loose(0.0).out(0.86).layer(Layer::Front))
             .sails([bell(-14.0, -0.55), bell(14.0, 0.55)])
             .part(part(0.0, 20.0, 0.0, 15.0, 1.5, 1.5).colour(0x8a6a3a).loose(1.0))
             .part(part(0.0, 35.0, 0.0, 0.4, 3.4, 3.4).colour(0xd9573f).loose(1.4))
@@ -1653,6 +1597,9 @@ fn odd(a: &mut Vec<Shape>) {
                 blade(1.0, 19.0, 0.35, 1.7, 26.0, 0x5d8a35),
                 blade(0.6, 21.0, 0.15, 1.3, 24.0, 0x82b34a),
                 blade(0.3, 21.0, 0.05, 0.6, 22.0, 0x6f9a3f),
+                // Hangs down its back, seen only when it turns away.
+                blade(2.2, 13.0, 0.9, 1.9, 21.0, 0x5d8a35),
+                blade(2.8, 17.0, 0.9, 2.0, 17.0, 0x82b34a),
             ])
             .part(part(0.0, 21.0, -0.1, 19.0, 1.0, 1.0).colour(0x82b34a).loose(0.9))
             .sails(fan(sail(&[(0.0, 0.0), (3.4, 5.0), (2.6, 9.4), (-2.6, 9.4), (-3.4, 5.0)], 0xfdf6ec).middle(41.0).round().loose(0.0).puff(1.5), 7, 2.7))

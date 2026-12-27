@@ -30,3 +30,21 @@ fn nothing_is_cut_off_at_the_edge() {
         }
     }
 }
+
+#[test]
+fn drawing_only_a_corner_never_fails() {
+    let s = Senses::default();
+    for shape in shapes::all() {
+        let mut b = Blot::hatch(1, &s);
+        b.wear(shape);
+        b.tick(1.0 / 60.0, &s);
+        let (mut painter, mut c) = (Painter::default(), Canvas::default());
+        let shot = b.shot();
+        painter.draw(&shot, 1.25, &mut c);
+        let (x, y, w, h) = (c.x, c.y, c.w as i32, c.h as i32);
+        for (dx, dy) in [(0, 0), (w - 8, 0), (0, h - 8), (w - 8, h - 8), (-60, 0), (w + 20, h + 20)] {
+            c.reset(x + dx, y + dy, 24, 24);
+            painter.draw_into(&shot, 1.25, &mut c);
+        }
+    }
+}

@@ -261,7 +261,9 @@ fn build(s: &Shot, p: &Part, side: f32, group: usize, st: &Stance, out: &mut Vec
     let across = if p.trail {
         s.side
     } else if p.forward {
-        sin
+        // Even the longest beak never looks longer than this from the side.
+        let most = (32.0 / p.len).min(1.0);
+        sin.clamp(-most, most)
     } else if p.turn == 0.0 {
         1.0
     } else {
@@ -269,6 +271,11 @@ fn build(s: &Shot, p: &Part, side: f32, group: usize, st: &Stance, out: &mut Vec
     };
     let root = s.frame.to_world(v(if p.trail { s.side * reach } else { sin * reach }, y));
     let mut limb = Limb::new(p.colour.unwrap_or(s.shape.coat));
+    // Buttons, beards and small paws on its front would lie on the tongue.
+    let gone = if p.layer == Layer::Front && !on_face && p.len < 14.0 && p.y < 15.0 && p.turn < 0.9 { smooth(0.1, 0.4, st.gape) } else { 0.0 };
+    if gone > 0.99 {
+        return;
+    }
     limb.tip = p.tip;
     limb.rings = (p.rings > 0.0).then_some(([0.0; 3], p.rings));
     (limb.joined, limb.front, limb.group) = (p.colour.is_none(), front, group);
@@ -316,7 +323,7 @@ fn build(s: &Shot, p: &Part, side: f32, group: usize, st: &Stance, out: &mut Vec
     for i in 0..n {
         let u = i as f32 / (n - 1) as f32;
         limb.p[i] = at + sway(u);
-        limb.r[i] = (lerp(p.r0, p.r1, u) + p.bulge * (u * PI).sin()) * st.k * thin;
+        limb.r[i] = (lerp(p.r0, p.r1, u) + p.bulge * (u * PI).sin()) * st.k * thin * (1.0 - gone);
         at += way(angle(u)) * step;
     }
     out.push(limb);

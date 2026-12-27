@@ -333,7 +333,7 @@ pub fn sounds(out: &str) {
     }
 }
 
-pub fn speed() {
+pub fn speed(names: &[String]) {
     let mut f = Film::new();
     for food in [Food::Pdf, Food::Picture, Food::Code] {
         f.b.mind.fed(food, 1_000_000);
@@ -355,21 +355,16 @@ pub fn speed() {
         let draw = start.elapsed().as_secs_f32() * 1000.0 / n as f32;
         println!("scale {scale}: think {think:.3} ms, draw {draw:.3} ms, {}x{}", c.w, c.h);
     }
+    if !names.is_empty() {
+        return speed_of(&mut f, names);
+    }
     // Every shape at the size of a common laptop screen, slowest first.
     let mut all: Vec<(f32, &str)> = shapes::all()
         .iter()
         .map(|shape| {
             f.b.wear(shape);
             f.step();
-            let shot = f.b.shot();
-            let mut best = f32::MAX;
-            for _ in 0..5 {
-                let start = std::time::Instant::now();
-                for _ in 0..40 {
-                    f.painter.draw(&shot, 1.25, &mut c);
-                }
-                best = best.min(start.elapsed().as_secs_f32() * 1000.0 / 40.0);
-            }
+            let best = best_draw(&mut f, 1.25, &mut c);
             (best, shape.name)
         })
         .collect();
@@ -381,4 +376,59 @@ pub fn speed() {
     }
     let ink = all.iter().find(|a| a.1 == "Blot").unwrap().0;
     println!("  {ink:.3} ms Blot");
+}
+
+/// The fastest of many single drawings, so other programs matter less.
+fn best_draw(f: &mut Film, scale: f32, c: &mut Canvas) -> f32 {
+    let shot = f.b.shot();
+    let one = |_| {
+        let start = std::time::Instant::now();
+        f.painter.draw(&shot, scale, c);
+        start.elapsed().as_secs_f32() * 1000.0
+    };
+    (0..200).map(one).fold(f32::MAX, f32::min)
+}
+
+/// How many times longer than Blot each takes. The two are drawn in turns, so the
+/// answer holds on a busy machine.
+fn speed_of(f: &mut Film, names: &[String]) {
+    let mut c = Canvas::default();
+    for shape in names.iter().filter_map(|n| shapes::named(n)) {
+        let times = [1.25, 2.0].map(|scale| times_blot(f, shape, scale, &mut c));
+        println!("{:<12} {:.2} times Blot at 1.25, {:.2} at 2", shape.name, times[0], times[1]);
+        if std::env::var("PARTS").is_ok() {
+            let cut = |change: fn(&mut Shape)| -> &'static Shape {
+                let mut s = shape.clone();
+                change(&mut s);
+                Box::leak(Box::new(s))
+            };
+            for (what, s) in [
+                ("no sails", cut(|s| s.sails.clear())),
+                ("no sails, parts, ruff", cut(|s| (s.sails.clear(), s.parts.clear(), s.ruff = None).2)),
+                ("no tail either", cut(|s| (s.sails.clear(), s.parts.clear(), s.ruff = None, s.tail = None).3)),
+                ("plain coat only", cut(|s| (s.sails.clear(), s.parts.clear(), s.ruff = None, s.tail = None, s.patterns.clear()).4)),
+            ] {
+                let t = [1.25, 2.0].map(|scale| times_blot(f, s, scale, &mut c));
+                println!("    {what:<24} {:.2} {:.2}  {}x{}", t[0], t[1], c.w, c.h);
+            }
+        }
+    }
+}
+
+fn times_blot(f: &mut Film, shape: &'static Shape, scale: f32, c: &mut Canvas) -> f32 {
+    let mut took = |f: &mut Film, shape: &'static Shape| {
+        f.b.wear(shape);
+        let shot = f.b.shot();
+        let start = std::time::Instant::now();
+        f.painter.draw(&shot, scale, c);
+        start.elapsed().as_secs_f32()
+    };
+    let mut all: Vec<f32> = (0..160)
+        .map(|_| {
+            let ink = took(f, shapes::blot());
+            took(f, shape) / ink
+        })
+        .collect();
+    all.sort_by(f32::total_cmp);
+    all[all.len() / 2]
 }

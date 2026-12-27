@@ -72,7 +72,8 @@ fn bumps(x: f32, y: f32, z: f32) -> f32 {
 
 impl Scatter {
     /// `gap` is the usual distance between neighbours and `loose` how uneven it is.
-    fn new(shape: &Shape, gap: f32, loose: f32, turn: (f32, f32)) -> Scatter {
+    /// Points further than `reach` from a pixel make no difference to it.
+    fn new(shape: &Shape, gap: f32, loose: f32, reach: f32, turn: (f32, f32)) -> Scatter {
         let tall = 24.5 * shape.build.tall;
         let n = (4.0 * PI * R * R * shape.build.wide.max(shape.build.tall) / (gap * gap)).clamp(8.0, 260.0) as i32;
         let corner = v(-30.0 * shape.build.wide - gap, -tall - gap);
@@ -91,10 +92,10 @@ impl Scatter {
                 continue;
             }
             let dot = Dot { x, y, z, id: hash(i, 43) };
-            let (cx, cy) = (((x - corner.x) / gap) as i32, ((y - corner.y) / gap) as i32);
-            for k in (cy - 1).max(0)..=(cy + 1).min(down as i32 - 1) {
-                for c in (cx - 1).max(0)..=(cx + 1).min(across as i32 - 1) {
-                    squares[k as usize * across + c as usize].push(dot);
+            let square = |at: f32, from: f32, most: usize| (((at - from) / gap).max(0.0) as usize).min(most - 1);
+            for k in square(y - reach, corner.y, down)..=square(y + reach, corner.y, down) {
+                for c in square(x - reach, corner.x, across)..=square(x + reach, corner.x, across) {
+                    squares[k * across + c].push(dot);
                 }
             }
         }
@@ -132,16 +133,18 @@ impl Coat {
     fn made(shape: &'static Shape, turn: (f32, f32), eyes: [EyeSpot; 2], fine: f32, time: f32) -> Coat {
         let low = -25.5 * shape.build.tall;
         let step = -2.0 * low / (LINES - 1) as f32;
+        // The widest soft edge anything is painted with.
+        let soft = fine * 2.4 + 0.1;
         let scatter = shape
             .patterns
             .iter()
             .map(|p| match *p {
-                Pattern::Dots(_, _, gap) => Some(Scatter::new(shape, gap, 0.5, turn)),
-                Pattern::Rosettes(_, _, gap) => Some(Scatter::new(shape, gap, 0.4, turn)),
-                Pattern::Tiles(_, gap) => Some(Scatter::new(shape, gap, 0.7, turn)),
-                Pattern::Wool(_, gap) => Some(Scatter::new(shape, gap, 1.0, turn)),
-                Pattern::Quills(_, gap) => Some(Scatter::new(shape, gap, 0.6, turn)),
-                Pattern::Stars(_) => Some(Scatter::new(shape, 6.4, 0.9, turn)),
+                Pattern::Dots(_, size, gap) => Some(Scatter::new(shape, gap, 0.5, (size * 1.22 + soft).min(gap), turn)),
+                Pattern::Rosettes(_, _, gap) => Some(Scatter::new(shape, gap, 0.4, (gap * 0.46 + soft).min(gap), turn)),
+                Pattern::Tiles(_, gap) => Some(Scatter::new(shape, gap, 1.4, gap, turn)),
+                Pattern::Wool(_, gap) => Some(Scatter::new(shape, gap, 1.0, gap, turn)),
+                Pattern::Quills(_, gap) => Some(Scatter::new(shape, gap, 0.6, (gap * 0.52 + 1.6).min(gap), turn)),
+                Pattern::Stars(_) => Some(Scatter::new(shape, 6.4, 0.9, 6.4, turn)),
                 _ => None,
             })
             .collect();

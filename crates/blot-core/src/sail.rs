@@ -51,7 +51,9 @@ pub fn sail(points: &[(f32, f32)], colour: u32) -> Sail {
         if long < 1e-3 {
             continue;
         }
-        let steps = (long / 3.0).ceil().clamp(1.0, 6.0) as usize;
+        // Straight stretches need few points and tight bends need more.
+        let bend = catmull(&q, 0.5).dist(q[1].lerp(q[2], 0.5)).max(catmull(&q, 0.25).dist(q[1].lerp(q[2], 0.25)));
+        let steps = (bend / 0.05).sqrt().ceil().max(long / 14.0).clamp(1.0, 7.0) as usize;
         outline.extend((0..steps).map(|k| catmull(&q, k as f32 / steps as f32)));
     }
     Sail {
@@ -174,6 +176,11 @@ impl Sail {
         self
     }
 
+    /// Worn on the head, so the eyes show in front of it.
+    pub fn is_hat(&self) -> bool {
+        self.front && self.round && self.y > 8.0
+    }
+
     /// Where the root is, and which way its own x and y point on the screen.
     fn stand(&self, s: &Shot, tail: Option<&Limb>, side: f32) -> Option<[V2; 3]> {
         let face = facing(s);
@@ -239,8 +246,8 @@ pub fn sail_bounds(s: &Shot, limbs: &[Limb]) -> Option<Rect> {
 }
 
 /// `hidden` says which pixels something solid will cover later.
-pub fn paint_sails(s: &Shot, limbs: &[Limb], front: bool, line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
-    for f in s.shape.sails.iter().filter(|f| f.front == front && !(f.shy && s.pose.gape > 0.12)) {
+pub fn paint_sails(s: &Shot, limbs: &[Limb], pick: fn(&Sail) -> bool, line: C3, scale: f32, hidden: &dyn Fn(usize) -> bool, out: &mut Canvas) {
+    for f in s.shape.sails.iter().filter(|f| pick(f) && !(f.shy && s.pose.gape > 0.12)) {
         for side in f.sides() {
             if let Some(stand) = f.stand(s, tail_of(s, limbs), *side) {
                 paint(f, stand, line, scale, s.shape.gloss, hidden, out);
@@ -249,12 +256,16 @@ pub fn paint_sails(s: &Shot, limbs: &[Limb], front: bool, line: C3, scale: f32, 
     }
 }
 
-/// Distance to the outline for every pixel close to it, and which are inside.
+const FAR: f32 = 1.0e9;
+
+/// Squared distance to the outline for every pixel close to it, which piece of the
+/// outline that is, and which pixels are inside.
 struct Edges {
     x0: usize,
     y0: usize,
     w: usize,
-    near: Vec<(f32, V2)>,
+    near: Vec<f32>,
+    piece: Vec<u32>,
     inside: Vec<bool>,
 }
 
@@ -267,26 +278,39 @@ impl Edges {
         let row = |y: f32| ((y * scale).floor() as i32 - out.y).clamp(0, out.h as i32) as usize;
         let (x0, y0) = (col(room.x0), row(room.y0));
         let (w, h) = (col(room.x1 + k) - x0, row(room.y1 + k) - y0);
-        let mut e = Edges { x0, y0, w, near: vec![(f32::MAX, V2::ZERO); w * h], inside: vec![false; w * h] };
-        let middle = |x: usize, y: usize| v((x as i32 + out.x) as f32 + 0.5, (y as i32 + out.y) as f32 + 0.5) * k;
+        let mut e = Edges { x0, y0, w, near: vec![FAR; w * h], piece: vec![0; w * h], inside: vec![false; w * h] };
+        if w * h == 0 {
+            return e;
+        }
+        let left = (x0 as i32 + out.x) as f32 + 0.5;
         let mut a = edge[edge.len() - 1];
-        for &b in edge {
+        for (n, &b) in edge.iter().enumerate() {
             let ab = b - a;
             let long = 1.0 / ab.dot(ab).max(1e-4);
             for y in row(a.y.min(b.y) - reach).max(y0)..row(a.y.max(b.y) + reach + k).min(y0 + h) {
-                for x in col(a.x.min(b.x) - reach).max(x0)..col(a.x.max(b.x) + reach + k).min(x0 + w) {
-                    let ap = middle(x, y) - a;
-                    let off = ap - ab * clamp01(ap.dot(ab) * long);
-                    let d = off.dot(off);
-                    let slot = &mut e.near[(y - y0) * w + x - x0];
-                    if d < slot.0 {
-                        *slot = (d, off);
-                    }
+                let py = ((y as i32 + out.y) as f32 + 0.5) * k;
+                // Only the stretch of this row that the piece can reach.
+                let part = |y: f32| clamp01((y - a.y) / ab.y);
+                let (p, q) = if ab.y.abs() < 1e-3 { (0.0, 1.0) } else { (part(py - reach), part(py + reach)) };
+                let (p, q) = (a.x + ab.x * p, a.x + ab.x * q);
+                let from = col(p.min(q) - reach).max(x0) - x0;
+                let to = (col(p.max(q) + reach + k).min(x0 + w)).max(x0 + from) - x0;
+                let at = (y - y0) * w;
+                let wy = py - a.y;
+                let slots = e.near[at + from..at + to].iter_mut().zip(&mut e.piece[at + from..at + to]);
+                for (i, (near, piece)) in slots.enumerate() {
+                    let wx = (left + (from + i) as f32) * k - a.x;
+                    let u = ((wx * ab.x + wy * ab.y) * long).max(0.0).min(1.0);
+                    let (ox, oy) = (wx - ab.x * u, wy - ab.y * u);
+                    let d = ox * ox + oy * oy;
+                    let closer = d < *near;
+                    *near = if closer { d } else { *near };
+                    *piece = if closer { n as u32 } else { *piece };
                 }
             }
             // Everything to the right of a crossing swaps sides.
             for y in row(a.y.min(b.y) - k).max(y0)..row(a.y.max(b.y) + k + k).min(y0 + h) {
-                let py = middle(0, y).y;
+                let py = ((y as i32 + out.y) as f32 + 0.5) * k;
                 if (a.y > py) != (b.y > py) {
                     let x = ((ab.x * (py - a.y) / ab.y + a.x) * scale - 0.5).ceil() as i32 - out.x - x0 as i32;
                     if x < w as i32 {
@@ -296,7 +320,7 @@ impl Edges {
             }
             a = b;
         }
-        for line in e.inside.chunks_mut(w.max(1)) {
+        for line in e.inside.chunks_mut(w) {
             let mut on = false;
             for slot in line {
                 on ^= *slot;
@@ -317,7 +341,7 @@ fn paint(f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, gloss: f32, hidden:
     let reach = (f.puff.max(f.edge.map_or(0.0, |e| e.1 + 1.0)) * size).max(0.5) + 2.0;
     let edges = Edges::new(&edge, reach, scale, out);
     for n in 0..edges.near.len() {
-        let (inside, (near, off)) = (edges.inside[n], edges.near[n]);
+        let (inside, near) = (edges.inside[n], edges.near[n]);
         if !inside && near > 4.0 {
             continue;
         }
@@ -336,10 +360,18 @@ fn paint(f: &Sail, [o, x, y]: [V2; 3], line: C3, scale: f32, gloss: f32, hidden:
         if cov <= 0.0 {
             continue;
         }
-        let w = v((at.1 as i32 + out.x) as f32 + 0.5, (at.0 as i32 + out.y) as f32 + 0.5) * (1.0 / scale) - o;
+        let p = v((at.1 as i32 + out.x) as f32 + 0.5, (at.0 as i32 + out.y) as f32 + 0.5) * (1.0 / scale);
+        let w = p - o;
         let q = v((w.x * y.y - w.y * y.x) / det, (x.x * w.y - x.y * w.x) / det);
         let k = 1.0 - clamp01(-d / (f.puff * size).max(0.5));
-        let normal = off.norm() * (if inside { -1.0 } else { 1.0 } * k * k.sqrt() * 0.85);
+        let mut normal = V2::ZERO;
+        if k > 0.0 {
+            let piece = edges.piece[n] as usize;
+            let (a, b) = (edge[(piece + edge.len() - 1) % edge.len()], edge[piece]);
+            let ab = b - a;
+            let off = p - a - ab * clamp01((p - a).dot(ab) / ab.dot(ab).max(1e-4));
+            normal = off.norm() * (if inside { -1.0 } else { 1.0 } * k * k.sqrt() * 0.85);
+        }
         let nz = (1.0 - normal.dot(normal).min(0.97)).sqrt();
         let c = lit(f.dye(q, d, size, scale), normal.x, normal.y, nz, gloss);
         Px::flat(c, cov).onto(&mut out.px[i]);
@@ -359,6 +391,9 @@ impl Sail {
         for to in &self.veins {
             let u = clamp01(q.dot(*to) / to.dot(*to));
             let off = (q - *to * u).len() * size;
+            if off > 1.1 {
+                continue;
+            }
             c = mix(c, c.map(|k| k * 0.62), (1.0 - smooth(0.25, 1.1, off)) * 0.75);
         }
         if let Some((k, wide)) = self.edge {
@@ -366,6 +401,9 @@ impl Sail {
         }
         for (x, y, r) in &self.spots {
             let off = (q - v(*x, *y)).len();
+            if off > r + 1.0 / (size * scale) {
+                continue;
+            }
             c = mix(c, self.spot_colour, clamp01(0.5 - (off - r) * size * scale));
             if let Some(m) = self.spot_middle {
                 c = mix(c, m, clamp01(0.5 - (off - r * 0.55) * size * scale));
