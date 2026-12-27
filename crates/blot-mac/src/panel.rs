@@ -148,8 +148,9 @@ fn files(d: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<PathBuf> {
 
 /// Turns a finished picture into one macOS can show.
 pub fn image(c: &Canvas) -> Option<CFRetained<CGImage>> {
-    let bytes: Vec<u8> = c.px.iter().flat_map(|p| p.to_le_bytes()).collect();
-    let data = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(&bytes)))?;
+    // Every Mac that can run this keeps the bytes of a pixel in the order that is named below.
+    let bytes = unsafe { std::slice::from_raw_parts(c.px.as_ptr().cast::<u8>(), c.px.len() * 4) };
+    let data = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(bytes)))?;
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }))?;
     let layout = CGBitmapInfo(CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0);
     unsafe {

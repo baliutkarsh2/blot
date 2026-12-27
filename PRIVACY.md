@@ -10,7 +10,7 @@ Blot needs to know a little about your screen to live on it.
 * Where the mouse is and whether a button is held down.
 * That you are typing. It works this out from the time of the last input and cannot tell which key it was.
 * Whether some program is using the microphone, so it can keep quiet. It asks the system and never listens.
-* How loud the sound of your computer is, but only while Blot is in the mood to dance. It reads the same meter that moves the volume bars, looks for a beat in it, and never hears or records the sound itself.
+* How loud the sound of your computer is, but only while Blot is in the mood to dance. It reads the same meter that moves the volume bars, looks for a beat in it, and never hears or records the sound itself. A Mac has no such meter, so there Blot only knows whether a music program is playing. Music and Spotify announce that to every program. The announcement also names the song, and Blot does not look at that part. For other music programs it asks the system which program is making a sound.
 * Whether something fills the whole screen, whether your computer is saving power, and what time it is.
 
 It never takes a picture of your screen.

@@ -24,6 +24,7 @@ use objc2_quartz_core::{CADisplayLink, CAFrameRateRange};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
 
 use crate::bubble::Bubble;
+use crate::ears::Ears;
 use crate::eyes::Eyes;
 use crate::menu::{self, Item, Login, Pick};
 use crate::panel::{self, Panel};
@@ -53,6 +54,8 @@ pub enum Msg {
     Away(bool),
     Display,
     Named(String),
+    /// Music or Spotify started or stopped playing.
+    Player(usize, bool),
 }
 
 thread_local! {
@@ -64,6 +67,11 @@ thread_local! {
 /// Leaves a message for the next look. Safe to call from anywhere on this thread.
 pub fn post(m: Msg) {
     INBOX.with(|i| i.borrow_mut().push_back(m));
+}
+/// Runs this once nothing is borrowed any more. Everything that opens a window or
+/// waits for an answer goes through here.
+fn later(f: impl Fn() + 'static) {
+    unsafe { NSRunLoop::mainRunLoop().performBlock(&RcBlock::new(f)) };
 }
 pub fn pointer() -> V2 {
     POINTER.get()
@@ -202,6 +210,7 @@ pub(crate) struct App {
     pub(crate) blot: Blot,
     pub(crate) senses: Senses,
     pub(crate) eyes: Eyes,
+    pub(crate) ears: Ears,
     pub(crate) store: Store,
     painter: Painter,
     canvas: Canvas,
@@ -215,8 +224,6 @@ pub(crate) struct App {
     old_friend: bool,
     /// Made when the ball is taken out for the first time.
     toy: Option<Toy>,
-    /// The diary, once it has been opened.
-    book: Option<Retained<NSWindow>>,
     pub(crate) voice: Voice,
     settings: Settings,
     pantry: Pantry,
@@ -365,6 +372,7 @@ impl App {
             blot,
             senses,
             eyes,
+            ears: Ears::new(mtm),
             stomach: Stomach::new(pantry.clone()),
             pantry,
             listed: Vec::new(),
@@ -379,7 +387,6 @@ impl App {
             bubble: Bubble::new(mtm),
             old_friend,
             toy: None,
-            book: None,
             voice: Voice::default(),
             settings,
             bowl: None,
@@ -450,6 +457,8 @@ impl App {
             _ => None,
         };
         self.eyes.look(&mut self.senses, on, self.blot.asleep());
+        let wanted = self.blot.listening() && !self.senses.mic && !self.eyes.saving_power;
+        self.senses.music = self.ears.music(wanted, self.senses.up);
         #[cfg(feature = "puppet")]
         crate::puppet::act(self);
         self.ring();
@@ -696,7 +705,10 @@ impl App {
                 self.blot.mind.diary.call_it(&name);
                 self.blot.perform(Trick::Hop);
                 self.save();
+                let diary = self.blot.mind.diary.clone();
+                later(move || book::renamed(&diary));
             }
+            Msg::Player(who, playing) => self.ears.tune.said(who, playing),
         }
     }
 
@@ -893,16 +905,13 @@ impl App {
             }
             Pick::Surprise => self.become_a(Recipe::random(self.now() as u32).shape()),
             Pick::Diary => {
-                if let Some(old) = self.book.take() {
-                    old.close();
-                }
-                self.book = Some(book::open(self.mtm, &self.blot.mind.diary));
+                let (mtm, near, tall) = (self.mtm, self.blot.position(), self.eyes.tall);
+                let (diary, clips) = (self.blot.mind.diary.clone(), self.store.clips());
+                later(move || book::open(mtm, near, tall, &diary, clips.clone()));
             }
             Pick::Name => {
-                // The question waits for an answer, so let this borrow end first.
                 let (mtm, name) = (self.mtm, self.blot.mind.diary.name.clone());
-                let block = RcBlock::new(move || book::ask_name(mtm, &name));
-                unsafe { NSRunLoop::mainRunLoop().performBlock(&block) };
+                later(move || book::ask_name(mtm, &name));
             }
             Pick::Ball if self.blot.ball_out() => self.blot.put_away_ball(),
             Pick::Ball => {

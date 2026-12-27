@@ -1,7 +1,7 @@
-//! What Blot can sense about the Mac. This file is the whole list. It reads where
-//! windows are, which app owns them, how long ago anything was pressed, and
-//! whether the microphone is on. It never reads titles, text, keys or pixels,
-//! and none of it needs a permission.
+//! What Blot can sense about the Mac. This file and `ears.rs` are the whole list.
+//! It reads where windows are, which app owns them, how long ago anything was
+//! pressed, and whether the microphone is on. It never reads titles, text, keys or
+//! pixels, and none of it needs a permission.
 
 use std::ptr::NonNull;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,6 +14,7 @@ use objc2_core_foundation::*;
 use objc2_core_graphics::*;
 use objc2_foundation::*;
 
+use crate::ears;
 use crate::place::{self, Clock, Hand, Seen};
 
 unsafe extern "C" {
@@ -111,7 +112,7 @@ fn one_window(id: u32) -> Option<Seen> {
     read(list).pop().filter(shown)
 }
 
-fn audio<T: Default>(object: u32, selector: u32, scope: u32) -> Option<T> {
+pub fn audio<T: Default>(object: u32, selector: u32, scope: u32) -> Option<T> {
     let mut at = AudioObjectPropertyAddress { mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain };
     let mut out = T::default();
     let mut size = size_of::<T>() as u32;
@@ -131,11 +132,13 @@ fn audio<T: Default>(object: u32, selector: u32, scope: u32) -> Option<T> {
 /// Asks whether any app is using the microphone. Listening would need permission.
 /// This does not.
 fn microphone_on() -> bool {
-    let mic: Option<u32> =
-        audio(kAudioObjectSystemObject as u32, kAudioHardwarePropertyDefaultInputDevice, kAudioObjectPropertyScopeGlobal);
-    mic.filter(|m| *m != 0)
-        .and_then(|m| audio::<u32>(m, kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeInput))
-        .is_some_and(|on| on != 0)
+    let usual = |which| audio::<u32>(kAudioObjectSystemObject as u32, which, kAudioObjectPropertyScopeGlobal);
+    let Some(mic) = usual(kAudioHardwarePropertyDefaultInputDevice).filter(|m| *m != 0) else { return false };
+    let on = audio::<u32>(mic, kAudioDevicePropertyDeviceIsRunningSomewhere, kAudioObjectPropertyScopeInput);
+    // Some headsets are one device for both directions. Those are also running
+    // when somebody only listens, so there it matters who records.
+    let both = || usual(kAudioHardwarePropertyDefaultOutputDevice) == Some(mic);
+    on.is_some_and(|on| on != 0) && (!both() || ears::recording().unwrap_or(true))
 }
 
 /// Seconds since an event of this kind. It says when, never what.

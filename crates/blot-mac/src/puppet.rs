@@ -10,11 +10,13 @@ use blot_core::{shapes, v, V2};
 
 use crate::app::{post, App, Msg};
 use crate::menu::{Item, Pick};
+use crate::{book, ears};
 
 #[derive(Default)]
 struct Strings {
     mouse: Option<(V2, bool)>,
     idle: Option<f32>,
+    mic: bool,
     said: Option<Instant>,
 }
 
@@ -60,6 +62,7 @@ pub(crate) fn act(app: &mut App) {
             }
             "real" => S.with(|s| *s.borrow_mut() = Strings::default()),
             "idle" => S.with(|s| s.borrow_mut().idle = nums.first().copied()),
+            "mic" => S.with(|s| s.borrow_mut().mic = rest == "on"),
             // How far from its middle, and what is let go there.
             "drop" => {
                 let p = me + v(nums[0], nums[1]);
@@ -82,6 +85,16 @@ pub(crate) fn act(app: &mut App) {
                 }
             }
             "nap" => app.blot.nap(),
+            // He would like to dance, if there is music.
+            "mood" => app.blot.dance(),
+            "ears" => {
+                let t = Instant::now();
+                let names = ears::sounding();
+                say(app, &format!("ears took {:?} music {:?} sounding {names:?} recording {:?} {:?}", t.elapsed(), app.senses.music, ears::recording(), app.ears.tune));
+            }
+            "book" => say(app, &format!("book {}", book::tell())),
+            // None goes back to what the screen really is.
+            "sharp" => book::sharpen(nums.first().copied()),
             "focus" => app.blot.focus(nums[0], &app.senses),
             "name" => post(Msg::Named(rest.into())),
             "screen" => post(Msg::ScreenOff(rest == "off")),
@@ -98,11 +111,12 @@ pub(crate) fn act(app: &mut App) {
         if let Some(i) = s.idle {
             app.senses.idle = i;
         }
+        app.senses.mic |= s.mic;
         if s.said.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
             s.said = Some(Instant::now());
             let p = app.blot.position();
             let (act, on) = (&app.blot.act, &app.blot.on);
-            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} ball {:?} note {:?} says {:?} played {:?}", p.x, p.y, app.blot.can_undo(), app.blot.ball().map(|b| b.shown()), app.note, app.talk.shown().map(|l| l.text), app.voice.played));
+            say(app, &format!("now {:.0} {:.0} on {on:?} act {act:?} undo {} ball {:?} note {:?} says {:?} played {:?} music {}", p.x, p.y, app.blot.can_undo(), app.blot.ball().map(|b| b.shown()), app.note, app.talk.shown().map(|l| l.text), app.voice.played, app.senses.music.is_some()));
         }
     });
 }
