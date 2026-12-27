@@ -27,12 +27,12 @@ click; ok "and comes back too" '[ "$(cat "$box/album/deep/one.txt" 2>/dev/null)"
 
 echo "older" > "$box/older.txt"; say "drop 0 0 $box/older.txt" 68
 ok "after a minute the copy is gone" '[ ! -e "$box/older.txt" ] && [ "$(held)" = 0 ]'
-say "pick 100" 5; shot 24-may-he-ask-finder
+say menu; say "pick 100" 5; shot 24-may-he-ask-finder
 if [ ! -e "$box/older.txt" ]; then
     for name in OK Allow; do ask -e "tell application \"System Events\" to tell process \"UserNotificationCenter\" to click button \"$name\" of window 1" >/dev/null; done; sleep 4
 fi
 ok "Finder brings back an older meal" '[ "$(cat "$box/older.txt" 2>/dev/null)" = older ]'
-echo "again" > "$box/again.txt"; say "drop 0 0 $box/again.txt" 68; say "pick 100" 5
+echo "again" > "$box/again.txt"; say "drop 0 0 $box/again.txt" 68; say menu; say "pick 100" 5
 ok "and the next time nobody is asked" '[ "$(cat "$box/again.txt" 2>/dev/null)" = again ]'; shot 24-second-time
 ask -e 'tell application "BlotTest" to quit' >/dev/null || pkill -x BlotTest
 sleep 1.5; pkill -x BlotTest; cp "$play/log.txt" "$out/guard-log.txt"

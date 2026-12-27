@@ -146,7 +146,8 @@ fn finder_brings_back_an_older_meal_from_a_guarded_trash() {
         assert!(std::fs::metadata(&h.show[0]).unwrap().st_ino() == was);
         std::fs::remove_file(&p).unwrap();
         std::fs::remove_file(&h.show[0]).or_else(|_| std::fs::remove_dir_all(&h.show[0])).unwrap();
-        assert_eq!(std::fs::read_dir(&d.dir).unwrap().count(), 0, "{name}");
+        let left: Vec<_> = std::fs::read_dir(&d.dir).unwrap().flatten().map(|e| e.file_name()).filter(|n| n != ".DS_Store").collect();
+        assert!(left.is_empty(), "{name} {left:?}");
     }
     // Emptied in the meantime, and Finder can tell.
     let when = d.ate(&[d.file("gone.txt", "x")]);

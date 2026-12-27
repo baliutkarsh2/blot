@@ -384,6 +384,8 @@ fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly) -> Result<(PathBuf,
         _ => Err(stuck()),
     };
     if !straight {
+        // Finder likes to leave a note of its own in there.
+        let _ = std::fs::remove_file(place.join(".DS_Store"));
         let _ = std::fs::remove_dir(&place);
     }
     done
