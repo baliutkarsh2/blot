@@ -121,7 +121,7 @@ pub const TASTES: [(Lines, Lines); 12] = [
         &[
             "I ate a picture, and for a moment I could see it from the inside.",
             "I ate a picture very carefully, in case someone in it was in the middle of a sentence.",
-            "There may have been people in that picture. I said excuse me, to be safe.",
+            "I ate a picture, and there may have been people in it. I said excuse me, to be safe.",
         ],
         &[
             "Pictures are mostly sky. That is why I feel so light tonight.",
@@ -134,7 +134,7 @@ pub const TASTES: [(Lines, Lines); 12] = [
         &[
             "I ate a video. It moved all the way down.",
             "I ate a video and now I know how it ends. I will not spoil it.",
-            "If I hiccup tonight, that is the middle of the video.",
+            "I ate a video. If I hiccup tonight, that is the middle of it.",
         ],
         &[
             "Videos are hard to eat, because they keep going while you chew.",
@@ -158,7 +158,7 @@ pub const TASTES: [(Lines, Lines); 12] = [
         &[
             "I ate a PDF and felt briefly employed.",
             "The PDF was very formal. I ate it with my back straight.",
-            "That PDF had pages. Nobody warned me that there would be pages.",
+            "I ate a PDF and it had pages. Nobody had warned me that there would be pages.",
         ],
         &[
             "They say that nobody can change a PDF. I changed one into lunch.",
@@ -169,7 +169,7 @@ pub const TASTES: [(Lines, Lines); 12] = [
     // Documents
     (
         &[
-            "There was a lot of thinking in that document. I swallowed it before it could start again.",
+            "I ate a document with a lot of thinking in it. I swallowed before it could start again.",
             "I ate a document. I believe that I am now slightly better educated than the taskbar.",
             "I ate a document and picked up some long words. I will not say them in front of the windows.",
         ],
@@ -183,8 +183,8 @@ pub const TASTES: [(Lines, Lines); 12] = [
     (
         &[
             "I ate a spreadsheet one little box at a time, like chocolates.",
-            "The spreadsheet added up. I checked by eating it, and I am now heavier by the same amount.",
-            "I counted every box in the spreadsheet on the way down. There were a lot, and then there were none.",
+            "I ate a spreadsheet to see if it added up. It did. I am now heavier by the same amount.",
+            "I ate a spreadsheet and counted every box on the way down. There were a lot, and then there were none.",
         ],
         &[
             "Spreadsheets are all corners. I was very brave about it.",
@@ -207,8 +207,8 @@ pub const TASTES: [(Lines, Lines); 12] = [
     (
         &[
             "I ate an archive. It was small on the outside and enormous on the inside. We have that in common.",
-            "Somebody had squeezed a great deal into that archive. It unsqueezed in me.",
-            "There was a whole cupboard packed into that archive, so I also ate a cupboard.",
+            "Somebody had squeezed a great deal into the archive I ate. It unsqueezed in me.",
+            "I ate an archive that had a whole cupboard packed into it, so I also ate a cupboard.",
         ],
         &[
             "Archives crunch. I apologise to nobody.",
@@ -218,9 +218,9 @@ pub const TASTES: [(Lines, Lines); 12] = [
     // Code
     (
         &[
-            "There were many instructions in that code. I followed none of them and it was still delicious.",
+            "There were many instructions in the code I ate. I followed none of them and it was still delicious.",
             "I ate some code and for a second I understood everything. Then I burped.",
-            "There may have been a bug in that code. Something tickled.",
+            "There may have been a bug in the code I ate. Something tickled.",
         ],
         &[
             "Code has a lot of brackets in it. They are like bones, only curly.",

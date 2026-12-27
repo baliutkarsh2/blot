@@ -162,7 +162,7 @@ fn put(to: &mut [u16], s: &str) {
     }
 }
 
-unsafe fn small_icon(me: HINSTANCE) -> HICON {
+pub(crate) unsafe fn small_icon(me: HINSTANCE) -> HICON {
     unsafe {
         let size = GetSystemMetrics(SM_CXSMICON);
         LoadImageW(Some(me), PCWSTR(1 as *const u16), IMAGE_ICON, size, size, LR_DEFAULTCOLOR)

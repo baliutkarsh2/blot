@@ -841,7 +841,8 @@ impl Diary {
     /// The page for today, as far as it goes.
     pub fn today_page(&self) -> Page {
         let mut p = self.compose(false);
-        if !self.today.lived() && self.today.date != self.born {
+        let special = self.today.date == self.born || self.milestone_today().is_some() || occasion(self.today.date).is_some();
+        if !self.today.lived() && !special {
             p.text = say::BLANK.into();
         }
         p

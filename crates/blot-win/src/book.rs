@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::System::Com::*;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::*;
@@ -24,6 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 use crate::app::{post, Msg};
 use crate::chooser::{beside, blend, is_dark, over, stage};
+use crate::menu;
 
 // Sizes in the units of an unscaled screen.
 const PAGE_W: f32 = 404.0;
@@ -146,8 +148,9 @@ struct Book {
     turn: usize,
     since: Instant,
     last: Instant,
-    /// Whether the person likes things to move on their screen.
-    lively: bool,
+    /// Whether Windows may use effects. Blot moves either way, that is its job.
+    effects: bool,
+    frame: usize,
     painter: Painter,
     canvas: Canvas,
     folder: PathBuf,
@@ -279,7 +282,8 @@ pub unsafe extern "system" fn on_book(w: HWND, m: u32, a: WPARAM, b: LPARAM) -> 
                 let _ = EndPaint(w, &p);
             }
             WM_ERASEBKGND => return LRESULT(1),
-            WM_COMMAND if a.0 >> 16 as u32 == BN_CLICKED as usize => press(a.0 & 0xffff),
+            WM_SETFOCUS => drop(with(|b| b.focus(if b.asking { TYPED } else { PAGE }))),
+            WM_COMMAND if a.0 >> 16 == BN_CLICKED as usize => press(a.0 & 0xffff),
             WM_DRAWITEM => {
                 let d = &*(b.0 as *const DRAWITEMSTRUCT);
                 with(|b| b.button(d));
@@ -695,6 +699,8 @@ impl Book {
             let m = MonitorFromPoint(near, MONITOR_DEFAULTTONEAREST);
             let (mut dpi, mut same) = (96, 96);
             let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dpi, &mut same);
+            #[cfg(feature = "puppet")]
+            let dpi = crate::puppet::dpi().unwrap_or(dpi);
             let mut i = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(m, &mut i);
             let look = if is_dark() { DARK } else { LIGHT };
@@ -739,8 +745,10 @@ impl Book {
                 kid(w!("BUTTON"), w!("That is me"), own, KEEP)?,
             ];
             tell_readers(kids[0]);
-            let mut lively = BOOL(1);
-            let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut lively as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+            let icon = menu::small_icon(GetModuleHandleW(None).unwrap_or_default().into());
+            SendMessageW(hwnd, WM_SETICON, Some(WPARAM(ICON_SMALL as usize)), Some(LPARAM(icon.0 as isize)));
+            let mut effects = BOOL(1);
+            let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut effects as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
             let mut pages = diary.pages.clone();
             pages.push(diary.today_page());
             let now = Instant::now();
@@ -763,7 +771,8 @@ impl Book {
                 turn: 0,
                 since: now,
                 last: now,
-                lively: lively.as_bool(),
+                effects: effects.as_bool(),
+                frame: 0,
                 painter: Painter::default(),
                 canvas: Canvas::default(),
                 folder,
@@ -806,7 +815,7 @@ impl Book {
             for (id, r) in PLACES {
                 let r = self.sheet.px(r);
                 let _ = MoveWindow(self.kid(id), r.left, r.top, r.right - r.left, r.bottom - r.top, false);
-                let font = self.sheet.fonts[if id == TYPED { HAND } else { LABEL }];
+                let font = self.sheet.fonts[if id == TYPED { SMALL_HAND } else { LABEL }];
                 SendMessageW(self.kid(id), WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
             }
             SendMessageW(self.kid(TYPED), EM_LIMITTEXT, Some(WPARAM(20)), None);
@@ -822,7 +831,7 @@ impl Book {
         if to == self.at {
             return;
         }
-        if self.lively {
+        if self.effects {
             self.turned = Some((self.sheet.pixels().to_vec(), Instant::now()));
         }
         self.at = to;
@@ -831,7 +840,7 @@ impl Book {
 
     fn show_page(&mut self) {
         self.saved = None;
-        self.blot = if self.lively { actor(self.page()) } else { pose(self.page()) };
+        self.blot = actor(self.page());
         (self.turn, self.since) = (0, Instant::now());
         unsafe {
             let _ = SetWindowTextW(self.hwnd, &HSTRING::from(owner(&self.name)));
@@ -898,7 +907,8 @@ impl Book {
         let so_far = self.at + 1 == self.pages.len();
         s.page(v(EDGE, EDGE), &self.pages[self.at], so_far, &self.name, l);
         if self.asking {
-            s.card(PLACES[6].1.grow(5.0), 9.0, l.paper, 0.0, 1.0);
+            let r = PLACES[6].1;
+            s.card(Rect::new(r.x0 - 8.0, r.y0 - 4.0, r.x1 + 8.0, r.y1 + 4.0), 9.0, l.paper, 0.0, 1.0);
         }
         self.still = self.sheet.pixels().to_vec();
         self.put_blot();
@@ -921,8 +931,6 @@ impl Book {
     }
 
     fn step(&mut self) {
-        let dt = self.last.elapsed().as_secs_f32().min(0.1);
-        self.last = Instant::now();
         let mut p = POINT::default();
         unsafe {
             let _ = GetCursorPos(&mut p);
@@ -935,10 +943,15 @@ impl Book {
                 self.hot = hot;
             }
             let _ = ScreenToClient(self.hwnd, &mut p);
-            if !self.lively || IsIconic(self.hwnd).as_bool() {
+            // Behind other windows it takes things slowly.
+            self.frame += 1;
+            let slow = GetForegroundWindow() != self.hwnd && self.frame % 3 != 0;
+            if IsIconic(self.hwnd).as_bool() || slow {
                 return;
             }
         }
+        let dt = self.last.elapsed().as_secs_f32().min(0.1);
+        self.last = Instant::now();
         let k = self.sheet.k;
         let mut senses = stage();
         senses.unix += self.since.elapsed().as_secs_f64();
@@ -950,9 +963,11 @@ impl Book {
             self.since = Instant::now();
             self.blot.strike(acts[self.turn % acts.len()].0);
         }
-        for _ in 0..2 {
-            self.blot.tick(dt * 0.5, &senses);
-            self.blot.events();
+        for part in [dt.min(0.034), (dt - 0.034).min(0.034), dt - 0.068] {
+            if part > 0.0 {
+                self.blot.tick(part, &senses);
+                self.blot.events();
+            }
             // It stays where it was drawn.
             if self.blot.act.is_idle() {
                 self.blot.act = FOREVER;
@@ -970,14 +985,17 @@ impl Book {
                 self.put_blot();
             }
         }
+        // Only the part that moves, unless a page is being turned.
+        let r = self.sheet.px(Rect::new(0.0, STILL, PAGE_W, PAGE_H));
+        let part = if fresh.is_some() { None } else { Some(&r as *const _) };
         unsafe {
-            let _ = InvalidateRect(Some(self.kid(PAGE)), None, false);
+            let _ = InvalidateRect(Some(self.kid(PAGE)), part, false);
         }
     }
 
     fn poke(&mut self, at: V2) {
         let d = at - (FEET - v(0.0, 32.0));
-        if self.lively && d.len() < 50.0 {
+        if d.len() < 50.0 {
             self.blot.strike(Act::Do { trick: Trick::Hop, mini: false });
             self.turn = part(self.page().scene).len() - 1;
             self.since = Instant::now();
@@ -1064,7 +1082,7 @@ const PLACES: [(usize, Rect); 8] = {
     const fn at(x0: f32, x1: f32) -> Rect {
         Rect { x0, y0: HIGH - 48.0, x1, y1: HIGH - 12.0 }
     }
-    let typed = Rect { x0: 114.0, y0: HIGH - 43.0, x1: 300.0, y1: HIGH - 17.0 };
+    let typed = Rect { x0: 116.0, y0: HIGH - 44.0, x1: 298.0, y1: HIGH - 15.0 };
     [
         (PAGE, Rect { x0: EDGE, y0: EDGE, x1: EDGE + PAGE_W, y1: EDGE + PAGE_H }),
         (EARLIER, at(EDGE - 2.0, 94.0)),
