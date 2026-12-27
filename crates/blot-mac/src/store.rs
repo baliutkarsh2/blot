@@ -164,6 +164,11 @@ impl Pantry {
         self.meals.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Where a copy of the last meal waits while it can still be clicked out of him.
+    pub fn belly(&self) -> PathBuf {
+        self.file.with_file_name("Belly")
+    }
+
     pub fn all(&self) -> Vec<Meal> {
         self.lock().clone()
     }

@@ -2,11 +2,11 @@
 
 use super::*;
 use crate::store::Store;
-use std::process::Command;
 
 struct Desk {
     dir: PathBuf,
     pantry: Pantry,
+    belly: std::cell::RefCell<Belly>,
     go: AtomicBool,
 }
 
@@ -20,7 +20,8 @@ impl Desk {
         let home = std::env::temp_dir().join(format!("blot {}", dir.file_name().unwrap().to_string_lossy()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        Desk { dir, pantry: Store { home }.pantry(), go: AtomicBool::new(false) }
+        let pantry = Store { home }.pantry();
+        Desk { dir, belly: Belly::new(pantry.belly()).into(), pantry, go: AtomicBool::new(false) }
     }
     fn file(&self, name: &str, text: &str) -> PathBuf {
         let p = self.dir.join(name);
@@ -29,7 +30,7 @@ impl Desk {
         p
     }
     fn eat(&self, paths: &[PathBuf], sure: bool) -> Reply {
-        digest(paths.to_vec(), sure, 1, &self.pantry, &self.go)
+        digest(paths.to_vec(), sure, 1, &self.pantry, &mut self.belly.borrow_mut(), &self.go)
     }
     /// Eats and says which meal it became.
     fn ate(&self, paths: &[PathBuf]) -> u64 {
@@ -43,7 +44,7 @@ impl Desk {
         }
     }
     fn back(&self, when: u64) -> Homecoming {
-        match bring_back(when, &self.pantry) {
+        match bring_back(when, &self.pantry, &mut self.belly.borrow_mut()) {
             Reply::Returned(h) => h,
             _ => unreachable!(),
         }
@@ -92,6 +93,92 @@ fn files_come_back_exactly_as_they_were() {
         assert!(std::fs::read_dir(&d.dir).unwrap().flatten().any(|e| e.file_name() == p.file_name().unwrap()), "{name}");
         assert!(d.pantry.find(when).is_none() && missing(&bite.bin));
     }
+}
+
+/// What a normal Mac may do, unlike the ones these tests run on.
+#[test]
+fn a_guarded_trash_cannot_keep_a_meal_from_coming_back() {
+    let d = Desk::new("guarded");
+    GUARDED.set(true);
+    let p = d.file("letter.txt", "dear you");
+    run("xattr", &["-w", "dev.ubali.test", "kept", p.to_str().unwrap()]);
+    run("chmod", &["640", p.to_str().unwrap()]);
+    d.file("box/deep/a.txt", "a");
+    let before = std::fs::metadata(&p).unwrap();
+    for (p, inside) in [(p.clone(), p.clone()), (d.dir.join("box"), d.dir.join("box/deep/a.txt"))] {
+        let text = std::fs::read_to_string(&inside).unwrap();
+        let when = d.ate(&[p.clone()]);
+        let bin = d.pantry.find(when).unwrap().bites.remove(0).bin;
+        assert!(missing(&p) && !missing(&bin));
+        let h = d.back(when);
+        assert!(h.any && h.show.is_empty() && h.note.unwrap().contains("a copy of it stays"));
+        assert_eq!(std::fs::read_to_string(&inside).unwrap(), text);
+        // It really did come out of his belly, and nothing is left in there.
+        assert!(!missing(&bin) && d.pantry.find(when).is_none());
+        assert_eq!(std::fs::read_dir(d.pantry.belly()).unwrap().count(), 0);
+        let _ = std::fs::remove_file(&bin).or_else(|_| std::fs::remove_dir_all(&bin));
+    }
+    let after = std::fs::metadata(&p).unwrap();
+    assert_eq!((before.st_mode(), before.st_mtime(), before.st_birthtime()), (after.st_mode(), after.st_mtime(), after.st_birthtime()));
+    run("xattr", &["-p", "dev.ubali.test", p.to_str().unwrap()]);
+}
+
+#[test]
+fn finder_brings_back_an_older_meal_from_a_guarded_trash() {
+    let d = Desk::new("finder");
+    for name in ["old letter.txt", "it's \"odd\" 🐙.txt", "-e", "box"] {
+        let p = if name == "box" { d.file("box/in.txt", name).parent().unwrap().into() } else { d.file(name, name) };
+        let was = std::fs::metadata(&p).unwrap().st_ino();
+        let when = d.ate(&[p.clone()]);
+        let bin = d.pantry.find(when).unwrap().bites.remove(0).bin;
+        d.belly.borrow_mut().empty();
+        GUARDED.set(true);
+        let h = d.back(when);
+        assert!(h.any && h.note.is_none(), "{name} {:?}", h.note);
+        assert!(missing(&bin) && std::fs::metadata(&p).unwrap().st_ino() == was, "{name}");
+        // Its name is taken now, and it still replaces nothing.
+        let when = d.ate(&[p.clone()]);
+        d.file(name, "somebody else");
+        d.belly.borrow_mut().empty();
+        let h = d.back(when);
+        assert!(h.any && h.note.unwrap().contains("its name was taken"), "{name}");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "somebody else");
+        std::fs::remove_file(&p).unwrap();
+    }
+    // Emptied in the meantime, and Finder can tell.
+    let when = d.ate(&[d.file("gone.txt", "x")]);
+    std::fs::remove_file(d.pantry.find(when).unwrap().bites.remove(0).bin).unwrap();
+    d.belly.borrow_mut().empty();
+    assert!(!d.back(when).any && d.pantry.find(when).is_none());
+}
+
+#[test]
+fn nothing_stays_in_his_belly_for_long() {
+    let d = Desk::new("belly");
+    let inside = d.file("box/locked.txt", "x");
+    run("chflags", &["uchg", inside.to_str().unwrap()]);
+    let when = d.ate(&[d.dir.join("box"), d.file("a.txt", "a")]);
+    let there = || std::fs::read_dir(d.pantry.belly()).map_or(0, |r| r.count());
+    assert_eq!(there(), 2);
+    assert!(d.belly.borrow().wait().is_some_and(|t| t < Duration::from_secs(61)));
+    d.belly.borrow_mut().forget(|_, until| until <= Instant::now());
+    assert_eq!(there(), 2);
+    d.belly.borrow_mut().forget(|_, until| until <= Instant::now() + Duration::from_secs(61));
+    assert_eq!(there(), 0);
+    assert!(d.back(when).any);
+    run("chflags", &["nouchg", inside.to_str().unwrap()]);
+
+    let p = d.file("b.txt", "b");
+    let mut s = Stomach::new(d.pantry.clone());
+    s.send(Job::Eat { paths: vec![p.clone()], sure: true, when: 9 });
+    let end = Instant::now() + Duration::from_secs(5);
+    while s.reply().is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(there(), 1);
+    s.finish(Duration::from_secs(5));
+    assert_eq!(there(), 0);
+    assert!(d.back(9).any);
 }
 
 #[test]

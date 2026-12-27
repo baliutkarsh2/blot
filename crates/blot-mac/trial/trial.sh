@@ -203,6 +203,8 @@ wait_for 8 '! pgrep -qx BlotTest'; echo "left mid meal with $(ls "$scrap/many" |
 cut -f5 "$play/meals.txt" | while read -r f; do [ -e "$f" ] && rm -rf "$f"; done
 cp "$play/log.txt" "$out/strings.txt"
 
+t "A Trash that macOS guards"; bash "$here/guard.sh" "$test_app" "$hands" "$out"
+
 t "The diary and the music"; bash "$here/diary.sh" "$test_app" "$out" "$hands"
 
 t "The window where he becomes somebody else"

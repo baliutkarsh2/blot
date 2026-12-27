@@ -66,6 +66,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>NSDocumentsFolderUsageDescription</key><string>$why</string>
     <key>NSDownloadsFolderUsageDescription</key><string>$why</string>
     <key>NSRemovableVolumesUsageDescription</key><string>$why</string>
+    <key>NSAppleEventsUsageDescription</key><string>Only Finder can take this file back out of the Trash. Blot asks it when you want a file back.</string>
 </dict>
 </plist>
 PLIST

@@ -6,8 +6,9 @@ use std::io::{Error, ErrorKind};
 use std::os::macos::fs::MetadataExt;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,9 @@ use objc2_foundation::*;
 
 use crate::rules::{self, Facts, Kind, Outcome, Places, Verdict};
 use crate::store::{user_home, Bite, Pantry};
+
+mod belly;
+use belly::Belly;
 
 // From sys/stat.h. Locked by the person, or protected by macOS.
 const LOCKED: u32 = 0x0000_0002 | 0x0000_0004 | 0x0002_0000 | 0x0008_0000 | 0x0010_0000;
@@ -67,15 +71,28 @@ impl Stomach {
         let leaving = Arc::new(AtomicBool::new(false));
         let stop = leaving.clone();
         std::thread::spawn(move || {
-            for job in inbox {
-                let reply = autoreleasepool(|_| match job {
-                    Job::Eat { paths, sure, when } => digest(paths, sure, when, &pantry, &stop),
-                    Job::Return { when } => bring_back(when, &pantry),
-                });
+            let mut belly = Belly::new(pantry.belly());
+            loop {
+                let next = match belly.wait() {
+                    Some(t) => inbox.recv_timeout(t),
+                    None => inbox.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                };
+                let reply = match next {
+                    Ok(job) => autoreleasepool(|_| match job {
+                        Job::Eat { paths, sure, when } => digest(paths, sure, when, &pantry, &mut belly, &stop),
+                        Job::Return { when } => bring_back(when, &pantry, &mut belly),
+                    }),
+                    Err(RecvTimeoutError::Timeout) => {
+                        belly.forget(|_, until| until <= Instant::now());
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                };
                 if out.send(reply).is_err() {
                     break;
                 }
             }
+            belly.empty();
         });
         Stomach { jobs: Some(jobs), replies, leaving }
     }
@@ -108,7 +125,7 @@ fn name(p: &Path) -> String {
     p.file_name().unwrap_or(p.as_os_str()).to_string_lossy().into()
 }
 
-fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, stop: &AtomicBool) -> Reply {
+fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, belly: &mut Belly, stop: &AtomicBool) -> Reply {
     let no = |why: &str| Reply::Refused(format!("He left that alone, {why}"));
     let paths = rules::outermost(&dropped);
     let mut facts = Vec::with_capacity(paths.len());
@@ -132,7 +149,14 @@ fn digest(dropped: Vec<PathBuf>, sure: bool, when: u64, pantry: &Pantry, stop: &
             (o.left, o.why) = (o.left + paths.len() - n, "he had to go".into());
             break;
         }
-        match recycle(p) {
+        let copy = belly.copy(p);
+        let done = recycle(p);
+        match (&done, copy) {
+            (Ok(Some(bite)), Some(copy)) => belly.hold(bite, copy),
+            (_, Some(copy)) => belly::clear(&copy),
+            _ => {}
+        }
+        match done {
             Ok(Some(bite)) => {
                 pantry.add(when, food, bytes, bite);
                 o.eaten += 1;
@@ -273,7 +297,7 @@ enum Stuck {
     Held(String),
 }
 
-fn bring_back(when: u64, pantry: &Pantry) -> Reply {
+fn bring_back(when: u64, pantry: &Pantry, belly: &mut Belly) -> Reply {
     let mut h = Homecoming::default();
     let Some(meal) = pantry.find(when) else {
         h.note = Some("That is no longer in the Trash".into());
@@ -281,14 +305,18 @@ fn bring_back(when: u64, pantry: &Pantry) -> Reply {
     };
     let mut say = Vec::new();
     for b in &meal.bites {
-        let done = restore(b);
+        let done = restore(b, belly);
         if !matches!(done, Err(Stuck::Held(_))) {
             // Written down at once, like everything that happens to a file.
             pantry.cross_out(|x| x == b);
+            belly.forget(|x, _| x == b);
         }
         match done {
-            Ok(to) => {
+            Ok((to, copied)) => {
                 h.any = true;
+                if copied {
+                    say.push(format!("{} is back, and a copy of it stays in the Trash", name(&to)));
+                }
                 if to != b.from {
                     say.push(format!("{} came back as {}, because its name was taken", name(&b.from), name(&to)));
                     h.show.push(to);
@@ -310,8 +338,8 @@ fn bring_back(when: u64, pantry: &Pantry) -> Reply {
 }
 
 /// Puts something back where it came from. If the name has been taken since, it
-/// gets a number, and nothing is ever replaced.
-fn restore(b: &Bite) -> Result<PathBuf, Stuck> {
+/// gets a number, and nothing is ever replaced. True if a copy stays in the Trash.
+fn restore(b: &Bite, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
     let held = |why: &str| Stuck::Held(why.into());
     match still_there(b) {
         Some(true) | None => {}
@@ -323,19 +351,73 @@ fn restore(b: &Bite) -> Result<PathBuf, Stuck> {
     for n in rules::names(old) {
         let to = dir.join(n);
         match move_to_free(&b.bin, &to) {
-            Ok(()) => return Ok(to),
+            Ok(()) => return Ok((to, false)),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
-            Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(held("because macOS did not let Blot take it out")),
+            Err(e) if e.kind() == ErrorKind::PermissionDenied => return way_round(b, dir, old, belly),
             Err(_) => return Err(held("because it could not be moved")),
         }
     }
     Err(held("because there is no free name for it"))
 }
 
+/// For when macOS will not let Blot take it out of the Trash himself.
+fn way_round(b: &Bite, dir: &Path, old: &str, belly: &Belly) -> Result<(PathBuf, bool), Stuck> {
+    let free = || rules::names(old).map(|n| dir.join(n)).find(|p| missing(p));
+    let stuck = || Stuck::Held("because macOS did not let Blot take it out. Right click it there and press Put Back".into());
+    if let (Some(copy), Some(to)) = (belly.find(b), free()) {
+        if move_to_free(copy, &to).is_ok() {
+            return Ok((to, true));
+        }
+    }
+    let to = free().ok_or_else(stuck)?;
+    match ask_finder(&b.bin, &to) {
+        Err(why) if why.contains("(-1728)") => Err(Stuck::Gone),
+        _ if !missing(&to) && (b.made == 0 || made(&to).is_none_or(|m| m == b.made)) => Ok((to, false)),
+        _ => Err(stuck()),
+    }
+}
+
+const PUT_BACK: &str = r#"on run {thing, place, wanted}
+    with timeout of 100 seconds
+        tell application "Finder"
+            set moved to move (item thing of trash) to (POSIX file place as alias)
+            if name of moved is not wanted then set name of moved to wanted
+        end tell
+    end timeout
+end run"#;
+
+/// Finder may always open the Trash. The first time, macOS asks whether Blot may
+/// talk to it, which can take as long as the person likes.
+fn ask_finder(bin: &Path, to: &Path) -> Result<(), String> {
+    let place = to.parent().unwrap_or(to);
+    let r = Command::new("/usr/bin/osascript").args(["-e", PUT_BACK, "--"]).args([name(bin).as_ref(), place.as_os_str(), name(to).as_ref()]).output();
+    let r = r.map_err(|e| e.to_string())?;
+    r.status.success().then_some(()).ok_or_else(|| String::from_utf8_lossy(&r.stderr).into())
+}
+
+fn c_path(p: &Path) -> std::io::Result<CString> {
+    CString::new(p.as_os_str().as_bytes()).map_err(Error::from)
+}
+
+/// The Macs that can be borrowed for testing leave the Trash open, so a test can
+/// ask for one that is guarded.
+#[cfg(any(test, feature = "puppet"))]
+fn guard(from: &Path) -> std::io::Result<()> {
+    let shut = std::env::var_os("BLOT_GUARD").is_some() || GUARDED.get();
+    let inside = from.components().any(|c| c.as_os_str() == ".Trash");
+    if shut && inside { Err(ErrorKind::PermissionDenied.into()) } else { Ok(()) }
+}
+#[cfg(any(test, feature = "puppet"))]
+thread_local!(static GUARDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+#[cfg(not(any(test, feature = "puppet")))]
+fn guard(_: &Path) -> std::io::Result<()> {
+    Ok(())
+}
+
 /// A move that fails if the name is taken, decided by the disk itself.
 fn move_to_free(from: &Path, to: &Path) -> std::io::Result<()> {
-    let text = |p: &Path| CString::new(p.as_os_str().as_bytes()).map_err(Error::from);
-    let (a, b) = (text(from)?, text(to)?);
+    guard(from)?;
+    let (a, b) = (c_path(from)?, c_path(to)?);
     if unsafe { renamex_np(a.as_ptr(), b.as_ptr(), RENAME_EXCL) } == 0 {
         return Ok(());
     }
