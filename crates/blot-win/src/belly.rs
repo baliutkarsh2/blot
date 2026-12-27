@@ -141,6 +141,40 @@ impl Meals {
         list.iter().filter(|m| m.bites.iter().any(|b| !bin::gone(&b.bin))).cloned().collect()
     }
 
+    /// Writes down what is about to be eaten. A file is in the bin a moment before
+    /// it is on the list, and a crash right then must not lose sight of it.
+    fn plan(&self, when: u64, food: Food, bytes: u64, paths: &[PathBuf]) {
+        let paths: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
+        write_whole(&self.plan_file(), &format!("{when}\t{}\t{bytes}\n{paths}", food as usize));
+    }
+    fn plan_file(&self) -> PathBuf {
+        self.file.with_file_name("eating.txt")
+    }
+    fn plan_is_done(&self) {
+        let _ = std::fs::remove_file(self.plan_file());
+    }
+
+    /// If the last Blot stopped in the middle of a meal, one file may have gone to
+    /// the bin without being on the list.
+    fn recover(&self) {
+        let text = std::fs::read_to_string(self.plan_file()).unwrap_or_default();
+        self.find_missing(&text);
+        self.plan_is_done();
+    }
+
+    fn find_missing(&self, text: &str) {
+        let mut lines = text.lines();
+        let head: Vec<u64> = lines.next().unwrap_or("").split('\t').filter_map(|n| n.parse().ok()).collect();
+        let [when, food, bytes] = head[..] else { return };
+        let food = *FOODS.get(food as usize).unwrap_or(&Food::Other);
+        let known = self.find(when).map_or(Vec::new(), |m| m.bites);
+        for from in lines.map(PathBuf::from).filter(|p| bin::gone(p) && known.iter().all(|b| b.from != *p)) {
+            if let Some(bin) = bin::look_for(&from, when) {
+                return self.add(when, food, bytes, Bite { from, bin });
+            }
+        }
+    }
+
     /// A time for a new meal that no other one has.
     pub fn moment(&self, now: u64) -> u64 {
         let list = self.list.lock().unwrap();
@@ -197,6 +231,7 @@ impl Stomach {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
             }
             bin::see_online_files();
+            meals.recover();
             let say = |r| {
                 let _ = out.send(r);
             };
@@ -258,6 +293,7 @@ fn digest(meals: &Meals, stop: &Stop, say: &dyn Fn(Reply), swallow: Swallow, pat
         Verdict::AskTwice if !sure => return say(Reply::Ask { when, paths }),
         _ => {}
     }
+    meals.plan(when, food, bytes, &paths);
     let (mut left, mut lost) = (Vec::new(), Vec::new());
     let mut folders: Vec<PathBuf> = Vec::new();
     let mut eaten = 0;
@@ -285,6 +321,7 @@ fn digest(meals: &Meals, stop: &Stop, say: &dyn Fn(Reply), swallow: Swallow, pat
             Err(Miss::Lost) => lost.push(p),
         }
     }
+    meals.plan_is_done();
     if eaten == 0 && lost.is_empty() {
         let why = left.pop().map_or("you changed your mind".into(), |(_, why)| why);
         return say(Reply::Refused { when, why });
@@ -351,7 +388,7 @@ pub fn about_returning(back: &[(PathBuf, PathBuf)], stuck: &[(PathBuf, String)])
     let home = now.parent().unwrap_or(now).to_path_buf();
     let more = if renamed.len() > 1 { format!(" There are {} more like it.", renamed.len() - 1) } else { String::new() };
     let (old, new) = (brief(&name(from), 44), brief(&name(now), 44));
-    let text = format!("The name {old} was taken, so it came back as {new} in {}.{more}", brief(&home.display().to_string(), 90));
+    let text = format!("The name {old} was taken, so it came back as {new} in {}.{more}", brief(&home.display().to_string(), 70));
     Some((text, home))
 }
 
@@ -422,8 +459,50 @@ mod tests {
         });
         assert_eq!(k.on_disk()[0].bites.len(), 4);
         assert_eq!(k.on_disk(), *k.meals.list.lock().unwrap());
+        assert!(!k.meals.plan_file().exists());
         assert!(matches!(k.back(5), Reply::Returned { back, stuck, .. } if back.len() == 4 && stuck.is_empty()));
         assert!(all.iter().all(|p| p.exists()) && k.on_disk().is_empty());
+    }
+
+    #[test]
+    fn a_crash_between_the_bin_and_the_list_is_made_good() {
+        let k = Kitchen::new("crash");
+        let all: Vec<PathBuf> = (0..4).map(|i| k.file(&format!("{i}.txt"))).collect();
+        // An older file of the same name is in the bin already, and is not it.
+        k.eat(&[all[2].clone()], 1);
+        let older = k.on_disk()[0].bites[0].clone();
+        std::thread::sleep(Duration::from_millis(30));
+        let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+        std::fs::write(&all[2], "newer").unwrap();
+
+        k.meals.plan(when, Food::Text, 9, &all);
+        k.meals.add(when, Food::Text, 9, Bite { from: all[0].clone(), bin: bin::recycle(&all[0]).unwrap() });
+        // The next one could not be moved, and then it all stopped.
+        let lost_track = bin::recycle(&all[2]).unwrap();
+
+        let next = Meals::open(k.meals.file.clone());
+        next.recover();
+        let now = k.on_disk();
+        assert_eq!(now.len(), 2);
+        assert_eq!(now[1].bites.iter().map(|b| b.from.clone()).collect::<Vec<_>>(), [all[0].clone(), all[2].clone()]);
+        assert_eq!(now[1].bites[1].bin, lost_track);
+        assert!(!k.meals.plan_file().exists());
+        next.recover();
+        assert_eq!(k.on_disk(), now, "once is enough");
+
+        give_back(&next, &|_| {}, when);
+        assert_eq!(std::fs::read_to_string(&all[2]).unwrap(), "newer");
+        std::fs::remove_file(&all[2]).unwrap();
+        assert_eq!(k.on_disk()[0].bites, [older]);
+        give_back(&next, &|_| {}, 1);
+        assert!(all.iter().all(|p| p.exists()));
+
+        // Nothing was in hand when it stopped, or the note itself is broken.
+        for text in ["", "garbage", "5\t1\t2\n", &format!("5\t1\t2\n{}\n", all[0].display()), "5\t1\t2\nC:\\never was.txt\n"] {
+            std::fs::write(k.meals.plan_file(), text).unwrap();
+            next.recover();
+            assert!(k.on_disk().is_empty(), "{text:?}");
+        }
     }
 
     #[test]

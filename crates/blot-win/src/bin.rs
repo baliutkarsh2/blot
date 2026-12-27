@@ -191,6 +191,25 @@ fn bin_use(root: &HSTRING) -> Option<u64> {
     u64::try_from(q.i64Size).ok()
 }
 
+fn size_of_drive(root: &HSTRING) -> Option<u64> {
+    let mut size = 0;
+    unsafe { GetDiskFreeSpaceExW(root, None, Some(&mut size), None) }.ok()?;
+    Some(size)
+}
+
+/// How much the bin may hold, from the number Windows stored and the size of the
+/// drive if it is the one Windows is on.
+fn limit_from(stored: Option<u32>, office_rule: bool, main: Option<u64>) -> Option<u64> {
+    if office_rule {
+        // An office can set a smaller limit that is not stored with the others.
+        return None;
+    }
+    // On a new account nothing is stored until somebody changes it. The bin then
+    // gets a tenth of the first 40 GB and a twentieth of the rest, so never less
+    // than a twentieth. Other drives may not be real disks, so nothing is assumed.
+    stored.map(|mb| mb as u64 * 1024 * 1024).or(main.map(|size| size / 20))
+}
+
 fn drive_of(p: &Path) -> Drive {
     let none = Drive { fixed: false, no_bin: true, limit: None, used: None };
     let Some(c) = letter(p) else { return none };
@@ -213,16 +232,14 @@ fn drive_of(p: &Path) -> Drive {
         let vol = String::from_utf16_lossy(&vol);
         let guid = vol.split_once('{').and_then(|(_, r)| r.split_once('}')).map_or("", |(g, _)| g);
         let key = format!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\{{{guid}}}");
-        // Asked first, because Windows may only now set the bin up.
-        let used = bin_use(&root);
-        let limit = reg_u32(HKEY_CURRENT_USER, &key, "MaxCapacity").map(|mb| mb as u64 * 1024 * 1024);
+        let stored = reg_u32(HKEY_CURRENT_USER, &key, "MaxCapacity");
+        let main = on_main_drive(p).then(|| size_of_drive(&root)).flatten();
         Drive {
             fixed: true,
             no_bin: rules("NoRecycleFiles").any(|v| v != 0)
                 || reg_u32(HKEY_CURRENT_USER, &key, "NukeOnDelete").unwrap_or(0) != 0,
-            // An office can set a smaller limit that is not written here.
-            limit: limit.filter(|_| rules("RecycleBinSize").next().is_none()),
-            used,
+            limit: limit_from(stored, rules("RecycleBinSize").next().is_some(), main),
+            used: bin_use(&root),
         }
     }
 }
@@ -509,18 +526,36 @@ fn label_of(bin: &Path) -> Option<PathBuf> {
     Some(bin.with_file_name(format!("$I{}", name.strip_prefix("$R")?)))
 }
 
+/// Where a label says its item came from, and when it was deleted, in
+/// milliseconds since 1970.
+fn read_label(label: &Path) -> Option<(PathBuf, u64)> {
+    let raw = std::fs::read(label).ok()?;
+    if raw.len() < 28 || raw.len() > 80_000 {
+        return None;
+    }
+    let ticks = u64::from_le_bytes(raw[16..24].try_into().ok()?);
+    let text: Vec<u16> = raw[28..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
+    Some((std::ffi::OsString::from_wide(&text).into(), (ticks / 10_000).saturating_sub(11_644_473_600_000)))
+}
+
 /// Moving an item out leaves its label behind, so remove it, but only when the
 /// item is gone and the label really names the file that was put back.
 fn tidy_label(bite: &Bite) {
-    let Some(label) = label_of(&bite.bin).filter(|_| !bite.bin.exists()) else { return };
-    let Ok(raw) = std::fs::read(&label) else { return };
-    if raw.len() < 28 || raw.len() > 80_000 {
-        return;
-    }
-    let text: Vec<u16> = raw[28..].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|c| *c != 0).collect();
-    if lower(Path::new(&String::from_utf16_lossy(&text))) == lower(&bite.from) {
+    let Some(label) = label_of(&bite.bin).filter(|_| gone(&bite.bin)) else { return };
+    if read_label(&label).is_some_and(|(from, _)| lower(&from) == lower(&bite.from)) {
         let _ = std::fs::remove_file(&label);
     }
+}
+
+/// Finds something in the bin that was deleted from here since a moment.
+pub fn look_for(from: &Path, since: u64) -> Option<PathBuf> {
+    let home = std::fs::canonicalize(from.parent()?).ok()?.join(from.file_name()?);
+    in_bin(|bin| {
+        let said = label_of(bin).and_then(|l| read_label(&l));
+        said.is_some_and(|(p, when)| when >= since && [from, &home].iter().any(|f| lower(f) == lower(&p)))
+    })
+    .ok()?
+    .and_then(|item| path_of(&item))
 }
 
 /// Windows' own file functions only understand backslashes.
@@ -529,20 +564,26 @@ fn plain(p: &Path) -> HSTRING {
     HSTRING::from_wide(&p.as_os_str().encode_wide().map(slash).collect::<Vec<u16>>())
 }
 
-fn find_in_bin(bin: &Path) -> Result<IShellItem> {
+fn in_bin(wanted: impl Fn(&Path) -> bool) -> Result<Option<IShellItem>> {
     unsafe {
         let folder: IShellItem = SHGetKnownFolderItem(&FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, None)?;
         let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
-        let want = lower(bin);
         loop {
             let mut one = [None];
             all.Next(&mut one, None)?;
-            let [Some(item)] = one else { break };
-            if path_of(&item).is_some_and(|p| lower(&p) == want) {
-                return Ok(item);
+            let [Some(item)] = one else { return Ok(None) };
+            if path_of(&item).is_some_and(|p| wanted(&p)) {
+                return Ok(Some(item));
             }
         }
-        SHCreateItemFromParsingName(&plain(bin), None)
+    }
+}
+
+fn find_in_bin(bin: &Path) -> Result<IShellItem> {
+    let want = lower(bin);
+    match in_bin(|p| lower(p) == want)? {
+        Some(item) => Ok(item),
+        None => unsafe { SHCreateItemFromParsingName(&plain(bin), None) },
     }
 }
 
@@ -766,6 +807,21 @@ mod tests {
         let d = drive_of(&std::env::temp_dir());
         assert!(d.fixed && !d.no_bin && d.limit.is_some_and(|l| l > 0) && d.used.is_some(), "{d:?}");
         assert!(!drive_of(Path::new(r"\\server\share")).fixed);
+    }
+
+    #[test]
+    fn a_limit_is_only_assumed_on_the_windows_drive() {
+        const GB: u64 = 1 << 30;
+        assert_eq!(limit_from(Some(2048), false, Some(500 * GB)), Some(2 * GB), "what is stored counts");
+        assert_eq!(limit_from(None, false, None), None);
+        assert_eq!(limit_from(Some(2048), true, Some(500 * GB)), None);
+        for size in [10 * GB, 40 * GB, 500 * GB, 4000 * GB] {
+            let usual = size.min(40 * GB) / 10 + size.saturating_sub(40 * GB) / 20;
+            assert!(limit_from(None, false, Some(size)).unwrap() <= usual);
+        }
+        let windows = known(&FOLDERID_Windows).unwrap();
+        let root = HSTRING::from(format!("{}:\\", letter(&windows).unwrap()));
+        assert!(size_of_drive(&root).unwrap() > GB);
     }
 
     /// Made with subst, a letter can stand for a folder and has no bin of its own.

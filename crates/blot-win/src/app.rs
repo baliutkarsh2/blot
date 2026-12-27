@@ -122,6 +122,8 @@ pub struct App {
     offered: Vec<u64>,
     /// The meal a click on the belly brings back.
     undoable: Option<u64>,
+    /// The meal picked from the menu, which is brought up once it is back.
+    picked: Option<u64>,
     nose: Nose,
     bowl: Option<Bowl>,
     plate: VecDeque<(u64, Food, u64, V2)>,
@@ -378,6 +380,7 @@ impl App {
             meals,
             offered: Vec::new(),
             undoable: None,
+            picked: None,
             nose: Nose::default(),
             store,
             mouth,
@@ -740,9 +743,10 @@ impl App {
                     self.undoable = None;
                     self.blot.allow_undo(0.0);
                 }
+                let picked = self.picked.take_if(|w| *w == when).is_some();
                 if back.is_empty() && !stuck.is_empty() {
                     self.blot.refuse();
-                } else if !back.is_empty() && self.blot.act != Act::Burp {
+                } else if picked && !back.is_empty() {
                     let undo = self.blot.undo_left();
                     self.blot.burp(food);
                     self.blot.allow_undo(undo);
@@ -853,8 +857,9 @@ impl App {
             }
             QUIT => post(Msg::Quit),
             id => {
-                if let Some(when) = id.checked_sub(MEAL).and_then(|i| self.offered.get(i as usize)) {
-                    self.give_back(*when);
+                self.picked = id.checked_sub(MEAL).and_then(|i| self.offered.get(i as usize)).copied();
+                if let Some(when) = self.picked {
+                    self.give_back(when);
                 }
             }
         }
