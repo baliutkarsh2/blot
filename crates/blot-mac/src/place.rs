@@ -139,11 +139,13 @@ pub struct Hand {
 
 impl Hand {
     /// True while something is being dragged. `drags` goes up at each new drag.
-    pub fn dragging(&mut self, button: bool, drags: isize) -> bool {
+    /// Counting means asking another program, so that waits until a button is down.
+    pub fn dragging(&mut self, button: bool, drags: impl FnOnce() -> isize) -> bool {
         if !button {
             self.began = None;
             return false;
         }
+        let drags = drags();
         *self.began.get_or_insert(drags) != drags
     }
 }
@@ -316,12 +318,12 @@ mod tests {
     #[test]
     fn a_drag_is_told_apart_from_a_click() {
         let mut h = Hand::default();
-        assert!(!h.dragging(false, 7));
-        assert!(!h.dragging(true, 7));
-        assert!(h.dragging(true, 8));
-        assert!(h.dragging(true, 8));
-        assert!(!h.dragging(false, 8));
-        assert!(!h.dragging(true, 8));
+        assert!(!h.dragging(false, || 7));
+        assert!(!h.dragging(true, || 7));
+        assert!(h.dragging(true, || 8));
+        assert!(h.dragging(true, || 8));
+        assert!(!h.dragging(false, || 8));
+        assert!(!h.dragging(true, || 8));
     }
 
     #[test]

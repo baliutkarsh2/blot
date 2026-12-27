@@ -34,8 +34,6 @@ pub struct Facts {
     pub locked: bool,
     /// On a disk of this computer rather than a server.
     pub local: bool,
-    /// macOS says that disk has a Trash.
-    pub has_trash: bool,
     /// It, or something inside it, is only in the cloud and not on this Mac.
     pub far: bool,
     /// Missing when it holds more than could be counted.
@@ -148,9 +146,6 @@ fn judge_one(f: &Facts, places: &Places) -> Verdict {
     }
     if !f.local {
         return Verdict::No("not on this Mac");
-    }
-    if !f.has_trash {
-        return Verdict::No("on a disk without a Trash");
     }
     if f.far {
         return Verdict::No("still in the cloud and not on this Mac");
@@ -268,7 +263,6 @@ mod tests {
             hidden: false,
             locked: false,
             local: true,
-            has_trash: true,
             far: false,
             bytes: Some(10),
         }
@@ -370,7 +364,6 @@ mod tests {
     fn anything_without_a_trash_is_spat_out() {
         let base = || file("/Volumes/Stick/a.txt");
         for f in [
-            Facts { has_trash: false, ..base() },
             Facts { local: false, ..base() },
             Facts { locked: true, ..base() },
             Facts { far: true, ..base() },

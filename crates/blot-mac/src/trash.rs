@@ -182,15 +182,13 @@ fn look_at(p: &Path) -> Result<Facts, &'static str> {
     let url = url(p).ok_or("its name cannot be read")?;
     let mut scale = Scale { left: 40_000, far: false };
     let bytes = scale.weigh(p);
-    let local = volume_says(&url, unsafe { NSURLVolumeIsLocalKey }) == Some(true);
     Ok(Facts {
         path: path.into(),
         real: real.to_string_lossy().into(),
         kind,
         hidden: dotted || meta.st_flags() & HIDDEN != 0,
         locked: meta.st_flags() & LOCKED != 0,
-        local,
-        has_trash: local && has_trash(&url),
+        local: volume_says(&url, unsafe { NSURLVolumeIsLocalKey }) == Some(true),
         far: scale.far,
         bytes,
     })
@@ -243,20 +241,6 @@ pub fn at_home() -> bool {
     !odd && url(&me).and_then(|u| volume_says(&u, unsafe { NSURLVolumeIsReadOnlyKey })) == Some(false)
 }
 
-/// Asks where the Trash for this file would be. A new stick has none until the
-/// first time, so macOS is asked to make one, the way Finder does.
-fn has_trash(url: &NSURL) -> bool {
-    let ask = |make| {
-        NSFileManager::defaultManager().URLForDirectory_inDomain_appropriateForURL_create_error(
-            NSSearchPathDirectory::TrashDirectory,
-            NSSearchPathDomainMask::UserDomainMask,
-            Some(url),
-            make,
-        )
-    };
-    ask(false).is_ok() || ask(true).is_ok()
-}
-
 /// The moment something was made. It stays the same when the thing is moved.
 fn made(p: &Path) -> Option<u64> {
     let m = std::fs::symlink_metadata(p).ok()?;
@@ -266,13 +250,18 @@ fn made(p: &Path) -> Option<u64> {
 
 /// Moves one thing to the Trash and says where it is now, if macOS told. If macOS
 /// cannot do that it fails and leaves the file alone. It never deletes instead.
+/// Asking beforehand is no use, since macOS says that sticks have no Trash and then
+/// makes one on them.
 fn recycle(p: &Path) -> Result<Option<Bite>, String> {
     let url = url(p).ok_or("its name cannot be read")?;
     let made = made(p).unwrap_or(0);
     let mut now = None;
     NSFileManager::defaultManager()
         .trashItemAtURL_resultingItemURL_error(&url, Some(&mut now))
-        .map_err(|e| e.localizedDescription().to_string())?;
+        .map_err(|e| match e.code() {
+            c if c == NSFeatureUnsupportedError => "on a disk without a Trash".into(),
+            _ => e.localizedDescription().to_string(),
+        })?;
     let bin = now.and_then(|u: Retained<NSURL>| u.to_file_path());
     Ok(bin.map(|bin| Bite { from: p.into(), bin, made }))
 }

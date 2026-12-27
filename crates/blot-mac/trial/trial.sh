@@ -67,7 +67,7 @@ carry() { # Picks Blot up with the real pointer and lets go above a place.
     at; "$hands" move "$x" "$y"; sleep .3; "$hands" down "$x" "$y"; sleep .25
     "$hands" drag "$1" "$2" 1; sleep .3; shot "04-held-$3"; "$hands" up "$1" "$2"
 }
-carry 800 330 first; sleep 2.5; where; shot 04-on-the-window
+carry 700 230 first; sleep 2.5; where; shot 04-on-the-window
 kill $win; sleep .35; shot 05-window-just-closed; sleep .4; shot 05-falling; sleep 2.5; where; shot 05-landed
 
 t "What it costs"
@@ -83,7 +83,7 @@ echo "keep me safe" > "$scrap/letter.txt"; before=$(shasum < "$scrap/letter.txt"
 sleep 1.5
 feed() {
     local x y
-    "$hands" move 400 720; "$hands" down 400 720; sleep .2; "$hands" drag 420 700 .3
+    "$hands" move 400 640; "$hands" down 400 640; sleep .2; "$hands" drag 420 610 .3
     at; "$hands" drag $((x + 130)) "$y" .7; sleep .5; shot "$1-coming"
     at; "$hands" drag "$x" "$y" .4; sleep .6; shot "$1-open"
     [ "${2:-}" = beside ] && { "$hands" drag $((x + 75)) $((y - 40)) .3; sleep .3; x=$((x + 75)); y=$((y - 40)); }
@@ -110,7 +110,8 @@ echo "$(pgrep -x Blot | wc -l) running"
 t "A film, another size of screen, the screen asleep"
 "$hands" full 300 200 800 500 >/dev/null 2>&1 & film=$!
 sleep 4.5; echo "in full screen, $(where)"; shot 11-film; kill $film; sleep 2.5; echo "afterwards, $(where)"
-"$hands" mode 5 & sleep 3; echo "smaller screen, $(where)"; shot 12-other-size; wait $!; sleep 2; where
+"$hands" mode 5 & sleep 3; echo "smaller screen, $(where)"; shot 12-other-size; wait $!; sleep 2; echo "the old size again, $(where)"; shot 12-old-size-again
+"$hands" windows Blot
 pmset displaysleepnow; sleep 5; echo "screen asleep, $(where)"; "$hands" session | grep -iE 'lock|console'; cost "Screen asleep" 5
 caffeinate -u -t 3; sleep 2; echo "awake again, $(where)"; shot 13-awake-again
 
@@ -138,7 +139,7 @@ say menu .5; grep '^menu' "$play/log.txt" | tail -14
 say "pick 100" 3; ls -R "$scrap"; last
 say "drop 0 0 $scrap/b.txt" 5; echo new > "$scrap/b.txt"; say menu; say "pick 100" 3; head "$scrap"/b*.txt; last; shot 15-came-back-renamed
 ask -e 'tell application "Finder" to close every window' >/dev/null 2>&1
-mkdir "$scrap/many"; for n in $(seq 300); do echo $n > "$scrap/many/$n"; done
+mkdir "$scrap/many"; for n in $(seq 3000); do echo $n > "$scrap/many/$n"; done
 all=$(ls "$scrap/many" | sed "s|^|$scrap/many/|" | paste -sd'|' -)
 say "drop 0 0 $all" 1; say "drop 0 0 $all" .15; ask -e 'tell application "BlotTest" to quit' 2>/dev/null || pkill -x BlotTest
 wait_for 8 '! pgrep -qx BlotTest'; echo "left mid meal with $(ls "$scrap/many" | wc -l) files not eaten and $(wc -l < "$play/meals.txt") written down"
@@ -149,7 +150,7 @@ t "What macOS says to a stranger"
 rm -rf /Applications/Blot.app; hdiutil attach -quiet -noautoopen "$dmg"; ditto /Volumes/Blot/Blot.app /Applications/Blot.app; hdiutil detach -quiet /Volumes/Blot
 xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;$(uuidgen)" /Applications/Blot.app
 spctl --assess --verbose=2 /Applications/Blot.app
-sudo spctl --global-enable 2>&1 | head -2; spctl --status
+spctl --status
 open /Applications/Blot.app; sleep 5; shot 16-first-warning; pgrep -lx Blot || echo "macOS did not let it start"
 open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"; sleep 5; shot 17-settings
 

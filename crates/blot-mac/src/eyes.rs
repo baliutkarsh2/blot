@@ -216,6 +216,9 @@ impl Eyes {
         if self.checked.elapsed() > Duration::from_millis(700) {
             self.checked = Instant::now();
             s.mic = microphone_on();
+            let now = NSCalendar::currentCalendar()
+                .components_fromDate(NSCalendarUnit::Hour | NSCalendarUnit::Minute, &NSDate::now());
+            s.hour = now.hour() as f32 + now.minute() as f32 / 60.0;
             self.busy = self.screen_taken();
             self.locked = locked();
             self.saving_power = NSProcessInfo::processInfo().isLowPowerModeEnabled();
@@ -231,14 +234,11 @@ impl Eyes {
         } else {
             self.pressed_at.get_or_insert(s.cursor);
         }
-        self.dragging = self.hand.dragging(s.button, self.drags.changeCount());
+        self.dragging = self.hand.dragging(s.button, || self.drags.changeCount());
         s.typed = since(CGEventType::KeyDown) <= self.quickly.elapsed().as_secs_f64();
         s.idle = since(ANYTHING) as f32;
         self.quickly = Instant::now();
         s.unix = self.clock.tell(wall(), steady());
-        let now = NSCalendar::currentCalendar()
-            .components_fromDate(NSCalendarUnit::Hour | NSCalendarUnit::Minute, &NSDate::now());
-        s.hour = now.hour() as f32 + now.minute() as f32 / 60.0;
     }
 
     fn screens(&mut self) -> Vec<Screen> {

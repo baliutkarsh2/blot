@@ -221,9 +221,12 @@ impl Panel {
         let picture = image(c);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
-        if self.room != Some(room) {
-            self.room = Some(room);
-            let (x, y, w, h) = place::unflip(room, tall);
+        self.room = Some(room);
+        // macOS moves the panel by itself when a screen changes, so the place it
+        // really has is what counts.
+        let (now, (x, y, w, h)) = (self.win.frame(), place::unflip(room, tall));
+        let off = [now.origin.x - x, now.origin.y - y, now.size.width - w, now.size.height - h];
+        if off.iter().any(|d| d.abs() > 0.6) {
             self.win.setFrame_display(NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)), false);
         }
         // Layers go up from the bottom of the panel.
