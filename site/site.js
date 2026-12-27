@@ -642,6 +642,22 @@ requestAnimationFrame(frame);
 /** For looking at from the console. */
 export const state = () => ({ ...me, size: Z, ledges, toys: crowd.toys() });
 
+// The big button is for the computer this page is open on
+const machine = navigator.userAgentData?.platform || navigator.platform || '';
+const phone = /android|iphone|ipad/i.test(navigator.userAgent) || (/mac/i.test(machine) && navigator.maxTouchPoints > 1);
+for (const box of all('.gets')) {
+  const main = $('.get', box), words = $('.small', box), other = $('.other', box);
+  if (!main || !other) continue;
+  if (phone) {
+    words.firstChild.data = 'He’s free, but he only lives on computers. Open this on yours.';
+    other.remove();
+  } else if (/mac/i.test(machine)) {
+    [main.href, other.href] = [other.href, main.href];
+    words.firstChild.data = 'It’s free. This one’s for Macs, macOS 14 and up.';
+    other.textContent = 'Got Windows?';
+  }
+}
+
 const clip = $('#clip'), roll = $('#roll');
 let wanted = !still, seen = false;
 const project = () => {
