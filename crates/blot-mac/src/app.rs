@@ -36,6 +36,9 @@ use crate::{book, eyes, hotkey, place};
 
 /// How far away Blot notices that a file is coming and opens its mouth.
 const HALO: f32 = 74.0;
+/// How close a file has to be before he takes it from whatever is below. A quick
+/// hand is done long before he has seen the file on himself.
+const CLOSE: f32 = 58.0;
 
 #[derive(Debug)]
 pub enum Msg {
@@ -73,13 +76,13 @@ fn later(f: impl Fn() + 'static) {
 pub fn pointer() -> V2 {
     POINTER.get()
 }
-/// Where the pointer is right now, if a file let go here would land on Blot.
-pub fn mouth() -> Option<V2> {
+/// Where the pointer is right now, and whether a file let go here would land on Blot.
+pub fn mouth() -> Option<(V2, bool)> {
     with_app(|a| {
         let p = NSEvent::mouseLocation();
         let p = place::flip_point(p.x, p.y, a.eyes.tall);
-        a.on_body(p).then_some(p)
-    })?
+        (p, a.on_body(p))
+    })
 }
 
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -244,6 +247,9 @@ pub(crate) struct App {
     want_save: bool,
     held: bool,
     smelling: bool,
+    /// A file is right here, and when it was let go without reaching his mouth.
+    offered: bool,
+    let_go: Option<Instant>,
     /// Scrolling over Blot belongs to the page below, so it steps aside.
     aside_until: Option<Instant>,
     away_until: Option<Instant>,
@@ -397,6 +403,8 @@ impl App {
             want_save: true,
             held: false,
             smelling: false,
+            offered: false,
+            let_go: None,
             aside_until: None,
             away_until: None,
             mischief: None,
@@ -544,10 +552,20 @@ impl App {
         if self.aside_until.is_some_and(|t| Instant::now() > t) {
             self.aside_until = None;
         }
-        // The mouth opens for a file that is still on its way. Only on Blot itself
-        // does the panel take the drag from whatever is below.
-        let feeding = coming && self.on_body(p);
-        if coming && !feeding && self.bowl.is_none() && self.eyes.dragging_files() {
+        // The mouth opens for a file that is still on its way. The panel takes the drag
+        // from whatever is below when it is close, and he only eats what is let go on him.
+        let on = coming && self.on_body(p);
+        let file = coming && self.eyes.dragging_files();
+        let feeding = on || file && p.dist(self.blot.position()) < CLOSE;
+        if self.senses.button {
+            self.offered = file && feeding;
+        } else if std::mem::take(&mut self.offered) {
+            self.let_go = Some(Instant::now());
+        }
+        if self.let_go.take_if(|t| t.elapsed() > Duration::from_millis(600)).is_some() {
+            self.talk.tell(talk::MISSED);
+        }
+        if file && !on && self.bowl.is_none() {
             self.smelling = true;
             self.blot.food_near(Some((p, Food::Other)));
         }
@@ -644,7 +662,10 @@ impl App {
                 self.smelling = false;
                 self.blot.food_near(None);
             }
-            Msg::Dropped(p, paths) => self.chew(p, paths),
+            Msg::Dropped(p, paths) => {
+                (self.offered, self.let_go) = (false, None);
+                self.chew(p, paths)
+            }
             Msg::Press(p) if self.bubble.touches(p) => {
                 if self.blot.can_undo() {
                     self.blot.tapped();

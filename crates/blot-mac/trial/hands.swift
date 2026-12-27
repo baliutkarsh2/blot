@@ -101,6 +101,12 @@ case "move": glide(.mouseMoved, to: point(1), over: 0.3)
 case "down": mouse(.leftMouseDown, point(1))
 case "drag": glide(.leftMouseDragged, to: point(1), over: Double(num(3)))
 case "up": mouse(.leftMouseUp, point(1))
+case "throw":
+    // All in one go, let go the moment it is there.
+    glide(.mouseMoved, to: point(1), over: 0.2); usleep(150_000)
+    mouse(.leftMouseDown, point(1)); usleep(100_000)
+    glide(.leftMouseDragged, to: point(3), over: Double(num(5))); usleep(UInt32(num(6) * 1_000_000))
+    mouse(.leftMouseUp, point(3))
 case "click":
     glide(.mouseMoved, to: point(1), over: 0.3); usleep(150_000)
     mouse(.leftMouseDown, point(1)); usleep(70_000); mouse(.leftMouseUp, point(1))
