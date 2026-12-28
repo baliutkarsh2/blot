@@ -73,7 +73,8 @@ const lines = all('[data-line]').map(el => ({ el, x: 0, y: 0, vx: 0, vy: 0, held
 /** Any line of big words can be thrown around or closed. It always comes home. */
 for (const l of lines) {
   const shut = document.createElement('button');
-  Object.assign(shut, { type: 'button', className: 'shut', textContent: '×', tabIndex: -1 });
+  Object.assign(shut, { type: 'button', className: 'shut', tabIndex: -1 });
+  shut.innerHTML = '<svg viewBox="0 0 14 14"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
   shut.setAttribute('aria-hidden', true);
   shut.onclick = () => {
     l.gone = stale = awake = true;
@@ -83,12 +84,12 @@ for (const l of lines) {
       stale = awake = true;
       l.el.classList.remove('gone');
       l.el.classList.add('back');
-      setTimeout(() => l.el.classList.remove('back'), 400);
+      setTimeout(() => l.el.classList.remove('back'), 320);
     }, 3600);
   };
   l.el.append(shut);
   l.el.addEventListener('pointerdown', e => {
-    if (e.button || e.pointerType === 'touch' || e.target === shut) return;
+    if (e.button || e.pointerType === 'touch' || shut.contains(e.target)) return;
     l.el.setPointerCapture(e.pointerId);
     l.held = { x: e.pageX - l.x, y: e.pageY - l.y, to: [l.x, l.y] };
     l.el.classList.add('up');
@@ -257,7 +258,7 @@ function layFiles() {
   files.forEach((f, i) => {
     f.kind = Math.max(0, foods.findIndex(k => k.name === f.food));
     const c = `rgb(${foods[f.kind].colour})`;
-    f.home = [i * Math.min(130, ($('#files').clientWidth - 118) / 2), i % 2 * 12];
+    f.home = [i * Math.min(132, ($('#files').clientWidth - 120) / 2), i % 2 * 12];
     f.el = document.createElement('div');
     f.el.className = 'file';
     f.el.innerHTML = `<svg viewBox="0 0 40 48"><path d="M5 5a3 3 0 013-3h17l10 10v31a3 3 0 01-3 3H8a3 3 0 01-3-3z" fill="#fffdfc"/><path d="M25 2l10 10h-8a2 2 0 01-2-2z" fill="${c}"/><path d="M11 20h18M11 26h18M11 32h11" stroke="${c}" stroke-width="2.8" stroke-linecap="round"/></svg><span></span>`;
@@ -335,7 +336,7 @@ function toss(f) {
   const fly = () => {
     const k = still ? 1 : Math.min(1, (performance.now() - began) / 560), home = $('#files').getBoundingClientRect();
     const x = me.x * Z - scrollX, y = me.y * Z - scrollY;
-    place(f, a + (x - home.left - 59 - a) * k, b + (y - home.top - 36 - b) * k - Math.sin(k * Math.PI) * 70);
+    place(f, a + (x - home.left - 60 - a) * k, b + (y - home.top - 36 - b) * k - Math.sin(k * Math.PI) * 70);
     awake = true;
     const near = !!blot.food_near(...world(x, y), f.kind);
     if (k < 1) return requestAnimationFrame(fly);
@@ -559,18 +560,29 @@ const SAYS = {
   Stomp: ['stomp stomp'],
 };
 const HINTS = ['you can drag the big words around', 'try closing the word he’s standing on', 'you can pick him up and throw him', 'pet him, he likes it'];
+// What he does when nobody asked.
+const IDLE = ['Rest', 'Walk', 'Look', 'Leap', 'Mount', 'Hang', 'Fall', 'Land', 'Splat', 'Yawn', 'Sleep', 'Wake', 'Stare', 'Tap', 'Cross', 'Hop'];
+/** On a phone he only goes on about it from up on the big words, where nothing is in the way. */
+const hushed = what => innerWidth < 760 && me.on !== 'edge' && IDLE.includes(what);
 let told = '', toldAt = 0, quiet = 0, hint = 0, until = 0, above = null;
+const links = all('.top a');
+/** Whether something there would leave the links at the top alone. */
+const free = (x, y, w, h) => scrollY > 90 || !links.some(a => {
+  const r = a.getBoundingClientRect();
+  return x < r.right + 8 && x + w > r.left - 8 && y < r.bottom + 4 && y + h > r.top - 8;
+});
 /** Keeps the words over his head. */
 function follow() {
   const el = $('#now');
   if (el.hidden) return;
-  el.classList.toggle('old', performance.now() - toldAt > Math.max(2600, until - toldAt));
-  const w = el.offsetWidth, tall = 92 * Z / 1.5, y = me.y * Z - scrollY;
-  const x = me.x * Z - scrollX, high = y - tall - 34;
+  const now = performance.now();
+  el.classList.toggle('old', now - toldAt > Math.max(2600, until - toldAt) || now > until && hushed(told));
+  const w = el.offsetWidth, h = el.offsetHeight, tall = 92 * Z / 1.5, y = me.y * Z - scrollY;
+  const x = me.x * Z - scrollX, high = y - tall - h + 6;
   // Beside him when there is no room above, or under his feet on a phone.
   const middle = clamp(x - w / 2, 10, innerWidth - w - 24), level = Math.max(8, y - tall / 2 - 16);
   const right = x + 62 + w < innerWidth - 20, left = x - 62 - w > 10;
-  const to = high >= 6 ? [middle, high] : right ? [x + 62, level] : left ? [x - 62 - w, level] : [middle, y + 14];
+  const to = high >= 4 && free(middle, high, w, h) ? [middle, high] : right ? [x + 62, level] : left ? [x - 62 - w, level] : [middle, y + 14];
   above = above && Math.hypot(above[0] - to[0], above[1] - to[1]) < 400 ? above.map((v, i) => v + (to[i] - v) * .25) : to;
   el.style.transform = `translate(${above[0].toFixed(1)}px, ${above[1].toFixed(1)}px)`;
 }
@@ -585,6 +597,7 @@ function tellAll(now) {
   const what = me.trick || me.act;
   const l = ledges.find(l => l.id === me.win), x = me.x * Z;
   const word = l?.words?.find(w => x <= w.x1 + 4)?.word;
+  if (hushed(what)) return;
   const fits = (SAYS[what] ?? []).filter(s => word || !s.includes('{word}'));
   if (what !== told && fits.length && now - toldAt > (what === 'Rest' ? 2600 : 600)) {
     told = what;

@@ -27,8 +27,14 @@ fn main() {
     }
     let wasm = fs::read(root.join("target").join(TARGET).join("release/playground.wasm")).expect("the built module");
     let read = |name: &str| fs::read_to_string(here.join("page").join(name)).expect(name);
+    // The page is one file, so it carries its fonts along.
+    let style = ["bagel-fat-one", "atkinson-next", "blot-hand"].iter().fold(read("style.css"), |style, font| {
+        let file = format!("fonts/{font}.woff2");
+        let bytes = fs::read(root.join("site").join(&file)).expect(&file);
+        style.replace(&file, &format!("data:font/woff2;base64,{}", base64(&bytes)))
+    });
     let page = read("index.html")
-        .replace("/* style */", &read("style.css"))
+        .replace("/* style */", &style)
         .replace("/* script */", &read("script.js"))
         .replace("WASM_GOES_HERE", &base64(&wasm));
     let out = root.join("out");

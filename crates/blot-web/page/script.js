@@ -9,8 +9,8 @@ const make = (tag, props = {}, ...inside) => {
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const ease = k => k * k * (3 - 2 * k);
 
-const SHELF = 58;
-const GRAB = 42;
+const SHELF = 64;
+const GRAB = 48;
 let W = innerWidth, H = innerHeight, floor = H - SHELF;
 
 // What is remembered between visits
@@ -65,59 +65,36 @@ function place(canvas, which, k) {
 
 function paintDesk() {
   const c = $('#desk'), k = devicePixelRatio;
+  c.hidden = look.desk !== 'busy';
+  if (c.hidden) return;
   [c.width, c.height] = [W * k, H * k];
   const g = c.getContext('2d');
   g.scale(k, k);
   let seed = 11;
   const r = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const wash = (x, y, size, colour, alpha) => {
-    for (let n = 0; n < 5; n++) {
-      g.beginPath();
-      for (let i = 0; i < 240; i++) {
-        const a = i / 240 * Math.PI * 2;
-        const wave = 1 + .13 * Math.sin(a * 3 + n * .7 + x) + .07 * Math.sin(a * 7 + n + y);
-        const d = size * wave * (1 - n * .09);
-        g.lineTo(x + Math.cos(a) * d * 1.35, y + Math.sin(a) * d);
-      }
-      g.globalAlpha = alpha;
-      g.fillStyle = colour;
-      g.fill();
-    }
-    g.globalAlpha = 1;
-  };
-  if (look.desk === 'busy') {
-    const colours = ['#ef6a4c', '#f3b63f', '#2f8f8a', '#40519e', '#f2e6cf', '#d95f8c', '#7fb069', '#242a52'];
-    g.fillStyle = '#f2e6cf';
-    g.fillRect(0, 0, W, H);
-    for (let n = 0; n < W * H / 2100; n++) {
-      const x = r() * W, y = r() * H, s = 18 + r() * 46, a = r() * 7;
-      g.save();
-      g.translate(x, y);
-      g.rotate(a);
-      g.fillStyle = colours[r() * colours.length | 0];
-      g.beginPath();
-      const kind = r() * 4 | 0;
-      if (kind === 0) g.rect(-s / 2, -s / 3, s, s * .66);
-      else if (kind === 1) g.arc(0, 0, s / 2, 0, 7);
-      else if (kind === 2) g.arc(0, 0, s * .7, 0, Math.PI);
-      else { g.moveTo(0, -s / 2); g.lineTo(s / 2, s / 2); g.lineTo(-s / 2, s / 3); }
-      g.fill();
-      g.restore();
-    }
-    return;
-  }
-  const dark = look.desk === 'dark';
-  g.fillStyle = dark ? '#11131f' : '#ece8dc';
+  const colours = ['#f0683f', '#ffcf87', '#9ed3f7', '#323a80', '#f6c5c1', '#f0a9a4', '#7fb069', '#151a4b'];
+  g.fillStyle = '#fffdfc';
   g.fillRect(0, 0, W, H);
-  const big = Math.max(W, H);
-  wash(W * .82, H * .2, big * .2, dark ? '#38407a' : '#7c86bd', dark ? .07 : .05);
-  wash(W * .1, H * .86, big * .24, dark ? '#5d3550' : '#d98f74', dark ? .06 : .045);
-  wash(W * .52, H * .62, big * .1, dark ? '#2f5f64' : '#7faea6', dark ? .06 : .05);
+  for (let n = 0; n < W * H / 2100; n++) {
+    const x = r() * W, y = r() * H, s = 18 + r() * 46, a = r() * 7;
+    g.save();
+    g.translate(x, y);
+    g.rotate(a);
+    g.fillStyle = colours[r() * colours.length | 0];
+    g.beginPath();
+    const kind = r() * 4 | 0;
+    if (kind === 0) g.rect(-s / 2, -s / 3, s, s * .66);
+    else if (kind === 1) g.arc(0, 0, s / 2, 0, 7);
+    else if (kind === 2) g.arc(0, 0, s * .7, 0, Math.PI);
+    else { g.moveTo(0, -s / 2); g.lineTo(s / 2, s / 2); g.lineTo(-s / 2, s / 3); }
+    g.fill();
+    g.restore();
+  }
 }
 
 function setDesk(to) {
   look.desk = to;
-  document.documentElement.dataset.desk = to === 'dark' ? 'dark' : 'light';
+  document.documentElement.dataset.desk = to;
   for (const b of document.querySelectorAll('.desk')) b.setAttribute('aria-pressed', b.dataset.to === to);
   paintDesk();
   keepLook();
@@ -126,15 +103,15 @@ function setDesk(to) {
 // Windows
 
 const KINDS = {
-  terminal: { id: 1, title: 'Terminal', ribbon: '#f0a63a', w: 420, h: 250, at: [.05, .32] },
-  notes: { id: 2, title: 'Notes', ribbon: '#3f8f88', w: 400, h: 372, at: [.4, .36] },
-  diary: { id: 3, title: 'Diary', ribbon: '#8a63b8', w: 340, h: 430, at: [.62, .22] },
-  shapes: { id: 4, title: 'Shapes', ribbon: '#d8452e', w: 560, h: 440, at: [.2, .2] },
-  eaten: { id: 5, title: 'Eaten', ribbon: '#4a6fc4', w: 330, h: 280, at: [.55, .45] },
+  terminal: { id: 1, title: 'Terminal', colour: '#151a4b', on: '#f6c5c1', w: 420, h: 260, at: [.05, .32] },
+  notes: { id: 2, title: 'Notes', colour: '#ffcf87', w: 400, h: 444, at: [.4, .34] },
+  diary: { id: 3, title: 'About him', colour: '#f0a9a4', w: 360, h: 560, at: [.6, .2] },
+  shapes: { id: 4, title: 'Turn him into', colour: '#9ed3f7', w: 580, h: 440, at: [.2, .2] },
+  eaten: { id: 5, title: 'What he ate', colour: '#f0683f', w: 340, h: 280, at: [.55, .45] },
 };
 const sheets = new Map();
 let front = 1, focus = 0, moved = true;
-const shut = '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1 1l10 10M11 1L1 11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+const shut = '<svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>';
 
 function layout(s) {
   s.w = Math.min(s.w, W - 16);
@@ -155,8 +132,9 @@ function open(name, at) {
   const head = make('header', {}, title, close);
   const pull = make('div', { className: 'pull' });
   const el = make('section', { className: 'sheet', ariaLabel: k.title }, head, body, pull);
-  el.style.setProperty('--ribbon', k.ribbon);
-  const [x, y] = at || [k.at[0] * W, Math.max(k.at[1] * floor, 140)];
+  el.style.setProperty('--colour', k.colour);
+  if (k.on) el.style.setProperty('--on', k.on);
+  const [x, y] = at || [k.at[0] * W, Math.max(k.at[1] * floor, 144)];
   s = { name, id: k.id, el, body, close, x: Math.round(x), y: Math.round(y), w: k.w, h: k.h, z: ++front };
   s.x = clamp(s.x, 8, Math.max(8, W - Math.min(k.w, W - 16) - 8));
   s.h = Math.min(s.h, floor - s.y - 24);
@@ -376,18 +354,21 @@ function icon(f) {
   if (f.food === 'Folder') {
     return `<svg viewBox="0 0 40 48"><path d="M3 14a3 3 0 013-3h9l4 4h15a3 3 0 013 3v19a3 3 0 01-3 3H6a3 3 0 01-3-3z" fill="${c}"/><path d="M3 21h34v16a3 3 0 01-3 3H6a3 3 0 01-3-3z" fill="#fff" fill-opacity=".34"/></svg>`;
   }
-  const lock = f.locked ? '<path d="M15 32v-3a5 5 0 0110 0v3" fill="none" stroke="#20244a" stroke-width="2.2"/><rect x="12" y="31" width="16" height="11" rx="2.5" fill="#20244a"/>' : '';
-  return `<svg viewBox="0 0 40 48"><path d="M5 5a3 3 0 013-3h17l10 10v31a3 3 0 01-3 3H8a3 3 0 01-3-3z" fill="#fffdf8" stroke="#20244a" stroke-opacity=".22"/><path d="M25 2l10 10h-8a2 2 0 01-2-2z" fill="${c}"/><path d="M11 20h18M11 25h18M11 30h11" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/>${lock}</svg>`;
+  const lock = f.locked ? '<path d="M15 32v-3a5 5 0 0110 0v3" fill="none" stroke="#151a4b" stroke-width="2.4"/><rect x="12" y="31" width="16" height="11" rx="2.5" fill="#151a4b"/>' : '';
+  return `<svg viewBox="0 0 40 48"><path d="M5 5a3 3 0 013-3h17l10 10v31a3 3 0 01-3 3H8a3 3 0 01-3-3z" fill="#fffdfc"${f.el ? ' stroke="#151a4b" stroke-opacity=".3"' : ''}/><path d="M25 2l10 10h-8a2 2 0 01-2-2z" fill="${c}"/><path d="M11 20h18M11 26h18M11 32h11" stroke="${c}" stroke-width="2.8" stroke-linecap="round"/>${lock}</svg>`;
 }
 
+/** How wide a file is, with its name. */
+const WIDE = 112;
 function homes() {
-  const down = Math.max(1, Math.floor((floor - 30) / 84));
+  const small = W < 700, down = Math.max(1, Math.floor((floor - 72) / 88));
+  const across = small ? Math.max(1, Math.floor((W - 16) / 116)) : 1, gap = (W - 16) / across;
   FILES.forEach((f, i) => {
-    f.home = W < 700
-      ? [6 + (i % Math.floor((W - 12) / 92)) * 92, 6 + Math.floor(i / Math.floor((W - 12) / 92)) * 80]
-      : [W - 104 - Math.floor(i / down) * 96, 16 + (i % down) * 84];
+    f.home = small
+      ? [8 + (i % across + .5) * gap - WIDE / 2, 72 + Math.floor(i / across) * 84]
+      : [W - WIDE - 12 - Math.floor(i / down) * 116, 72 + (i % down) * 88];
     if (!f.placed) [f.x, f.y] = f.home;
-    f.x = clamp(f.x, 0, W - 92);
+    f.x = clamp(f.x, 0, W - WIDE);
     f.y = clamp(f.y, 0, floor - 60);
     put(f);
   });
@@ -424,7 +405,7 @@ function carry(f, px, py) {
       blot.food_gone();
       if (!near) {
         f.placed = true;
-        [f.x, f.y] = [clamp(f.x, 0, W - 92), clamp(f.y, 0, floor - 60)];
+        [f.x, f.y] = [clamp(f.x, 0, W - WIDE), clamp(f.y, 0, floor - 60)];
         return put(f);
       }
       [f.x, f.y] = back;
@@ -464,7 +445,7 @@ function returned(f) {
   if (!f) return;
   meals.splice(meals.indexOf(f), 1);
   listMeals();
-  const [x, y] = [me.x - 42, me.y - 60], [a, b] = [f.x, f.y];
+  const [x, y] = [me.x - WIDE / 2, me.y - 60], [a, b] = [f.x, f.y];
   f.el.hidden = false;
   f.el.classList.remove('home');
   put(f);
@@ -480,10 +461,10 @@ function listMeals() {
   const list = $('.eaten', s.body);
   list.replaceChildren(...meals.slice().reverse().map(f => {
     const li = make('li', { innerHTML: icon(f) }, make('span', { textContent: f.name }));
-    li.append(make('button', { textContent: 'Give back', onclick: () => giveBack(f) }));
+    li.append(make('button', { textContent: 'Give it back', onclick: () => giveBack(f) }));
     return li;
   }));
-  if (!meals.length) list.append(make('li', { className: 'none', textContent: 'Nothing yet. Drag a file onto him.' }));
+  if (!meals.length) list.append(make('li', { className: 'none', textContent: 'Nothing yet. Drag a file onto him' }));
 }
 
 let quiet;
@@ -574,7 +555,7 @@ addEventListener('pointerdown', e => {
   stirred = performance.now();
   awake = true;
   if (look.sound) setSound(true);
-  if (!$('#tricks').contains(e.target) && !e.target.closest?.('[data-tricks]')) $('#tricks').hidden = true;
+  if (!e.target.closest?.('.menu, #tabs, [aria-haspopup]')) hush();
   swallow = false;
   if (e.button === 0 && onBlot(e.clientX, e.clientY)) {
     stop(e);
@@ -617,7 +598,7 @@ addEventListener('pointercancel', up, true);
 // Touching Blot never moves the text cursor away from where you were typing.
 for (const kind of ['mousedown', 'click', 'dblclick']) addEventListener(kind, e => { if (swallow) stop(e); }, true);
 addEventListener('contextmenu', e => { if (onBlot(e.clientX, e.clientY)) stop(e); }, true);
-addEventListener('keydown', e => { typed = awake = true; stirred = performance.now(); if (e.key === 'Escape') $('#tricks').hidden = true; });
+addEventListener('keydown', e => { typed = awake = true; stirred = performance.now(); if (e.key === 'Escape') hush(); });
 // Real files are none of its business here.
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); blot.refuse(); say('just the fake files please, not your real ones'); });
@@ -698,7 +679,8 @@ async function ontoWindow() {
 }
 
 async function closeWith(s) {
-  await stage.move([s.x + s.w - 23, s.y + 21], .6);
+  const r = s.close.getBoundingClientRect();
+  await stage.move([r.x + r.width / 2, r.y + r.height / 2], .6);
   stage.press(true);
   await stage.wait(.16);
   stage.press(false);
@@ -722,8 +704,8 @@ const MOMENTS = {
   async Gulp() {
     await calmly();
     const f = FILES.find(f => !f.el.hidden && !f.locked && f.food !== 'Folder');
-    if (!f) return say('he ate everything. open Eaten to get it back');
-    await stage.move([f.x + 42, f.y + 30], .5);
+    if (!f) return say('he ate everything. open What he ate to get it back');
+    await stage.move([f.x + WIDE / 2, f.y + 28], .5);
     stage.press(true);
     const job = carry(f, pointer.x, pointer.y);
     await stage.move(() => [me.x + 34, me.y - 46], 1, e => job.move(e));
@@ -753,31 +735,53 @@ const MOMENTS = {
   async Nap() { blot.nap(); await stage.until(() => me.act === 'Sleep', 5); },
 };
 
+const MOMENT_NAMES = {
+  Gulp: 'Feed him a file', Fall: 'Close his window', Caught: 'Catch him tapping',
+  Peek: 'Make him hide', Nap: 'Put him to bed', Hatch: 'Hatch him again',
+};
+
+// The menus over the shelf. Only one is open at a time.
+const menus = [];
+function hush(but) {
+  for (const { button, menu } of menus) {
+    if (menu === but) continue;
+    menu.classList.remove('on');
+    button.setAttribute('aria-expanded', false);
+  }
+}
+function popup(button, menu) {
+  menus.push({ button, menu });
+  button.setAttribute('aria-haspopup', 'true');
+  button.setAttribute('aria-expanded', false);
+  button.onclick = () => {
+    hush(menu);
+    const on = menu.classList.toggle('on');
+    button.setAttribute('aria-expanded', on);
+    if (!on) return;
+    menu.style.left = menu.style.bottom = '';
+    const r = button.getBoundingClientRect(), w = menu.offsetWidth;
+    Object.assign(menu.style, { left: clamp(r.left + r.width / 2 - w / 2, 8, W - w - 8) + 'px', bottom: SHELF + 8 + 'px' });
+  };
+}
+
 function fillShelf() {
   $('#tabs').append(...Object.entries(KINDS).map(([name, k]) => {
     const b = make('button', { textContent: k.title });
     b.dataset.name = name;
-    b.style.setProperty('--ribbon', k.ribbon);
+    b.style.setProperty('--colour', k.colour);
     b.onclick = () => {
       const s = sheets.get(name);
       if (s && s.z === front) shutSheet(s); else open(name);
+      hush();
     };
     return b;
   }));
-  const say = Object.entries(MOMENTS).map(([name, scene]) => {
-    const b = make('button', { textContent: name });
-    b.onclick = () => stage.play(b, scene);
+  $('#moments').append(...Object.entries(MOMENT_NAMES).map(([name, text]) => {
+    const b = make('button', { textContent: text });
+    b.dataset.moment = name;
+    b.onclick = () => { hush(); stage.play(b, MOMENTS[name]); };
     return b;
-  });
-  const more = make('button', { textContent: 'Tricks', ariaHasPopup: 'true' });
-  more.dataset.tricks = '';
-  more.onclick = () => {
-    const m = $('#tricks');
-    m.hidden = !m.hidden;
-    const r = more.getBoundingClientRect(), w = m.offsetWidth;
-    Object.assign(m.style, { left: clamp(r.left + r.width / 2 - w / 2, 8, W - w - 8) + 'px', bottom: SHELF + 10 + 'px' });
-  };
-  $('#moments').append(...say, more);
+  }));
   $('#tricks').append(...tricks.map((t, i) => make('button', { textContent: t, onclick: () => blot.trick(i) })));
 
   const flip = (text, get, set) => {
@@ -787,14 +791,17 @@ function fillShelf() {
     show();
     return b;
   };
-  const desks = ['light', 'dark', 'busy'].map(to => {
-    const b = make('button', { className: 'desk', title: `${to[0].toUpperCase() + to.slice(1)} desk`, ariaLabel: `${to} desk`, onclick: () => setDesk(to) });
+  const desks = [['light', 'Pink desk'], ['dark', 'Blue desk'], ['busy', 'Messy desk']].map(([to, text]) => {
+    const b = make('button', { className: 'desk', textContent: text, onclick: () => setDesk(to) });
     b.dataset.to = to;
     return b;
   });
   $('#settings').append(...desks,
-    flip('Calm', () => look.calm, on => { look.calm = on; blot.set_calm(on); keepLook(); }),
-    flip('Sound', () => look.sound, setSound));
+    flip('Sound', () => look.sound, setSound),
+    flip('Keep him calm', () => look.calm, on => { look.calm = on; blot.set_calm(on); keepLook(); }));
+  popup($('#do'), $('#stuff'));
+  popup($('#set'), $('#settings'));
+  popup($('#more'), $('#tabs'));
 }
 
 // Living
@@ -867,6 +874,7 @@ function frame(now) {
 
 function resized() {
   [W, H] = [innerWidth, innerHeight];
+  hush();
   floor = H - SHELF;
   blot.screen(W, H, floor);
   paintDesk();
@@ -892,7 +900,8 @@ async function begin() {
   fillShelf();
   setDesk(look.desk);
   if (W >= 700) open('terminal');
-  open('notes');
+  // Under the files on a phone, so that they can be reached.
+  if (W < 700) open('notes', [0, Math.min(332, floor * .5)]); else open('notes');
   tellWindows();
   blot.sense(pointer.x, pointer.y, false, false, 0, Date.now() / 1000, new Date().getHours(), 0);
   const mind = kept.get('mind');

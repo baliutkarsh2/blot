@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Blot, a playground</title>
+<meta name="theme-color" content="#f6c5c1">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 31C8 31 4 26 4 20 4 12 13 9 15 3c5-3 9 0 9 4-2-2-5-1-4 2 2 4 8 6 8 12 0 6-4 10-12 10z' fill='%23181d4d'/%3E%3Ccircle cx='12' cy='19' r='3.4' fill='%23fbf6e7'/%3E%3Ccircle cx='21' cy='19' r='3.4' fill='%23fbf6e7'/%3E%3C/svg%3E">
 <style>
 /* style */
@@ -11,17 +12,28 @@
 </head>
 <body>
 <canvas id="desk" aria-hidden="true"></canvas>
+<header class="top">
+  <a class="name" href="https://blot.ubali.dev/">Blot</a>
+  <a class="plain" id="home" href="https://blot.ubali.dev/">Download him</a>
+</header>
 <main id="files" aria-label="Files on the desk"></main>
 <div id="windows"></div>
 <canvas id="prints" aria-hidden="true"></canvas>
 <canvas id="blot" role="img" aria-label="Blot, a small creature"></canvas>
 <p id="say" role="status"></p>
-<div id="tricks" class="menu" hidden></div>
-<footer id="shelf">
-  <nav id="tabs" aria-label="Windows"></nav>
+<div id="stuff" class="menu">
   <div id="moments" role="group" aria-label="Moments"></div>
-  <div id="settings" role="group" aria-label="Settings"></div>
-  <a id="home" href="https://blot.ubali.dev/">Download him</a>
+  <h2>Tricks</h2>
+  <div id="tricks" role="group" aria-label="Tricks"></div>
+</div>
+<div id="settings" class="menu"></div>
+<footer id="shelf">
+  <button id="more" class="plain" type="button">Windows</button>
+  <nav id="tabs" aria-label="Windows"></nav>
+  <div id="todo">
+    <button id="do" class="big" type="button">Make him do stuff</button>
+    <button id="set" class="plain" type="button">Settings</button>
+  </div>
 </footer>
 <div id="hand" aria-hidden="true"></div>
 
@@ -43,9 +55,9 @@ type something here, he likes that
 </template>
 
 <template id="diary">
-  <div class="diary">
+  <div class="about">
     <div class="who"><canvas width="1" height="1"></canvas><div><h2></h2><p class="mood"></p></div></div>
-    <dl><div><dt>Strokes</dt><dd class="pets"></dd></div><div><dt>Meals</dt><dd class="meals"></dd></div></dl>
+    <dl><div><dt>Pets</dt><dd class="pets"></dd></div><div><dt>Files eaten</dt><dd class="meals"></dd></div></dl>
     <h3>Tricks he’s learning</h3>
     <ul class="lessons"></ul>
     <h3>Change his mood</h3>
